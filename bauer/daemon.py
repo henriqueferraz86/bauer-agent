@@ -27,6 +27,10 @@ Architecture
 * One heartbeat coroutine (writes to daemon_state every 30 s).
 * One budget-watchdog coroutine (checks limits every 5 s).
 * One diagnostic-watchdog coroutine (runs kanban_diagnostics every 60 s).
+* Tasks come from :class:`~bauer.task_dispatcher.TaskDispatcher`: only ones
+  explicitly marked ready, honouring dependencies, lanes and retries. Each runs in its own
+  ``bauer run`` process, capped by this worker's share of the budget.
+* Autopilot goals and orchestration nodes are left to their own dispatchers.
 * Workers use :class:`~bauer.process_supervisor.ProcessSupervisor` for
   exponential-backoff restart on crash.
 
@@ -64,8 +68,11 @@ class DaemonConfig:
 
     Attributes
     ----------
+    workspace, config, models:
+        Whose board to serve, and the files each task runs with.
     board:
-        Kanban board slug to process tasks from.
+        Explicit SQLite board. Empty means the workspace's configured board,
+        the same one the panel and ``bauer dispatch`` use.
     workers:
         Number of parallel worker coroutines.
     max_cost_usd:
@@ -85,7 +92,7 @@ class DaemonConfig:
     budget_check_interval_seconds:
         How often the budget watchdog checks limits.
     profile:
-        Bauer model profile (``"low"`` / ``"medium"`` / ``"high"``).
+        Kept for compatibility, no effect: the model comes from the config.
     scope_config:
         Optional dict passed to ``ScopeBoundary.from_config()``.
     headless_mode:
@@ -97,7 +104,10 @@ class DaemonConfig:
         ``$BAUER_HOME/.bauer/daemon`` or ``~/.bauer/daemon``.
     """
 
-    board: str = "default"
+    workspace: Path = Path("workspace")
+    config: Path = Path("config.yaml")
+    models: Path = Path("models.yaml")
+    board: str = ""
     workers: int = 2
     max_cost_usd: float = 5.0
     max_wall_seconds: int = 3600
@@ -266,6 +276,11 @@ class BauerDaemon:
         self._scope: Any = None
         self._headless_engine: Any = None
         self._state_db: DaemonStateDB | None = None
+        self._dispatcher: Any = None
+        self._claims: dict[str, str] = {}  # task_id -> claim_id
+        # Orçamento prometido às tasks em curso: sem isso dois workers
+        # receberiam, cada um, o saldo inteiro.
+        self._reserved: dict[str, tuple[float, int]] = {}
 
         # Worker stats
         self._tasks_completed: int = 0
@@ -395,146 +410,128 @@ class BauerDaemon:
             supervisor.consecutive_failures,
         )
 
-    async def _claim_next_task(self, worker_id: int) -> tuple[str, str] | None:
-        """Try to claim the next ready task from the kanban board.
-
-        Returns ``(task_id, task_title)`` or ``None`` if nothing is ready.
-        Uses the existing TaskDispatcher (or kanban_db directly if available).
-        """
-        try:
-            from .kanban_db import connect, get_next_ready_task, claim_task
-            with connect(self._cfg.board) as conn:
-                task = get_next_ready_task(conn)
-                if task is None:
-                    return None
-                ok = claim_task(conn, task.id, worker_id=f"daemon_worker_{worker_id}")
-                if not ok:
-                    return None  # lost the race to another worker
-                return task.id, task.title
-        except Exception as exc:
-            logger.debug("claim_next_task failed: %s", exc)
-            return None
-
-    async def _execute_task(self, task_id: str, task_title: str, ctx: WorkerContext) -> None:
-        """Execute one task with the full safety stack."""
-        logger.info(
-            "worker[%d] executing task %s: %r",
-            ctx.worker_id, task_id, task_title,
-        )
-        start = time.monotonic()
-
-        try:
-            # Check budget before starting.
-            if self._budget and self._budget.is_exhausted:
-                logger.warning(
-                    "worker[%d] budget exhausted — skipping task %s",
-                    ctx.worker_id, task_id,
-                )
-                return
-
-            # Consume one tool call unit for the task itself.
-            if self._budget:
-                try:
-                    self._budget.consume_tool_call()
-                except Exception:
-                    return  # budget just exhausted
-
-            # Core task execution — delegate to TaskDispatcher.
-            await self._run_task_via_dispatcher(task_id, ctx)
-
-            elapsed = time.monotonic() - start
-            self._tasks_completed += 1
-            logger.info(
-                "worker[%d] task %s completed in %.1fs",
-                ctx.worker_id, task_id, elapsed,
-            )
-
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            elapsed = time.monotonic() - start
-            self._tasks_failed += 1
-            logger.error(
-                "worker[%d] task %s FAILED after %.1fs: %s: %s",
-                ctx.worker_id, task_id, elapsed, type(exc).__name__, exc,
-            )
-            await self._record_task_failure(task_id, str(exc))
-            raise
-
-    async def _run_task_via_dispatcher(self, task_id: str, ctx: WorkerContext) -> None:
-        """Run the task using the configured dispatcher strategy.
-
-        Falls back gracefully if the full agent stack isn't available.
-        """
-        try:
-            import contextvars as _cv
-
+    def _get_dispatcher(self) -> Any:
+        if self._dispatcher is None:
             from .task_dispatcher import TaskDispatcher
 
-            dispatcher = TaskDispatcher(
-                workspace=Path.cwd(),
-                profile=ctx.config.profile,
+            self._dispatcher = TaskDispatcher(
+                self._cfg.workspace,
+                board=self._cfg.board,
+                # Nenhuma task passa do tempo do daemon; com TTL menor, outro
+                # processo tomaria uma task longa ainda em execução.
+                claim_ttl_seconds=int(self._cfg.max_wall_seconds) + 600,
+            )
+        return self._dispatcher
+
+    def _task_limits(self) -> Any:
+        """Fatia do saldo para mais uma task, ou None se não sobra o bastante."""
+        from .task_dispatcher import WorkerLimits
+
+        livres = max(1, self._cfg.workers - len(self._reserved))
+        custo = self._budget.remaining_cost_usd() - sum(c for c, _ in self._reserved.values())
+        tools = self._budget.remaining_tool_calls() - sum(t for _, t in self._reserved.values())
+        segundos = self._budget.remaining_seconds()
+        if self._budget.is_exhausted or segundos < 60:
+            return None
+        custo, tools = custo / livres, int(tools // livres)
+        if custo < 0.0001 or tools < 1:
+            return None
+        return WorkerLimits(
+            max_cost_usd=custo,
+            max_minutes=int(segundos // 60),
+            max_tool_calls=tools,
+            timeout_s=segundos,
+            approval=self._cfg.headless_mode,
+        )
+
+    async def _claim_next_task(self, worker_id: int) -> tuple[str, str] | None:
+        """Claim the next READY task, or ``None`` if nothing is ready.
+
+        Errors propagate: the supervisor backs off and, if they persist, stops
+        the daemon. Swallowing them here is how it once polled forever.
+        """
+        if self._task_limits() is None or self._kill_switch_on():
+            return None
+        dispatcher = self._get_dispatcher()
+        task = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: dispatcher.claim_next(eligible=_is_released_task)
+        )
+        if task is None:
+            return None
+        self._claims[task.id] = task.metadata.get("claim_id", "")
+        return task.id, task.title
+
+    def _kill_switch_on(self) -> bool:
+        from .core.runtime.resilience import RuntimeControl
+
+        root = Path(self._cfg.workspace).resolve() / "memory" / "runtime"
+        return RuntimeControl(root=root).kill_switch_enabled()
+
+    async def _execute_task(self, task_id: str, task_title: str, ctx: WorkerContext) -> None:
+        """Execute one claimed task and count the outcome."""
+        logger.info("worker[%d] executing task %s: %r", ctx.worker_id, task_id, task_title)
+        start = time.monotonic()
+        result = await self._run_task_via_dispatcher(task_id, ctx)
+        elapsed = time.monotonic() - start
+        if result.success:
+            self._tasks_completed += 1
+            logger.info("worker[%d] task %s completed in %.1fs", ctx.worker_id, task_id, elapsed)
+        else:
+            # Falha da task, não do worker: o dispatcher já decidiu entre nova
+            # tentativa e FAILED.
+            self._tasks_failed += 1
+            logger.error(
+                "worker[%d] task %s FAILED after %.1fs: %s",
+                ctx.worker_id, task_id, elapsed, result.error[-500:],
             )
 
-            # Cost meter: cada LLM call dentro da task reporta custo real ao
-            # budget do daemon. Sem isto o max_cost_usd era cap sem medição.
-            _sink_token = None
-            if self._budget is not None:
-                from .cost_meter import cost_sink
-
-                _budget = self._budget
-
-                def _daemon_cost_sink(provider, model, usage, cost_usd):
-                    if cost_usd > 0:
-                        _budget.consume_llm_call(
-                            cost_usd=cost_usd,
-                            output_tokens=int(usage.get("completion_tokens", 0) or 0),
-                        )
-
-                _sink_token = cost_sink.set(_daemon_cost_sink)
-
-            try:
-                # copy_context: run_in_executor NÃO propaga ContextVars por
-                # padrão — sem a cópia o sink não existiria na thread do executor.
-                _cv_ctx = _cv.copy_context()
-                loop = asyncio.get_running_loop()
-                await loop.run_in_executor(
-                    None,
-                    lambda: _cv_ctx.run(
-                        dispatcher.run_task,
-                        task_id,
-                        board=ctx.board,
-                        headless=True,
-                    ),
-                )
-            finally:
-                if _sink_token is not None:
-                    from .cost_meter import cost_sink
-                    cost_sink.reset(_sink_token)
-        except (ImportError, AttributeError):
-            # Minimal fallback: just mark the task as running for N seconds.
-            logger.debug(
-                "TaskDispatcher.run_task unavailable; using stub executor for %s",
-                task_id,
+    async def _run_task_via_dispatcher(self, task_id: str, ctx: WorkerContext) -> Any:
+        """Run a claimed task within its share of the budget."""
+        dispatcher = self._get_dispatcher()
+        claim_id = self._claims.pop(task_id, "")
+        limits = self._task_limits()
+        loop = asyncio.get_running_loop()
+        if limits is None:
+            erro = "orçamento do daemon acabou antes de a task começar"
+            await loop.run_in_executor(None, dispatcher.release_claimed, task_id, claim_id, erro)
+            from .task_dispatcher import WorkerResult
+            return WorkerResult(False, error=erro)
+        self._reserved[task_id] = (limits.max_cost_usd, limits.max_tool_calls)
+        usage: dict | None = None
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: dispatcher.run_claimed_worker(
+                    task_id,
+                    claim_id=claim_id,
+                    config=ctx.config.config,
+                    models=ctx.config.models,
+                    limits=limits,
+                ),
             )
-            await asyncio.sleep(1.0)
-            await self._mark_task_complete(task_id)
-
-    async def _mark_task_complete(self, task_id: str) -> None:
-        try:
-            from .kanban_db import connect, complete_task
-            with connect(self._cfg.board) as conn:
-                complete_task(conn, task_id, summary="Completed by daemon stub")
+            usage = result.usage
+            return result
         except Exception as exc:
-            logger.debug("mark_task_complete failed for %s: %s", task_id, exc)
+            await loop.run_in_executor(
+                None, dispatcher.fail_claimed, task_id, claim_id, f"{type(exc).__name__}: {exc}"
+            )
+            raise
+        finally:
+            self._reserved.pop(task_id, None)
+            self._charge(usage, limits)
 
-    async def _record_task_failure(self, task_id: str, error: str) -> None:
-        try:
-            from .kanban_db import connect, fail_task
-            with connect(self._cfg.board) as conn:
-                fail_task(conn, task_id, error=error)
-        except Exception as exc:
-            logger.debug("record_task_failure failed for %s: %s", task_id, exc)
+    def _charge(self, usage: dict | None, limits: Any) -> None:
+        """Debita o consumo real; sem medição confiável, debita o teto."""
+        usage = usage or {}
+        custo = float(usage.get("cost_usd") or 0.0)
+        if usage.get("cost_known") is not True:
+            custo = max(custo, limits.max_cost_usd)
+        tools = usage.get("tool_calls")
+        self._budget.record_usage(
+            cost_usd=custo,
+            llm_calls=int(usage.get("llm_calls") or 0),
+            tool_calls=limits.max_tool_calls if tools is None else int(tools),
+        )
 
     # ------------------------------------------------------------------
     # Support coroutines
@@ -603,11 +600,19 @@ class BauerDaemon:
                 logger.debug("diagnostic_watchdog error: %s", exc)
 
     async def _run_diagnostics(self) -> None:
+        # As regras leem o kanban_db; o quadro em TASKS.md não passa por ele.
+        from .workspace_manager_factory import board_for_workspace, resolve_task_backend
+
+        board = self._cfg.board
+        if not board:
+            if resolve_task_backend() != "sqlite":
+                return
+            board = board_for_workspace(self._cfg.workspace)
         try:
             from .kanban_db import connect, list_tasks, list_events, list_runs
             from .kanban_diagnostics import compute_board_diagnostics
 
-            with connect(self._cfg.board) as conn:
+            with connect(board) as conn:
                 tasks = list_tasks(conn)
                 events_by_task = {t.id: list_events(conn, t.id) for t in tasks}
                 runs_by_task = {t.id: list_runs(conn, t.id) for t in tasks}
@@ -740,6 +745,19 @@ class BauerDaemon:
             "budget": self._budget.to_dict() if self._budget else None,
             "worker_supervisors": [s.stats() for s in self._worker_supervisors],
         }
+
+
+def _is_released_task(task: Any) -> bool:
+    """Só o que alguém liberou, e que não tem despachante próprio.
+
+    O quadro SQLite promove TODO sem dependências a READY sozinho; o status não
+    prova que alguém pediu a execução. Marcar como pronta (painel, CLI, chat ou
+    agendador) grava ``dispatch``.
+    """
+    meta = task.metadata
+    return meta.get("dispatch") == "true" and not (
+        meta.get("goal_id") or meta.get("orchestration_run")
+    )
 
 
 # ---------------------------------------------------------------------------

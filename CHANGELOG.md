@@ -5,6 +5,25 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### O `bauer daemon` executa tarefas (Sprint 102)
+
+- **Mudança de comportamento:** o `bauer daemon` nunca pegava tarefas, porque
+  chamava funções que não existem e escondia o erro. Agora ele executa sozinho as
+  tarefas **marcadas como prontas** no quadro do workspace. `TODO` não é tocada, nem
+  quando o quadro SQLite a promove a `READY` por conta própria.
+- Cada tarefa roda em um `bauer run` próprio, com uma fatia do orçamento do daemon.
+  Sem medição de custo confiável, o teto da tarefa é cobrado inteiro.
+- Tarefa que falha volta para nova tentativa ou vira `FAILED`. Saiu o caminho que a
+  marcaria como concluída sem executar nada.
+- Tarefa cancelada durante a execução não vira mais `DONE`; vale também para o
+  `bauer dispatch`.
+- `daemon start` e `daemon service install` ganharam `--workspace`, `--config` e
+  `--models`. `--board` passa a ser opcional e `--profile` não tem efeito. Serviço já
+  instalado precisa ser reinstalado.
+- `bauer run` grava a auditoria das ferramentas em `<workspace>/memory/runtime`, junto
+  do run. Ia para uma pasta ao lado do workspace, perdida ao recriar o container.
+- A tela do `bauer run` diz "governança ativa" no lugar de "Kernel ativo".
+
 ### O Kernel saiu (Sprint 101, plano 069 fase 7)
 
 - **Quebra:** saíram `bauer/core/kernel` e o comando `bauer kernel`. No lugar dele:

@@ -196,6 +196,19 @@ class AutonomousBudget:
         self._cost_usd += max(0.0, cost_usd)
         return self._compute_status()
 
+    def record_usage(
+        self, *, cost_usd: float = 0.0, llm_calls: int = 0, tool_calls: int = 0
+    ) -> BudgetStatus:
+        """Record consumption that already happened elsewhere (a child process).
+
+        Never raises: the money is spent, so it must be counted even when it
+        crosses the limit.
+        """
+        self._cost_usd += max(0.0, cost_usd)
+        self._llm_calls += max(0, llm_calls)
+        self._tool_calls += max(0, tool_calls)
+        return self._compute_status()
+
     # ------------------------------------------------------------------
     # Status / introspection
     # ------------------------------------------------------------------

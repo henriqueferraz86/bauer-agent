@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bauer.task_dispatcher import WorkerResult
 from bauer.daemon import (
     BauerDaemon,
     DaemonConfig,
@@ -158,7 +159,7 @@ class TestDaemonStateDB:
 class TestDaemonConfig:
     def test_default_values(self):
         cfg = DaemonConfig()
-        assert cfg.board == "default"
+        assert cfg.board == ""
         assert cfg.workers == 2
         assert cfg.max_cost_usd == 5.0
 
@@ -272,7 +273,7 @@ class TestBauerDaemon:
             return None
 
         with patch.object(d, "_claim_next_task", side_effect=fake_claim):
-            with patch.object(d, "_run_task_via_dispatcher", new=AsyncMock()):
+            with patch.object(d, "_run_task_via_dispatcher", new=AsyncMock(return_value=WorkerResult(True))):
                 exit_code = await asyncio.wait_for(d.start(), timeout=DEADLINE_ANTI_TRAVAMENTO)
 
         assert d._tasks_completed >= 1

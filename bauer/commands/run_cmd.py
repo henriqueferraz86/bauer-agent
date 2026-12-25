@@ -115,6 +115,25 @@ def _write_gate_receipt(
         raise
 
 
+def _write_usage_report(path: str, budget, cost_recorder) -> None:
+    """Consumo do run para quem o supervisiona, inclusive quando ele falha."""
+    if not path:
+        return
+    snapshot = budget.snapshot()
+    try:
+        Path(path).write_text(json.dumps({
+            "cost_usd": round(float(cost_recorder.total_usd), 6),
+            "cost_known": cost_recorder.unknown_usage_calls == 0,
+            "llm_calls": int(cost_recorder.calls),
+            "tool_calls": int(snapshot.tool_calls),
+        }), encoding="utf-8")
+    except OSError as exc:
+        # Sem relatório o supervisor cobra o teto inteiro da task.
+        from ..logging_config import log_suppressed
+
+        log_suppressed("run_cmd.usage_report", exc)
+
+
 class _CostRecorder:
     """Sink do cost_meter para o `bauer run`: acumula o custo REAL de cada LLM
     call para alimentar o guardrail --max-cost e o display de custo. Mesmo
@@ -242,6 +261,8 @@ def run(
     _root_gov = os.environ.pop("BAUER_KERNEL_RUNTIME_ROOT", "") or str(
         ws / "memory" / "runtime"
     )
+    # Mesmo cuidado: quem supervisiona lê o consumo, a task não vê o caminho.
+    _usage_path = os.environ.pop("BAUER_USAGE_REPORT_PATH", "").strip()
     from ..core.events.bus import EventBus
     from ..core.runtime.state_store import JsonlStateStore
     _bus = EventBus(store=JsonlStateStore(_root_gov))
@@ -291,7 +312,7 @@ def run(
                         f"'{_prov}', que não subiu — seguindo com {model_name}.[/yellow]"
                     )
 
-    router = _build_router(cfg, ws, llm_client=client)
+    router = _build_router(cfg, ws, llm_client=client, event_bus=_bus)
 
     from ..core.runtime.agno_turn import fallback_targets, run_agno_round
     fallbacks = fallback_targets(cfg, (provider_efetivo, model_name))
@@ -527,6 +548,7 @@ def run(
             console.print(notice("Validação reprovou", str(gov.error or ""), kind="warning"))
     finally:
         cost_sink.reset(_cost_token)
+        _write_usage_report(_usage_path, budget, _cost)
         controle.close()
         router._approval_callback = None
         if _iso.isolado:
@@ -558,7 +580,7 @@ def _banner(ws: Path, model: str, provider: str, limits, governed: bool,
 
     meta = [
         f"aprovação: {limits.approval_mode}",
-        "Kernel ativo" if governed else "Kernel desativado",
+        "governança ativa" if governed else "governança desativada",
         f"limites: {limits.banner_pt()}",
         "Ctrl+C interrompe · custo estimado",
     ]

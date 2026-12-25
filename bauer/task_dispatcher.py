@@ -10,9 +10,11 @@ from __future__ import annotations
 import os
 import hashlib
 import json
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -35,6 +37,23 @@ class WorkerResult:
     error: str = ""
     gate_receipt: dict | None = None
     blocked: bool = False
+    usage: dict | None = None
+
+
+@dataclass(frozen=True)
+class WorkerLimits:
+    """Tetos de UMA task quando ninguém acompanha (``bauer daemon``).
+
+    Com eles o worker roda por ``bauer run``, que para sozinho ao atingir
+    custo, tempo ou ferramentas e devolve o consumo real. ``orchestrate run``
+    não tem essas opções.
+    """
+
+    max_cost_usd: float
+    max_minutes: int
+    max_tool_calls: int
+    timeout_s: float
+    approval: str = "threshold"
 
 
 @dataclass
@@ -113,9 +132,15 @@ class TaskDispatcher:
         stale_seconds: int = 1800,
         max_retries: int = 2,
         runner_name: str = "",
+        board: str = "",
     ):
         self.workspace = Path(workspace).resolve()
-        self.wm = get_workspace_manager(self.workspace)
+        # Board explícito só existe no backend sqlite; sem ele vale o quadro
+        # configurado do workspace, o mesmo do painel e do `bauer dispatch`.
+        self.wm = (
+            get_workspace_manager(self.workspace, backend="sqlite", board=board)
+            if board else get_workspace_manager(self.workspace)
+        )
         self.claim_ttl_seconds = max(30, int(claim_ttl_seconds))
         self.stale_seconds = max(30, int(stale_seconds))
         self.max_retries = max(1, int(max_retries))
@@ -225,7 +250,11 @@ class TaskDispatcher:
             for task in self.wm.list_tasks():
                 if task.status != "IN_PROGRESS" or task.metadata.get("dispatch") != "true":
                     continue
-                pid = _to_int(task.metadata.get("worker_pid"))
+                # Sob o daemon quem fecha a task é o supervisor: o worker já ter
+                # saído não significa que ela travou.
+                pid = _to_int(task.metadata.get("supervisor_pid")) or _to_int(
+                    task.metadata.get("worker_pid")
+                )
                 if not pid or _pid_alive(pid):
                     continue
                 self._release_to_ready(
@@ -366,19 +395,17 @@ class TaskDispatcher:
         )
         return result
 
-    def dispatch_once(
+    def _claim_ready(
         self,
+        result: DispatchResult,
         *,
-        worker_fn: WorkerFn | None = None,
         dry_run: bool = False,
         max_spawn: int = 1,
         max_in_progress: int | None = None,
-        spawn_background: bool = False,
-        config: str | Path = "config.yaml",
-        models: str | Path = "models.yaml",
         only_task_ids: Iterable[str] | None = None,
-    ) -> DispatchResult:
-        result = DispatchResult()
+        eligible: Callable[[Task], bool] | None = None,
+    ) -> list[Task]:
+        """Recupera o que travou e reserva as próximas READY, sem executar."""
         result.crashed.extend(self.detect_crashed_workers())
         result.reclaimed.extend(self.reclaim_stale())
         scoped_task_ids = _normalize_task_ids(only_task_ids)
@@ -390,7 +417,7 @@ class TaskDispatcher:
                 if t.status == "IN_PROGRESS" and t.metadata.get("dispatch") == "true"
             ]
             if max_in_progress is not None and len(running) >= max_in_progress:
-                return result
+                return claimed
 
             spawn_budget = max(0, int(max_spawn))
             if max_in_progress is not None:
@@ -400,6 +427,8 @@ class TaskDispatcher:
             ready_tasks = [t for t in self.wm.list_tasks() if t.status == "READY"]
             if scoped_task_ids:
                 ready_tasks = [t for t in ready_tasks if t.id in scoped_task_ids]
+            if eligible is not None:
+                ready_tasks = [t for t in ready_tasks if eligible(t)]
             ready_tasks.sort(key=lambda t: (_priority_order(t.priority), t.id))
 
             for task in ready_tasks:
@@ -435,7 +464,52 @@ class TaskDispatcher:
                 claimed.append(claimed_task)
                 result.claimed.append(_public_id(claimed_task.id))
                 lane_counts[lane_selection.lane] = lane_counts.get(lane_selection.lane, 0) + 1
+        return claimed
 
+    def claim_next(self, *, eligible: Callable[[Task], bool] | None = None) -> Task | None:
+        """Reserva a próxima READY para ESTE processo executar e fechar."""
+        claimed = self._claim_ready(DispatchResult(), eligible=eligible)
+        if not claimed:
+            return None
+        with self._lock():
+            self.wm.update_task_metadata(
+                claimed[0].id, metadata={"supervisor_pid": os.getpid()}
+            )
+        return self.wm.get_task(claimed[0].id)
+
+    def fail_claimed(self, task_id: str, claim_id: str, error: str) -> None:
+        """Fecha como falha uma reserva que ainda é de quem chama."""
+        task = self.wm.get_task(task_id)
+        if task.status == "IN_PROGRESS" and task.metadata.get("claim_id", "") == claim_id:
+            self._fail_task(task_id, error)
+
+    def release_claimed(self, task_id: str, claim_id: str, reason: str) -> None:
+        """Devolve à fila, sem gastar tentativa, uma reserva de quem chama."""
+        with self._lock():
+            task = self.wm.get_task(task_id)
+            if task.status == "IN_PROGRESS" and task.metadata.get("claim_id", "") == claim_id:
+                self._release_to_ready(task, reason=reason)
+
+    def dispatch_once(
+        self,
+        *,
+        worker_fn: WorkerFn | None = None,
+        dry_run: bool = False,
+        max_spawn: int = 1,
+        max_in_progress: int | None = None,
+        spawn_background: bool = False,
+        config: str | Path = "config.yaml",
+        models: str | Path = "models.yaml",
+        only_task_ids: Iterable[str] | None = None,
+    ) -> DispatchResult:
+        result = DispatchResult()
+        claimed = self._claim_ready(
+            result,
+            dry_run=dry_run,
+            max_spawn=max_spawn,
+            max_in_progress=max_in_progress,
+            only_task_ids=only_task_ids,
+        )
         for task in claimed:
             if spawn_background and worker_fn is None:
                 try:
@@ -484,19 +558,40 @@ class TaskDispatcher:
         claim_id: str = "",
         config: str | Path = "config.yaml",
         models: str | Path = "models.yaml",
+        limits: WorkerLimits | None = None,
     ) -> WorkerResult:
         task = self.wm.get_task(task_id)
         if task.status != "IN_PROGRESS":
             raise TaskDispatcherError(f"Task {_public_id(task.id)} nao esta IN_PROGRESS.")
         if claim_id and task.metadata.get("claim_id") != claim_id:
             raise TaskDispatcherError("Claim id nao confere; worker recusado.")
-        result = self._run_worker(task, worker_fn=None, config=config, models=models)
+        claim = task.metadata.get("claim_id", "")
+        result = self._run_worker(
+            task, worker_fn=None, config=config, models=models, limits=limits
+        )
+        # Cancelada ou reatribuída durante a execução: o resultado tardio não
+        # pode virar DONE por cima da decisão de quem cancelou. DONE no mesmo run
+        # é o próprio worker (tool kanban_complete), que solta o claim ao fechar;
+        # aí vale o veredito do processo.
+        atual = self.wm.get_task(task.id)
+        ainda_minha = (
+            atual.status == "IN_PROGRESS" and atual.metadata.get("claim_id", "") == claim
+        ) or (
+            atual.status == "DONE"
+            and atual.metadata.get("run_id", "") == task.metadata.get("run_id", "")
+        )
+        if not ainda_minha:
+            return WorkerResult(
+                False,
+                error=f"task passou a {atual.status} durante a execução; resultado descartado",
+                usage=result.usage,
+            )
         if result.success:
             try:
                 self._complete_task(task.id, result.summary, gate_receipt=result.gate_receipt)
             except TaskDispatcherError as exc:
                 self._fail_task(task.id, str(exc))
-                return WorkerResult(False, error=str(exc))
+                return WorkerResult(False, error=str(exc), usage=result.usage)
         else:
             self._fail_task(
                 task.id, result.error or result.summary, force_blocked=result.blocked
@@ -679,6 +774,7 @@ class TaskDispatcher:
         worker_fn: WorkerFn | None,
         config: str | Path,
         models: str | Path,
+        limits: WorkerLimits | None = None,
     ) -> WorkerResult:
         self.heartbeat(task.id, claim_id=task.metadata.get("claim_id", ""), note="worker started")
         run_id = task.metadata.get("run_id", "")
@@ -702,7 +798,13 @@ class TaskDispatcher:
                 else:
                     result = WorkerResult(True, summary="" if raw is None else str(raw))
             else:
-                result = self._run_orchestrator_subprocess(task, config=config, models=models)
+                result = (
+                    self._run_bounded_subprocess(
+                        task, config=config, models=models, limits=limits
+                    )
+                    if limits is not None
+                    else self._run_orchestrator_subprocess(task, config=config, models=models)
+                )
             return result
         except Exception as exc:
             result = WorkerResult(False, error=str(exc))
@@ -840,6 +942,76 @@ class TaskDispatcher:
             error=err or f"worker exit {proc.returncode}",
             blocked=autopilot_task,
         )
+
+    def _run_bounded_subprocess(
+        self,
+        task: Task,
+        *,
+        config: str | Path,
+        models: str | Path,
+        limits: WorkerLimits,
+    ) -> WorkerResult:
+        """Executa a task em ``bauer run`` com tetos próprios e mede o consumo."""
+        worktree = self._maybe_setup_worktree(task)
+        effective_ws = worktree.path if worktree else self.workspace
+        cmd = _bounded_worker_command(
+            task, effective_ws, config=config, models=models, limits=limits
+        )
+        timeout = max(1.0, float(limits.timeout_s))
+        task_timeout = _to_int(task.metadata.get("max_runtime_seconds"))
+        if task_timeout > 0:
+            timeout = min(timeout, float(task_timeout))
+        log_path = self._task_log_path(task)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        # Fora do workspace: as ferramentas da task não alcançam o relatório.
+        with tempfile.TemporaryDirectory(prefix="bauer-usage-") as pasta:
+            usage_path = Path(pasta) / "usage.json"
+            env = _worker_env(task, effective_ws)
+            env["BAUER_USAGE_REPORT_PATH"] = str(usage_path)
+            # Caminhos, não segredos: sem eles o worker leria outro ~/.bauer.
+            for nome in ("BAUER_HOME", "OLLAMA_HOST"):
+                if os.environ.get(nome):
+                    env[nome] = os.environ[nome]
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(Path(config).resolve().parent),
+                env=env,
+                # Grupo próprio: no timeout caem também os comandos da task.
+                start_new_session=os.name != "nt",
+            )
+            try:
+                with self._lock():
+                    self.wm.update_task_metadata(task.id, metadata={"worker_pid": proc.pid})
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                stdout, stderr = proc.communicate()
+                _write_log(log_path, cmd, stdout or "", stderr or "", returncode=-1)
+                return WorkerResult(
+                    False, error=f"timeout apos {timeout:.0f}s", usage=_read_usage(usage_path)
+                )
+            except BaseException:
+                _kill_tree(proc)
+                proc.communicate()
+                raise
+            usage = _read_usage(usage_path)
+        _write_log(log_path, cmd, stdout, stderr, proc.returncode)
+        if proc.returncode != 0:
+            err = (stderr or "").strip() or (stdout or "").strip()
+            return WorkerResult(
+                False, error=err[-2000:] or f"worker exit {proc.returncode}", usage=usage
+            )
+        summary = (stdout or "").strip()[-2000:]
+        artifact = self._finalize_worktree(task, worktree)
+        if artifact:
+            summary = (summary + "\n\n" + artifact).strip()
+        return WorkerResult(True, summary=summary or "bauer run concluido", usage=usage)
 
     def _maybe_setup_worktree(self, task: Task):
         """Cria um git worktree para a task se o workspace for repo git.
@@ -1056,6 +1228,7 @@ def _clear_claim_metadata(*, last_error: bool) -> dict[str, str | None]:
         "claim_expires": None,
         "claimed_by": None,
         "worker_pid": None,
+        "supervisor_pid": None,
         "heartbeat_at": None,
     }
     if not last_error:
@@ -1225,6 +1398,45 @@ def _worker_command(
         *common,
         *budget_options,
     ]
+
+
+def _bounded_worker_command(
+    task: Task,
+    workspace: Path,
+    *,
+    config: str | Path,
+    models: str | Path,
+    limits: WorkerLimits,
+) -> list[str]:
+    return [
+        sys.executable, "-m", "bauer.cli", "run", _task_prompt(task),
+        "--workspace", str(workspace),
+        "--config", str(Path(config).resolve()),
+        "--models", str(Path(models).resolve()),
+        "--max-cost", f"{limits.max_cost_usd:.6f}",
+        "--max-minutes", str(limits.max_minutes),
+        "--max-tool-calls", str(limits.max_tool_calls),
+        "--approval", limits.approval,
+    ]
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
+    proc.kill()
+
+
+def _read_usage(path: Path) -> dict | None:
+    """Consumo gravado pelo worker, ou None se ele morreu antes de gravar."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _worker_env(

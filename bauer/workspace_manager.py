@@ -30,6 +30,7 @@ _META_KEYS = {
     "claimed_by",
     "run_id",
     "worker_pid",
+    "supervisor_pid",
     "heartbeat_at",
     "attempts",
     "max_retries",
