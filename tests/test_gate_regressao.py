@@ -20,10 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from bauer.core.kernel.gates.baseline import (
+from bauer.agno_runtime.gates.baseline import (
     caminho_baseline, comparar, extrair_falhas, gravar_baseline, ler_baseline,
 )
-from bauer.core.kernel.gates.tests import TestsGate
+from bauer.agno_runtime.gates.tests import TestsGate
 
 
 class _Step:
@@ -185,7 +185,7 @@ def test_baseline_fica_no_ruido_ignorado_pelo_git(tmp_path):
     """O arquivo mora em memory/runtime/ — que o gate já ignora ao detectar
     mudança. Senão gravá-lo sujaria o repo e faria o gate disparar sozinho no
     run seguinte."""
-    from bauer.core.kernel.gates.tests import _e_ruido
+    from bauer.agno_runtime.gates.tests import _e_ruido
 
     repo = _repo(tmp_path)
     rel = caminho_baseline(repo).relative_to(repo).as_posix()

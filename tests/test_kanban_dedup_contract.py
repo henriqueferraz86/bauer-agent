@@ -35,6 +35,6 @@ def test_real_create_refreshes_read_and_repeated_create_is_executed(tmp_path):
 
 
 def test_tests_gate_recognizes_kanban_write_without_git(tmp_path):
-    from bauer.core.kernel.gates.tests import houve_mudanca
+    from bauer.agno_runtime.gates.tests import houve_mudanca
 
     assert houve_mudanca(tmp_path, {"tools_usadas": ["kanban_write"]})

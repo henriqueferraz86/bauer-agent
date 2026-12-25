@@ -18,7 +18,7 @@ def kernel_temp(*, evaluator: Any = None, control: Any = None,
     """(kernel, raiz) — Kernel de verdade sobre store descartável."""
     from bauer.core.events.bus import EventBus
     from bauer.core.kernel import BauerKernel
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -75,6 +75,6 @@ class GatePlantado:
         self._motivo = motivo
 
     def check(self, *, request, result):
-        from bauer.core.kernel.evaluator import GateResult
+        from bauer.agno_runtime.evaluator import GateResult
 
         return GateResult(self.name, self._passa, self._motivo)

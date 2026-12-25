@@ -66,7 +66,7 @@ class ScopeGate:
 
         contrato = self.contrato
         if contrato is None:
-            from ...task import TaskContract
+            from ...core.task import TaskContract
             contrato = TaskContract.descobrir(self.workspace)
         if contrato is None or not contrato.tem_escopo:
             # Sem contrato (ou contrato sem escopo declarado) não há o que

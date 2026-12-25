@@ -5,6 +5,21 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Governança pelo Agno (Sprint 98, plano 069 fase 4)
+
+- Novo pacote `bauer/agno_runtime`: admissão, aprovação, orçamento, gates e fechamento do
+  run sem máquina de estados. Ainda não é usado pelos comandos; isso é a fase 5.
+- O kill-switch passa a valer antes de cada chamada ao Agno, inclusive com
+  `kernel.enabled: false`. Nesse modo, `/chat` responde 503.
+- Cancelar um run em outro processo agora interrompe o que está rodando.
+- Hook de governança que quebra bloqueia o run, em vez de só aparecer no log.
+- Gates de qualidade mudaram de `core/kernel/gates` para `agno_runtime/gates`.
+- `bauer benchmark` respeita `tools.shell_enabled`: cenários que pedem `pytest`
+  reprovavam com qualquer modelo.
+- `bauer run` avisa quando o terminal está desligado, e lembra o modelo de que nada foi
+  feito quando ele se diz pronto sem ter usado ferramentas.
+
+
 ### Sprint 97 — chat interativo da CLI pelo Agno
 
 - `bauer agent` e o `/loop` dele rodam pelo Agno por padrão, com o histórico, as

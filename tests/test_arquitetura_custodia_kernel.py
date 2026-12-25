@@ -38,6 +38,11 @@ PERMITIDOS: dict[str, tuple[int, str]] = {
         "escrito pela thread órfã. Agora passa pelos guardas — que é o que este "
         "ratchet existe para forçar",
     ),
+    "agno_runtime/governance.py": (
+        1,
+        "Substitui o Kernel (plano 069): um único ponto, _fecha(), encerra o run "
+        "depois dos gates; falha e cancelamento passam pelo guarda do RunManager",
+    ),
     # recuperação pós-restart: marcar run preso como failed É o mecanismo
     "core/runtime/resilience.py": (
         0,

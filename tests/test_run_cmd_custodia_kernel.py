@@ -19,7 +19,7 @@ import pytest
 
 from bauer.core.events.bus import EventBus
 from bauer.core.kernel import BauerKernel, KernelRequest
-from bauer.core.kernel.evaluator import Evaluator
+from bauer.agno_runtime.evaluator import Evaluator
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -126,7 +126,7 @@ def test_cancelado_nao_roda_gate(tmp_path):
     ev = Evaluator([type("G", (), {
         "name": "espia",
         "check": lambda self, *, request, result: (rodou.append(1), __import__(
-            "bauer.core.kernel.evaluator", fromlist=["GateResult"]
+            "bauer.agno_runtime.evaluator", fromlist=["GateResult"]
         ).GateResult("espia", True))[1],
     })()])
     k = _kernel(tmp_path, evaluator=ev)

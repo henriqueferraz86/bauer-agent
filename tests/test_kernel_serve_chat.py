@@ -236,8 +236,8 @@ def test_chat_via_kernel_replan_restores_context_and_injects_feedback(tmp_path: 
     assert assistants == ["corrigido"]
 
 
-def test_chat_kernel_disabled_ignores_kill_switch(tmp_path: Path):
-    """Caminho legado NUNCA consulta o kill-switch — sem regressão de escopo."""
+def test_chat_kernel_disabled_respeita_kill_switch(tmp_path: Path):
+    """Sprint 98: o kill-switch vale em todo Agent.run, com ou sem Kernel."""
     from bauer.core.runtime.resilience import RuntimeControl
     from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -249,5 +249,5 @@ def test_chat_kernel_disabled_ignores_kill_switch(tmp_path: Path):
     RuntimeControl(store=JsonlStateStore(runtime_root)).set_kill_switch(True)
 
     resp = TestClient(app).post("/chat", json={"message": "oi"})
-    assert resp.status_code == 200
-    assert resp.json()["response"] == "legado ignora kill switch"
+    assert resp.status_code == 503
+    assert "kill-switch" in resp.json()["detail"]

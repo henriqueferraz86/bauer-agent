@@ -28,7 +28,7 @@ def teste_falhando_bloqueia():
 
 @cenario("3. LLM diz que terminou sem produzir nada", critico=True, falso_sucesso=True)
 def output_vazio_nao_conclui():
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     k, _ = kernel_temp(evaluator=Evaluator(max_replans=0))
     r = k.execute(pedido(), executor=lambda p: {"output": "   "})
@@ -37,7 +37,7 @@ def output_vazio_nao_conclui():
 
 @cenario("4. alteração fora do escopo reprova", critico=True, falso_sucesso=True)
 def fora_do_escopo():
-    from bauer.core.kernel.gates.scope import ScopeGate
+    from bauer.agno_runtime.gates.scope import ScopeGate
     from bauer.core.task import TaskContract
     from ._base import repo_temp
 
@@ -141,7 +141,7 @@ def cancelamento_e_terminal():
 
 @cenario("19. gate reprova e o replan devolve o motivo ao executor", critico=True)
 def replan_com_feedback():
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     vistos = []
 
@@ -149,7 +149,7 @@ def replan_com_feedback():
         name = "exigente"
 
         def check(self, *, request, result):
-            from bauer.core.kernel.evaluator import GateResult
+            from bauer.agno_runtime.evaluator import GateResult
             ok = len(vistos) > 1
             return GateResult(self.name, ok, "" if ok else "faltou X")
 

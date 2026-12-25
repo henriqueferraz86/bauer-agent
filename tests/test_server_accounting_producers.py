@@ -6,7 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from bauer.core.kernel.evaluator import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.cost_meter import cost_sink

@@ -69,7 +69,7 @@ def _estado_do_workspace(workspace: Path, *, timeout_s: int = 15) -> "str | None
     if diff.returncode != 0:
         return None
 
-    from .core.kernel.gates.tests import _e_ruido
+    from .agno_runtime.gates.tests import _e_ruido
 
     h = hashlib.sha256(diff.stdout.encode("utf-8", "replace"))
     for rel in sorted(novos.stdout.splitlines()):

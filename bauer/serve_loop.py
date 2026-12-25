@@ -40,6 +40,14 @@ LOOP_CONFIRM_NUDGE = (
     "`RESULTADO: PENDENTE` se ele não foi cumprido por inteiro."
 )
 
+#: Acrescentado quando a execução inteira não usou nenhuma ferramenta. Medido em
+#: 2026-12-25: llama-3.1-8b disse "concluído" sem criar o arquivo pedido.
+NO_TOOLS_NOTE = (
+    "\n\nAtenção: nenhuma ferramenta foi usada nesta execução. Nenhum arquivo foi "
+    "criado ou alterado e nenhum comando foi executado. Se o objetivo pedia "
+    "qualquer uma dessas coisas, ele NÃO foi cumprido: use as ferramentas agora."
+)
+
 _VERDICT_RE = re.compile(
     r"RESULTADO\s*:\s*`?\s*(CONCLU[IÍ]D[OA]|PENDENTE)", re.IGNORECASE)
 
@@ -372,7 +380,7 @@ def run_loop_rounds(
                 last_text = strip_verdict(last_text) or last_text
                 break
             confirm_pending = True
-            ctx.add_user(confirm_nudge)
+            ctx.add_user(confirm_nudge if all_tool_log else confirm_nudge + NO_TOOLS_NOTE)
         else:
             confirm_pending = False
             asked_verdict = bool(text.strip())

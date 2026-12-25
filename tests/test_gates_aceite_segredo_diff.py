@@ -22,7 +22,7 @@ import subprocess
 
 import pytest
 
-from bauer.core.kernel.gates import AcceptanceGate, DiffGate, SecretsGate
+from bauer.agno_runtime.gates import AcceptanceGate, DiffGate, SecretsGate
 from bauer.core.task import TaskContract
 
 

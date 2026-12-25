@@ -8,7 +8,7 @@ import multiprocessing
 import pytest
 
 from bauer.core.kernel import BauerKernel, KernelRequest
-from bauer.core.kernel.evaluator import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.autonomy import BudgetExceededError, BudgetManager
 from bauer.core.runtime.resilience import RunHeartbeat, RuntimeRecovery

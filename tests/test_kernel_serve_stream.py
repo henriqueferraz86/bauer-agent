@@ -204,8 +204,8 @@ def test_stream_budget_exceeded_blocks_without_llm(tmp_path: Path):
     assert run.status == "failed" and "budget" in (run.error or "")
 
 
-def test_stream_legacy_path_untouched(tmp_path: Path):
-    """kernel.enabled=false: /stream ignora kill-switch (sem regressão de escopo)."""
+def test_stream_sem_kernel_respeita_kill_switch(tmp_path: Path):
+    """Sprint 98: o kill-switch vale em todo Agent.run, com ou sem Kernel."""
     from bauer.core.runtime.resilience import RuntimeControl
     from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -215,7 +215,7 @@ def test_stream_legacy_path_untouched(tmp_path: Path):
     RuntimeControl(store=JsonlStateStore(tmp_path / "sessions" / ".." / "runtime")).set_kill_switch(True)
 
     resp = TestClient(app).get("/stream?message=oi")
-    assert "legado segue normal" in resp.text
+    assert "legado segue normal" not in resp.text
     assert "event: done" in resp.text
 
 

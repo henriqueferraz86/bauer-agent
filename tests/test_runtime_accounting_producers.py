@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from bauer.cli import app
 from bauer.config_loader import BauerConfig, ModelSection
-from bauer.core.kernel.evaluator import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.kernel.kernel import BauerKernel
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager

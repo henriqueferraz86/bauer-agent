@@ -343,7 +343,8 @@ def run(
         risk_threshold=float(getattr(cfg.loop, "approval_risk_threshold", 0.4)),
     ))
 
-    _banner(ws, model_name, provider_efetivo, limits, kernel is not None)
+    _banner(ws, model_name, provider_efetivo, limits, kernel is not None,
+            terminal=bool(cfg.tools.shell_enabled))
 
     from ..serve_loop import run_loop_rounds
     budget = limits.budget()
@@ -552,7 +553,8 @@ def run(
     raise typer.Exit(code=EXIT_OK)
 
 
-def _banner(ws: Path, model: str, provider: str, limits, governed: bool) -> None:
+def _banner(ws: Path, model: str, provider: str, limits, governed: bool,
+            *, terminal: bool = True) -> None:
     from ..ui import session_header
 
     meta = [
@@ -561,6 +563,8 @@ def _banner(ws: Path, model: str, provider: str, limits, governed: bool) -> None
         f"limites: {limits.banner_pt()}",
         "Ctrl+C interrompe · custo estimado",
     ]
+    if not terminal:
+        meta.append("terminal desligado: não roda comandos (tools.shell_enabled)")
     console.print(session_header(
         "bauer run",
         workspace=str(ws),

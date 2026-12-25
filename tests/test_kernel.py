@@ -626,7 +626,7 @@ def test_recover_marks_stuck_runs_failed(kit):
 
 
 def test_default_gates_pass_good_output():
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     v = Evaluator().evaluate(run_id="r", request=None,
                              result={"output": "resultado útil"})
@@ -634,7 +634,7 @@ def test_default_gates_pass_good_output():
 
 
 def test_empty_output_reproved():
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     v = Evaluator().evaluate(run_id="r", request=None, result={"output": "  "})
     assert not v.passed and "non_empty_output" in v.reason
@@ -657,7 +657,7 @@ def test_traceback_in_output_reproved():
 
     CUSTO ACEITO: até o gate de testes existir, "fiz tudo!" + traceback passa.
     """
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     v = Evaluator().evaluate(run_id="r", request=None, result={
         "output": "Traceback (most recent call last):\n  File ..."
@@ -673,7 +673,7 @@ def test_traceback_in_output_reproved():
 
 
 def test_callable_gate_with_reason():
-    from bauer.core.kernel.evaluator import CallableGate, Evaluator
+    from bauer.agno_runtime.evaluator import CallableGate, Evaluator
 
     gate = CallableGate("tem_oi", lambda req, res: "" if "oi" in str(res.get("output"))
                         else "faltou 'oi' no output")
@@ -684,7 +684,7 @@ def test_callable_gate_with_reason():
 
 
 def test_broken_gate_does_not_reprove():
-    from bauer.core.kernel.evaluator import CallableGate, Evaluator
+    from bauer.agno_runtime.evaluator import CallableGate, Evaluator
 
     def _boom(req, res):
         raise RuntimeError("gate bugado")
@@ -695,7 +695,7 @@ def test_broken_gate_does_not_reprove():
 
 
 def test_broken_critical_gate_blocks_completion():
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     class CriticalBrokenGate:
         name = "critical_broken"
@@ -713,7 +713,7 @@ def test_broken_critical_gate_blocks_completion():
 
 def test_replan_fixes_on_second_execution(kit):
     """Gate reprova a 1ª execução → replan re-executa com feedback → passa."""
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     _, bus, runs = kit
     calls: list[dict] = []
@@ -747,7 +747,7 @@ def test_replan_budget_exhausted_fails(kit):
     parado tem teste próprio em `test_sinais_de_progresso.py`; aqui o que
     importa é o fim do ORÇAMENTO.
     """
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     _, bus, runs = kit
     calls = {"n": 0}

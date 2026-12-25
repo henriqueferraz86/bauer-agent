@@ -10,7 +10,7 @@ transição de estado. Cada teste abaixo falha sem a revalidação.
 from __future__ import annotations
 
 from bauer.core.kernel import BauerKernel, KernelRequest, continue_governed
-from bauer.core.kernel.evaluator import CallableGate, Evaluator
+from bauer.agno_runtime.evaluator import CallableGate, Evaluator
 from bauer.core.policy.approvals import ApprovalManager
 from bauer.core.policy.engine import PolicyEngine
 from bauer.core.runtime.autonomy import BudgetManager

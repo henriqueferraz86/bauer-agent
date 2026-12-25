@@ -227,7 +227,7 @@ def test_stream_timeout_does_not_make_hidden_worker_question_approvable(tmp_path
 
 @pytest.mark.parametrize('mode', ['bauer_native', 'agno'])
 def test_kernel_rejection_does_not_present_an_undelivered_shell_question(tmp_path, monkeypatch, mode):
-    from bauer.core.kernel.evaluator import Evaluator, Verdict
+    from bauer.agno_runtime.evaluator import Evaluator, Verdict
 
     monkeypatch.setenv('BAUER_HOME', str(tmp_path / 'home'))
     monkeypatch.setattr('bauer.server._MEMORY_PREFETCH_ENABLED', False)
