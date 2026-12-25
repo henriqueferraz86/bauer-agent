@@ -1,7 +1,7 @@
 """Quem pode declarar o desfecho de um Run — e por quê.
 
 O critério 4 do plano de harness diz: "o agente não pode declarar sucesso sem
-validação". Na prática isso significa que ``complete_run()`` pertence ao Kernel,
+validação". Na prática isso significa que ``complete_run()`` pertence à Governance,
 depois dos gates. Um caller que fecha o run à mão está declarando sucesso por
 conta própria — foi exatamente o que o S7 mediu no ``bauer run``, onde o
 Evaluator nunca rodava.
@@ -27,20 +27,10 @@ RAIZ = Path(__file__).resolve().parent.parent / "bauer"
 #: O número é a contagem esperada de ocorrências de complete_run/fail_run —
 #: subir exige justificar; descer é progresso e o teste pede para atualizar.
 PERMITIDOS: dict[str, tuple[int, str]] = {
-    # o dono legítimo: é ele que fecha depois dos gates
-    "core/kernel/kernel.py": (
-        4,
-        "o Kernel É o dono do ciclo de vida — complete_run/fail_run depois dos "
-        "gates, mais o cancelamento e o guarda de terminal (_fail_se_nao_terminal). "
-        "Caiu de 8 para 6 em 2026-08-16: o stream() fechava run por fora em três "
-        "pontos (fail_run cru no erro do executor e na reprovação do gate, "
-        "update_run(cancelled) na desconexão), apagando desfecho terminal já "
-        "escrito pela thread órfã. Agora passa pelos guardas — que é o que este "
-        "ratchet existe para forçar",
-    ),
+    # o dono legítimo: fecha depois dos gates
     "agno_runtime/governance.py": (
         1,
-        "Substitui o Kernel (plano 069): um único ponto, _fecha(), encerra o run "
+        "Dona do ciclo de vida: um único ponto, _fecha(), encerra o run "
         "depois dos gates; falha e cancelamento passam pelo guarda do RunManager",
     ),
     # recuperação pós-restart: marcar run preso como failed É o mecanismo

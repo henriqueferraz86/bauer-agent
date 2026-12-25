@@ -1,9 +1,4 @@
-"""Bauer Kernel — Sprint 1 (fachada + máquina de estados + flag).
-
-O Kernel COMPÕE RunManager/PolicyEngine/EventBus existentes — estes testes
-verificam a ordem do ciclo de vida, a legalidade das transições e que o
-caminho legado (queued→running→completed) permanece intocado.
-"""
+"""Ciclo de vida de um run pela ``Governance``: policy, aprovação, gates, retry e stream."""
 
 from __future__ import annotations
 
@@ -13,8 +8,7 @@ from pathlib import Path
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest, KernelStateError, kernel_enabled
-from bauer.core.kernel.states import KERNEL_TRANSITIONS, can_transition, ensure_transition
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.core.runtime.run_manager import RUN_STATUSES, RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -40,71 +34,17 @@ def test_legacy_statuses_still_present():
         assert s in RUN_STATUSES
 
 
-def test_terminal_states_have_no_exit():
-    for terminal in ("completed", "failed", "cancelled"):
-        assert KERNEL_TRANSITIONS[terminal] == set()
-
-
-def test_can_transition_happy_path():
-    for a, b in [("created", "planning"), ("planning", "policy_check"),
-                 ("policy_check", "queued"), ("queued", "running"),
-                 ("running", "evaluating"), ("evaluating", "completed"),
-                 ("running", "completed")]:
-        assert can_transition(a, b), f"{a} → {b} deveria ser legal"
-
-
-def test_illegal_transition_raises():
-    with pytest.raises(KernelStateError):
-        ensure_transition("created", "running")  # pula planning/policy/queued
-    with pytest.raises(KernelStateError):
-        ensure_transition("completed", "running")  # terminal não sai
-
-
-def test_replan_and_recovery_paths_are_legal():
-    assert can_transition("evaluating", "planning")      # replan
-    assert can_transition("running", "retrying")
-    assert can_transition("retrying", "queued")
-    assert can_transition("running", "paused")
-    assert can_transition("paused", "queued")
-    assert can_transition("waiting_approval", "queued")  # aprovação concedida
-
-
 # ─── ciclo de vida via fachada ───────────────────────────────────────────────
-
-
-def test_execute_happy_path_traverses_states(kit):
-    _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
-    out = kernel.execute(KernelRequest(task="diga oi", agent_id="a1"),
-                         executor=_ok_executor)
-    assert out.ok and out.status == "completed"
-    assert out.output == "ok:diga oi"
-    assert out.trajectory == ["created", "planning", "policy_check", "queued",
-                              "running", "completed"]
-    # persistido de verdade no RunManager existente
-    run = runs.get_run(out.run_id)
-    assert run is not None and run.status == "completed"
-
-
-def test_execute_publishes_state_events(kit):
-    _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
-    out = kernel.execute(KernelRequest(task="x"), executor=_ok_executor)
-    types = [e.event_type for e in bus.list_events(run_id=out.run_id)]
-    assert "run.created" in types
-    assert "run.state.changed" in types   # planning/policy_check auditáveis
-    assert "run.started" in types
-    assert "run.completed" in types
 
 
 def test_executor_exception_fails_run(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
+    kernel = Governance(runs=runs, bus=bus)
 
     def _boom(payload):
         raise RuntimeError("provider caiu")
 
-    out = kernel.execute(KernelRequest(task="x"), executor=_boom)
+    out = kernel.execute(RunRequest(task="x"), executor=_boom)
     assert out.status == "failed" and "provider caiu" in (out.error or "")
     run = runs.get_run(out.run_id)
     assert run.status == "failed"
@@ -114,9 +54,9 @@ def test_executor_exception_fails_run(kit):
 
 def test_executor_failed_result_fails_run(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
+    kernel = Governance(runs=runs, bus=bus)
     out = kernel.execute(
-        KernelRequest(task="x"),
+        RunRequest(task="x"),
         executor=lambda p: {"status": "failed", "error": "sem tokens"},
     )
     assert out.status == "failed" and "sem tokens" in (out.error or "")
@@ -145,8 +85,8 @@ def test_policy_deny_fails_before_execution(kit):
         called["n"] += 1
         return {"status": "completed", "output": "x"}
 
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("deny", "bloqueado"))
-    out = kernel.execute(KernelRequest(task="rm -rf"), executor=_exec)
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("deny", "bloqueado"))
+    out = kernel.execute(RunRequest(task="rm -rf"), executor=_exec)
     assert out.status == "failed" and out.policy_action == "deny"
     assert "bloqueado" in (out.error or "")
     assert called["n"] == 0  # NUNCA executou
@@ -154,8 +94,8 @@ def test_policy_deny_fails_before_execution(kit):
 
 def test_policy_ask_parks_in_waiting_approval(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("ask"))
-    out = kernel.execute(KernelRequest(task="deploy"), executor=_ok_executor)
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("ask"))
+    out = kernel.execute(RunRequest(task="deploy"), executor=_ok_executor)
     assert out.status == "waiting_approval" and out.policy_action == "ask"
     types = [e.event_type for e in bus.list_events(run_id=out.run_id)]
     assert "approval.requested" in types and "policy.evaluated" in types
@@ -163,8 +103,8 @@ def test_policy_ask_parks_in_waiting_approval(kit):
 
 def test_policy_allow_executes(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("allow"))
-    out = kernel.execute(KernelRequest(task="ls", operation="filesystem.read"),
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("allow"))
+    out = kernel.execute(RunRequest(task="ls", operation="filesystem.read"),
                          executor=_ok_executor)
     assert out.ok and out.policy_action == "allow"
 
@@ -190,15 +130,14 @@ class _StubEvaluator:
 
 def test_evaluator_gate_blocks_completion(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=_StubEvaluator(False))
+    kernel = Governance(runs=runs, bus=bus, evaluator=_StubEvaluator(False))
     def metered_executor(payload):
         return {"status": "completed", "output": "ok", "cost_estimate": 0.25,
                 "tool_calls_count": 3, "usage_known": True, "llm_calls_count": 2,
                 "elapsed_seconds": 0.1}
 
-    out = kernel.execute(KernelRequest(task="x"), executor=metered_executor)
+    out = kernel.execute(RunRequest(task="x"), executor=metered_executor)
     assert out.status == "failed" and "quality gate" in (out.error or "")
-    assert "evaluating" in out.trajectory
     run = runs.get_run(out.run_id)
     assert run.validation_passed is False
     assert run.validation_results == [{"gate": "stub_gate", "passed": False, "reason": ""}]
@@ -217,22 +156,22 @@ def test_terminal_elapsed_includes_quality_gate_time(kit):
             time.sleep(0.03)
             return super().evaluate(run_id=run_id, request=request, result=result)
 
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=SlowEvaluator(True))
-    out = kernel.execute(KernelRequest(task="x"), executor=_ok_executor)
+    kernel = Governance(runs=runs, bus=bus, evaluator=SlowEvaluator(True))
+    out = kernel.execute(RunRequest(task="x"), executor=_ok_executor)
     assert out.ok
     assert runs.get_run(out.run_id).elapsed_seconds >= 0.03
 
 
 def test_failed_executor_retains_reported_usage(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
+    kernel = Governance(runs=runs, bus=bus)
 
     def failed_executor(payload):
         return {"status": "failed", "error": "provider failed", "cost_estimate": 0.4,
                 "tool_calls_count": 1, "usage_known": True, "llm_calls_count": 1,
                 "elapsed_seconds": 0.2}
 
-    out = kernel.execute(KernelRequest(task="x"), executor=failed_executor)
+    out = kernel.execute(RunRequest(task="x"), executor=failed_executor)
     assert out.status == "failed"
     run = runs.get_run(out.run_id)
     assert run.cost_estimate == 0.4
@@ -244,9 +183,8 @@ def test_failed_executor_retains_reported_usage(kit):
 
 def test_evaluator_pass_completes(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=_StubEvaluator(True))
-    out = kernel.execute(KernelRequest(task="x"), executor=_ok_executor)
-    assert out.ok and "evaluating" in out.trajectory
+    kernel = Governance(runs=runs, bus=bus, evaluator=_StubEvaluator(True))
+    out = kernel.execute(RunRequest(task="x"), executor=_ok_executor)
     run = runs.get_run(out.run_id)
     assert run.validation_passed is True
     assert run.validation_results == [{"gate": "stub_gate", "passed": True, "reason": ""}]
@@ -276,100 +214,14 @@ class _StubAdapter:
         return {"status": "healthy", "runtime_adapter": self.name}
 
 
-def test_execute_via_adapter_contract(kit):
-    """Sem executor injetado, o Kernel resolve o adapter e chama run_agent."""
-    _, bus, runs = kit
-    adapter = _StubAdapter()
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: adapter)
-    out = kernel.execute(KernelRequest(task="oi", runtime_adapter="stub"))
-    assert out.ok and out.output == "adapter:oi"
-    assert runs.get_run(out.run_id).runtime_adapter == "stub"
-
-
-def test_adapter_payload_carries_run_id(kit):
-    _, bus, runs = kit
-    seen: dict = {}
-
-    class _Cap(_StubAdapter):
-        def run_agent(self, request):
-            seen.update(request)
-            return {"status": "completed", "output": "x"}
-
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _Cap())
-    out = kernel.execute(KernelRequest(task="t"))
-    assert seen["run_id"] == out.run_id and seen["task"] == "t"
-
-
-def test_pause_resume_cycle(kit):
-    _, bus, runs = kit
-    adapter = _StubAdapter()
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: adapter)
-    run = runs.create_run(session_id="s1", runtime_adapter="stub", status="queued")
-    runs.start_run(run.id)
-
-    paused = kernel.pause(run.id)
-    assert paused["status"] == "paused"
-    assert runs.get_run(run.id).status == "paused"
-    # adapter sem pause_run → helper degrada p/ unsupported, sem quebrar
-    assert paused["adapter"]["status"] == "unsupported"
-
-    resumed = kernel.resume(run.id)
-    assert resumed["status"] == "queued"
-    assert runs.get_run(run.id).status == "queued"
-
-
-def test_pause_illegal_state_raises(kit):
-    _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _StubAdapter())
-    run = runs.create_run(session_id="s1", status="queued")  # não está running
-    with pytest.raises(KernelStateError):
-        kernel.pause(run.id)
-
-
-def test_cancel_notifies_adapter(kit):
-    _, bus, runs = kit
-    adapter = _StubAdapter()
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: adapter)
-    run = runs.create_run(session_id="s1", runtime_adapter="stub", status="queued")
-    result = kernel.cancel(run.id)
-    assert result["status"] == "cancelled"
-    assert adapter.stopped == [run.id]
-
-
 def test_cancel_idempotent_on_terminal(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _StubAdapter())
+    kernel = Governance(runs=runs, bus=bus)
     run = runs.create_run(session_id="s1", status="queued")
     runs.start_run(run.id)
     runs.complete_run(run.id)
     result = kernel.cancel(run.id)
     assert result["status"] == "completed"  # terminal não muda
-
-
-def test_healthcheck_via_kernel(kit):
-    _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _StubAdapter())
-    assert kernel.healthcheck()["status"] == "healthy"
-
-
-def test_healthcheck_helper_degrades_gracefully():
-    from bauer.core.runtime.adapters.base import (
-        adapter_healthcheck, adapter_pause, adapter_resume,
-    )
-
-    class _Bare:  # contrato antigo, sem os métodos opcionais
-        name = "bare"
-
-    assert adapter_healthcheck(_Bare())["status"] == "unknown"
-    assert adapter_pause(_Bare(), "r1")["status"] == "unsupported"
-    assert adapter_resume(_Bare(), "r1")["status"] == "unsupported"
 
 
 # ─── Sprint 3: governança no ciclo de vida ───────────────────────────────────
@@ -391,8 +243,8 @@ def test_kill_switch_cancels_before_any_work(kit):
         called["n"] += 1
         return {"status": "completed"}
 
-    kernel = BauerKernel(runs=runs, bus=bus, control=_KillSwitch(True))
-    out = kernel.execute(KernelRequest(task="x"), executor=_exec)
+    kernel = Governance(runs=runs, bus=bus, control=_KillSwitch(True))
+    out = kernel.execute(RunRequest(task="x"), executor=_exec)
     assert out.status == "cancelled" and called["n"] == 0
     assert "kill switch" in (out.error or "")
     assert runs.get_run(out.run_id).status == "cancelled"
@@ -400,8 +252,8 @@ def test_kill_switch_cancels_before_any_work(kit):
 
 def test_kill_switch_off_executes_normally(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, control=_KillSwitch(False))
-    out = kernel.execute(KernelRequest(task="x"), executor=_ok_executor)
+    kernel = Governance(runs=runs, bus=bus, control=_KillSwitch(False))
+    out = kernel.execute(RunRequest(task="x"), executor=_ok_executor)
     assert out.ok
 
 
@@ -410,9 +262,9 @@ def test_ask_creates_real_approval_and_approve_continues(kit, tmp_path):
 
     _, bus, runs = kit
     approvals = ApprovalManager(root=tmp_path / "runtime", event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("ask", "operação sensível"),
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("ask", "operação sensível"),
                          approvals=approvals)
-    out = kernel.execute(KernelRequest(task="deploy"), executor=_ok_executor)
+    out = kernel.execute(RunRequest(task="deploy"), executor=_ok_executor)
     assert out.status == "waiting_approval" and out.approval_id
 
     record = approvals.get(out.approval_id)
@@ -431,9 +283,9 @@ def test_deny_fails_the_waiting_run(kit, tmp_path):
 
     _, bus, runs = kit
     approvals = ApprovalManager(root=tmp_path / "runtime", event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("ask"),
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("ask"),
                          approvals=approvals)
-    out = kernel.execute(KernelRequest(task="deploy"), executor=_ok_executor)
+    out = kernel.execute(RunRequest(task="deploy"), executor=_ok_executor)
     result = kernel.deny(out.approval_id)
     assert result["status"] == "denied"
     run = runs.get_run(out.run_id)
@@ -448,9 +300,9 @@ def test_cost_recorded_in_budget_on_completion(kit):
         def record_run_cost(self, **kw):
             recorded.append(kw)
 
-    kernel = BauerKernel(runs=runs, bus=bus, budget=_Budget())
+    kernel = Governance(runs=runs, bus=bus, budget=_Budget())
     out = kernel.execute(
-        KernelRequest(task="x", agent_id="a9"),
+        RunRequest(task="x", agent_id="a9"),
         executor=lambda p: {"status": "completed", "output": "ok", "cost_estimate": 0.042},
     )
     assert out.ok
@@ -462,7 +314,7 @@ def test_cost_recorded_in_budget_on_completion(kit):
 def test_non_serializable_input_does_not_crash_persistence(kit):
     """client (objeto vivo) no input não pode quebrar o JsonlStateStore."""
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
+    kernel = Governance(runs=runs, bus=bus)
     seen: dict = {}
 
     class _FakeClient:
@@ -473,7 +325,7 @@ def test_non_serializable_input_does_not_crash_persistence(kit):
         return {"status": "completed", "output": "ok"}
 
     client = _FakeClient()
-    out = kernel.execute(KernelRequest(task="x", input={"client": client, "model": "m1"}),
+    out = kernel.execute(RunRequest(task="x", input={"client": client, "model": "m1"}),
                          executor=_exec)
     assert out.ok
     # o executor recebeu o objeto VIVO...
@@ -484,11 +336,11 @@ def test_non_serializable_input_does_not_crash_persistence(kit):
     assert "non-serializable" in str(stored["client"])
 
 
-def test_build_kernel_composes_governance(tmp_path):
-    """build_kernel liga control/approvals/budget por padrão (produção)."""
-    from bauer.core.kernel import build_kernel
+def test_build_governance_composes_governance(tmp_path):
+    """build_governance liga control/approvals/budget por padrão (produção)."""
+    from bauer.agno_runtime import build_governance
 
-    kernel = build_kernel(None, root=str(tmp_path / "runtime"),
+    kernel = build_governance(None, root=str(tmp_path / "runtime"),
                           workspace=str(tmp_path / "ws"))
     assert kernel.control is not None
     assert kernel.approvals is not None
@@ -509,12 +361,10 @@ def test_retry_succeeds_on_second_attempt(kit):
             raise RuntimeError("falha transitória")
         return {"status": "completed", "output": "ok"}
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    out = kernel.execute(KernelRequest(task="x", max_retries=2), executor=_flaky)
+    kernel = Governance(runs=runs, bus=bus)
+    out = kernel.execute(RunRequest(task="x", max_retries=2), executor=_flaky)
     assert out.ok and calls["n"] == 2
     # trajetória mostra o ciclo retrying → queued → running
-    assert "retrying" in out.trajectory
-    assert out.trajectory.count("running") == 2
 
 
 def test_retry_exhausted_fails(kit):
@@ -525,10 +375,9 @@ def test_retry_exhausted_fails(kit):
         calls["n"] += 1
         raise RuntimeError("permanente")
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    out = kernel.execute(KernelRequest(task="x", max_retries=2), executor=_always_fails)
+    kernel = Governance(runs=runs, bus=bus)
+    out = kernel.execute(RunRequest(task="x", max_retries=2), executor=_always_fails)
     assert out.status == "failed" and calls["n"] == 3  # 1 + 2 retries
-    assert out.trajectory.count("retrying") == 2
 
 
 def test_no_retry_by_default(kit):
@@ -539,58 +388,9 @@ def test_no_retry_by_default(kit):
         calls["n"] += 1
         raise RuntimeError("x")
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    out = kernel.execute(KernelRequest(task="x"), executor=_fails)
+    kernel = Governance(runs=runs, bus=bus)
+    out = kernel.execute(RunRequest(task="x"), executor=_fails)
     assert out.status == "failed" and calls["n"] == 1
-    assert "retrying" not in out.trajectory
-
-
-def test_fallback_adapter_takes_over(kit):
-    _, bus, runs = kit
-
-    class _Broken(_StubAdapter):
-        name = "broken"
-
-        def run_agent(self, request):
-            raise RuntimeError("adapter primário caiu")
-
-    good = _StubAdapter()
-    good.name = "good"
-    adapters = {"broken": _Broken(), "good": good}
-
-    kernel = BauerKernel(
-        runs=runs, bus=bus,
-        adapter_factory=lambda name, config=None: adapters[name or "broken"],
-    )
-    out = kernel.execute(KernelRequest(task="oi", runtime_adapter="broken",
-                                       fallback_adapters=["good"]))
-    assert out.ok and out.output == "adapter:oi"
-    # o run reflete o adapter que efetivamente executou
-    assert runs.get_run(out.run_id).runtime_adapter == "good"
-    # evento de fallback auditável
-    msgs = [e.message for e in bus.list_events(run_id=out.run_id) if e.message]
-    assert any("fallback" in m for m in msgs)
-
-
-def test_unresolvable_fallback_skipped_to_next(kit):
-    _, bus, runs = kit
-    good = _StubAdapter()
-    good.name = "good"
-
-    def _factory(name, config=None):
-        if name == "good":
-            return good
-        raise RuntimeError(f"adapter {name} não registrado")
-
-    def _fails(payload):
-        raise RuntimeError("primário caiu")
-
-    kernel = BauerKernel(runs=runs, bus=bus, adapter_factory=_factory)
-    out = kernel.execute(
-        KernelRequest(task="oi", fallback_adapters=["fantasma", "good"]),
-        executor=_fails,
-    )
-    assert out.ok and out.output == "adapter:oi"
 
 
 def test_recover_marks_stuck_runs_failed(kit):
@@ -604,8 +404,7 @@ def test_recover_marks_stuck_runs_failed(kit):
     data = runs.get_run(run.id).__dict__ | {"updated_at": old}
     runs.store.upsert("runs", data)
 
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _StubAdapter())
+    kernel = Governance(runs=runs, bus=bus)
     recovered = kernel.recover(max_age_s=900)
     assert any(r["run_id"] == run.id for r in recovered)
     assert runs.get_run(run.id).status == "failed"
@@ -718,15 +517,13 @@ def test_replan_fixes_on_second_execution(kit):
             return {"status": "completed", "output": "agora sim, corrigido"}
         return {"status": "completed", "output": ""}  # 1ª volta: output vazio
 
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=Evaluator(max_replans=1))
-    out = kernel.execute(KernelRequest(task="x"), executor=_exec)
+    kernel = Governance(runs=runs, bus=bus, evaluator=Evaluator(max_replans=1))
+    out = kernel.execute(RunRequest(task="x"), executor=_exec)
     assert out.ok and out.output == "agora sim, corrigido"
     assert len(calls) == 2
     # a 2ª execução recebeu o motivo da reprovação
     assert "output vazio" in calls[1]["replan_feedback"]
     # trajetória: ... running → evaluating → planning → ... → running → evaluating → completed
-    assert out.trajectory.count("evaluating") == 2
-    assert out.trajectory.count("planning") == 2  # 1 inicial + 1 replan
 
 
 def test_replan_budget_exhausted_fails(kit):
@@ -752,31 +549,31 @@ def test_replan_budget_exhausted_fails(kit):
         # mas nunca fica boa — o gate de saída não-vazia continua reprovando
         return {"status": "completed", "output": "   " * calls["n"]}
 
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=Evaluator(max_replans=2))
-    out = kernel.execute(KernelRequest(task="x"), executor=_sempre_ruim)
+    kernel = Governance(runs=runs, bus=bus, evaluator=Evaluator(max_replans=2))
+    out = kernel.execute(RunRequest(task="x"), executor=_sempre_ruim)
     assert out.status == "failed" and "quality gate" in (out.error or "")
     assert calls["n"] == 3  # 1 + 2 replans
 
 
-def test_build_kernel_wires_evaluator_from_config(tmp_path):
+def test_build_governance_wires_evaluator_from_config(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel import build_kernel
+    from bauer.agno_runtime import build_governance
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True, max_replans=3))
-    kernel = build_kernel(cfg, root=str(tmp_path / "rt"), workspace=str(tmp_path / "ws"))
+    kernel = build_governance(cfg, root=str(tmp_path / "rt"), workspace=str(tmp_path / "ws"))
     assert kernel.evaluator is not None and kernel.evaluator.max_replans == 3
 
     # Default LIGADO: sem gates, "o agente nao pode declarar sucesso sem
     # validacao" (criterio 4) seria aspiracao. Desligar exige dizer.
     cfg_default = BauerConfig(model=ModelSection(provider="ollama", name="x"))
-    kernel_default = build_kernel(cfg_default, root=str(tmp_path / "rt2"),
+    kernel_default = build_governance(cfg_default, root=str(tmp_path / "rt2"),
                                   workspace=str(tmp_path / "ws"))
     assert kernel_default.evaluator is not None
 
     cfg_off = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                           kernel=KernelSection(evaluator_enabled=False))
-    kernel_off = build_kernel(cfg_off, root=str(tmp_path / "rt3"),
+    kernel_off = build_governance(cfg_off, root=str(tmp_path / "rt3"),
                               workspace=str(tmp_path / "ws"))
     assert kernel_off.evaluator is None
 
@@ -804,12 +601,11 @@ def _stream_ok_executor(payload):
 
 def test_stream_happy_path_forwards_deltas_and_final(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus)
-    text, final = _consume_stream(kernel.stream(KernelRequest(task="oi"),
+    kernel = Governance(runs=runs, bus=bus)
+    text, final = _consume_stream(kernel.stream(RunRequest(task="oi"),
                                                 executor=_stream_ok_executor))
     assert text == "olá, mundo"
     assert final.ok and final.output == "olá, mundo"
-    assert final.trajectory == ["created", "planning", "policy_check", "queued", "running", "completed"]
     assert runs.get_run(final.run_id).status == "completed"
     assert runs.get_run(final.run_id).tool_calls_count == 2
 
@@ -823,8 +619,8 @@ def test_stream_forwards_deltas_before_failure(kit):
         yield {"event": "message.delta", "content": "parcial"}
         yield {"event": "run.failed", "error": "conexão caiu no meio"}
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    text, final = _consume_stream(kernel.stream(KernelRequest(task="x"),
+    kernel = Governance(runs=runs, bus=bus)
+    text, final = _consume_stream(kernel.stream(RunRequest(task="x"),
                                                 executor=_flaky_stream))
     assert text == "parcial"
     assert final.status == "failed" and "conexão caiu" in (final.error or "")
@@ -838,8 +634,8 @@ def test_stream_executor_exception_fails_run(kit):
         raise RuntimeError("provider indisponível")
         yield  # torna a função um generator (nunca alcançado)
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    _, final = _consume_stream(kernel.stream(KernelRequest(task="x"), executor=_boom))
+    kernel = Governance(runs=runs, bus=bus)
+    _, final = _consume_stream(kernel.stream(RunRequest(task="x"), executor=_boom))
     assert final.status == "failed" and "indisponível" in (final.error or "")
 
 
@@ -851,8 +647,8 @@ def test_stream_policy_deny_never_touches_executor(kit):
         called["n"] += 1
         yield {"event": "message.delta", "content": "x"}
 
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("deny", "bloqueado"))
-    _, final = _consume_stream(kernel.stream(KernelRequest(task="x"), executor=_exec))
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("deny", "bloqueado"))
+    _, final = _consume_stream(kernel.stream(RunRequest(task="x"), executor=_exec))
     assert final.status == "failed" and final.policy_action == "deny"
     assert called["n"] == 0
 
@@ -865,8 +661,8 @@ def test_stream_policy_ask_parks_before_executor(kit):
         called["n"] += 1
         yield {"event": "message.delta", "content": "x"}
 
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("ask"))
-    _, final = _consume_stream(kernel.stream(KernelRequest(task="x"), executor=_exec))
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("ask"))
+    _, final = _consume_stream(kernel.stream(RunRequest(task="x"), executor=_exec))
     assert final.status == "waiting_approval" and called["n"] == 0
 
 
@@ -878,19 +674,18 @@ def test_stream_kill_switch_cancels_before_executor(kit):
         called["n"] += 1
         yield {"event": "message.delta", "content": "x"}
 
-    kernel = BauerKernel(runs=runs, bus=bus, control=_KillSwitch(True))
-    _, final = _consume_stream(kernel.stream(KernelRequest(task="x"), executor=_exec))
+    kernel = Governance(runs=runs, bus=bus, control=_KillSwitch(True))
+    _, final = _consume_stream(kernel.stream(RunRequest(task="x"), executor=_exec))
     assert final.status == "cancelled" and called["n"] == 0
 
 
 def test_stream_evaluator_gate_blocks_completion(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, evaluator=_StubEvaluator(False))
-    text, final = _consume_stream(kernel.stream(KernelRequest(task="x"),
+    kernel = Governance(runs=runs, bus=bus, evaluator=_StubEvaluator(False))
+    text, final = _consume_stream(kernel.stream(RunRequest(task="x"),
                                                 executor=_stream_ok_executor))
     assert text == "olá, mundo"  # já emitido
     assert final.status == "failed" and "quality gate" in (final.error or "")
-    assert "evaluating" in final.trajectory
 
 
 def test_stream_forwards_intermediate_events_passthrough(kit):
@@ -905,8 +700,8 @@ def test_stream_forwards_intermediate_events_passthrough(kit):
         yield {"event": "message.delta", "content": " mundo"}
         yield {"event": "run.completed", "tool_calls_count": 1}
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    events = list(kernel.stream(KernelRequest(task="x"), executor=_stream))
+    kernel = Governance(runs=runs, bus=bus)
+    events = list(kernel.stream(RunRequest(task="x"), executor=_stream))
     kinds = [e["event"] for e in events]
     assert kinds == ["route", "message.delta", "tool", "message.delta", "final"]
     # o tool event chegou intacto (kernel não opina no formato)
@@ -934,8 +729,8 @@ def test_stream_persists_agent_activity_without_breaking_sse(kit):
         yield {"event": "agent.completed", "status": "completed", "agent_id": "bauer.research"}
         yield {"event": "run.completed"}
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    events = list(kernel.stream(KernelRequest(task="pesquise"), executor=_stream))
+    kernel = Governance(runs=runs, bus=bus)
+    events = list(kernel.stream(RunRequest(task="pesquise"), executor=_stream))
     assert [event["event"] for event in events] == [
         "agent.started", "agent.message.sent", "message.delta", "agent.completed", "final",
     ]
@@ -958,8 +753,8 @@ def test_stream_client_disconnect_cancels_run(kit):
         yield {"event": "message.delta", "content": "b"}
         yield {"event": "run.completed"}
 
-    kernel = BauerKernel(runs=runs, bus=bus)
-    gen = kernel.stream(KernelRequest(task="x"), executor=_stream)
+    kernel = Governance(runs=runs, bus=bus)
+    gen = kernel.stream(RunRequest(task="x"), executor=_stream)
     first = next(gen)
     assert first["event"] == "message.delta"
 
@@ -968,23 +763,6 @@ def test_stream_client_disconnect_cancels_run(kit):
     run = runs.list_runs()[0]
     assert run.status == "cancelled"
     assert "interrompido" in (run.error or "")
-
-
-def test_stream_via_real_adapter_contract(kit):
-    """Sem executor injetado, usa adapter.stream_agent() (contrato existente)."""
-    _, bus, runs = kit
-
-    class _StreamAdapter:
-        name = "stream-stub"
-
-        def stream_agent(self, request):
-            yield {"event": "message.delta", "content": f"eco:{request.get('task', '')}"}
-            yield {"event": "run.completed"}
-
-    kernel = BauerKernel(runs=runs, bus=bus,
-                         adapter_factory=lambda name, config=None: _StreamAdapter())
-    text, final = _consume_stream(kernel.stream(KernelRequest(task="oi")))
-    assert text == "eco:oi" and final.ok
 
 
 # ─── Sprint 6c: admit() — admissão sem custódia ──────────────────────────────
@@ -996,30 +774,27 @@ def _no_adapter_factory(name, config=None):
 
 def test_admit_allow_leaves_run_queued(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, adapter_factory=_no_adapter_factory)
-    run, early = kernel.admit(KernelRequest(task="oi", agent_id="a1"))
+    kernel = Governance(runs=runs, bus=bus)
+    run, early = kernel.admit(RunRequest(task="oi", agent_id="a1"))
     assert early is None
     persisted = runs.get_run(run.id)
     assert persisted.status == "queued"
-    # trajetória completa persistida ANTES da execução (que fica com o caller)
     statuses = [r["status"] for r in runs.store.list("runs") if r["id"] == run.id]
-    assert statuses == ["created", "planning", "policy_check", "queued"]
+    assert statuses == ["created", "queued"]
 
 
 def test_admit_kill_switch_returns_cancelled(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, control=_KillSwitch(True),
-                         adapter_factory=_no_adapter_factory)
-    run, early = kernel.admit(KernelRequest(task="oi"))
+    kernel = Governance(runs=runs, bus=bus, control=_KillSwitch(True))
+    run, early = kernel.admit(RunRequest(task="oi"))
     assert early is not None and early.status == "cancelled"
     assert runs.get_run(run.id).status == "cancelled"
 
 
 def test_admit_policy_deny_returns_failed(kit):
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("deny", "sem verba"),
-                         adapter_factory=_no_adapter_factory)
-    _, early = kernel.admit(KernelRequest(task="oi"))
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("deny", "sem verba"))
+    _, early = kernel.admit(RunRequest(task="oi"))
     assert early is not None and early.status == "failed"
     assert early.policy_action == "deny" and "sem verba" in (early.error or "")
 
@@ -1029,9 +804,9 @@ def test_admit_policy_ask_returns_waiting_with_approval(kit, tmp_path):
 
     _, bus, runs = kit
     approvals = ApprovalManager(root=tmp_path / "runtime", event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, policy=_StubPolicy("ask"),
-                         approvals=approvals, adapter_factory=_no_adapter_factory)
-    _, early = kernel.admit(KernelRequest(task="deploy"))
+    kernel = Governance(runs=runs, bus=bus, policy=_StubPolicy("ask"),
+                         approvals=approvals)
+    _, early = kernel.admit(RunRequest(task="deploy"))
     assert early is not None and early.status == "waiting_approval"
     assert early.approval_id and approvals.get(early.approval_id).status == "pending"
 
@@ -1040,8 +815,8 @@ def test_admitted_run_completes_by_caller(kit):
     """O caller assume após a admissão: start_run → complete_run, como o
     /stream faz — a máquina de estados permite (queued→running→completed)."""
     _, bus, runs = kit
-    kernel = BauerKernel(runs=runs, bus=bus, adapter_factory=_no_adapter_factory)
-    run, early = kernel.admit(KernelRequest(task="oi"))
+    kernel = Governance(runs=runs, bus=bus)
+    run, early = kernel.admit(RunRequest(task="oi"))
     assert early is None
     runs.start_run(run.id)
     runs.complete_run(run.id, output={"response": "ok"}, tool_calls_count=2)
@@ -1065,7 +840,7 @@ def test_kernel_ligado_por_default():
     from bauer.config_loader import BauerConfig, ModelSection
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"))
-    assert kernel_enabled(cfg) is True
+    assert cfg.kernel.enabled is True
 
 
 def test_kernel_pode_ser_desligado_explicitamente():
@@ -1074,20 +849,7 @@ def test_kernel_pode_ser_desligado_explicitamente():
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(enabled=False))
-    assert kernel_enabled(cfg) is False
-
-
-def test_kernel_flag_opt_in():
-    from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-
-    cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
-                      kernel=KernelSection(enabled=True))
-    assert kernel_enabled(cfg) is True
-
-
-def test_kernel_enabled_tolerates_garbage():
-    assert kernel_enabled(None) is False
-    assert kernel_enabled(object()) is False
+    assert cfg.kernel.enabled is False
 
 
 @pytest.mark.parametrize(
@@ -1104,10 +866,10 @@ def test_kernel_policy_uses_input_risk_facts_before_metadata(
     _, bus, runs = kit
     from bauer.core.policy import PolicyEngine
 
-    kernel = BauerKernel(
+    kernel = Governance(
         runs=runs, bus=bus, policy=PolicyEngine(workspace=tmp_path, runtime_root=tmp_path / "runtime"),
     )
-    out = kernel.execute(KernelRequest(
+    out = kernel.execute(RunRequest(
         task="x", agent_id="trusted-agent", operation=operation,
         input={**input_data, "agent_id": "untrusted-input"},
         metadata={**metadata, "agent_id": "untrusted-metadata"},

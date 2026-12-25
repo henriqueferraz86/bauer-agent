@@ -575,7 +575,7 @@ alibaba:
 
 
 # =============================================================================
-# KERNEL — execução governada (LIGADO POR PADRÃO)
+# GOVERNANÇA DOS RUNS (LIGADA POR PADRÃO; o nome da seção é o histórico)
 # =============================================================================
 # Toda execução passa pela governança: estados persistidos, policy antes
 # de chamar o LLM, kill-switch central, eventos auditáveis e quality gates antes
@@ -592,7 +592,7 @@ alibaba:
 #   # Desligar exige escrever isto explicitamente.
 #   enabled: true
 #
-#   # Roda os quality gates antes de concluir o run. Sem isso o Kernel governa
+#   # Roda os quality gates antes de concluir o run. Sem isso a governança cobre
 #   # a ENTRADA (policy, budget, kill-switch) mas não julga o RESULTADO.
 #   evaluator_enabled: true
 #
@@ -608,10 +608,9 @@ alibaba:
 #   # estrito   → qualquer falha reprova
 #   tests_gate_mode: regressao
 #
-#   # Retry do executor e adapters alternativos.
+#   # Retry do executor. Provider reserva fica em model.fallback_models.
 #   max_retries: 0
 #   retry_backoff_s: 1.0
-#   fallback_adapters: []
 
 
 # =============================================================================
@@ -634,7 +633,6 @@ runtime:
   # Adapter default do Agent Runtime.
   # agno e o unico motor de execucao.
   default_adapter: agno
-  # cli_default_adapter: agno        # chat interativo (`bauer agent`)
   # telegram_default_adapter: agno
 
   # Adapters disponiveis. Campos omitidos usam os defaults do Bauer, entao

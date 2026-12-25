@@ -238,17 +238,27 @@ def test_serve_passa_o_conjunto_ao_app():
 
 
 def test_construtor_le_a_lista_certa():
-    """`build_fallback_clients(conjunto="local")` tem de ler `fallback_models_local`.
+    """`_build_fallback_clients(conjunto="local")` tem de ler `fallback_models_local`.
     Se lesse a de nuvem, a validacao passaria e o socorro sairia da maquina
     assim mesmo — a flag mentiria no unico momento em que importa."""
     import inspect
 
-    from bauer.commands._runtime import build_fallback_clients
     from bauer.commands.agent_cmd import _build_fallback_clients
 
-    for fn in (build_fallback_clients, _build_fallback_clients):
-        assert "conjunto" in inspect.signature(fn).parameters
-        assert "fallback_models_local" in inspect.getsource(fn)
+    assert "conjunto" in inspect.signature(_build_fallback_clients).parameters
+    assert "fallback_models_local" in inspect.getsource(_build_fallback_clients)
+
+
+def test_reservas_do_agno_em_modo_local(monkeypatch):
+    from bauer.core.runtime.agno_turn import fallback_targets
+
+    cfg = _cfg(fallback_models=[_fb("openrouter", "kimi"), _fb("ollama", "da-lista-errada")],
+               fallback_models_local=[_fb("openrouter", "kimi"), _fb("ollama", "pequeno")])
+    monkeypatch.delenv("BAUER_LOCAL_ONLY", raising=False)
+    assert ("openrouter", "kimi") in fallback_targets(cfg, ("ollama", "m"))
+    assert fallback_targets(cfg, ("ollama", "m"), local=True) == [("ollama", "pequeno")]
+    monkeypatch.setenv("BAUER_LOCAL_ONLY", "1")
+    assert fallback_targets(cfg, ("ollama", "m")) == [("ollama", "pequeno")]
 
 
 def test_call_sites_passam_o_conjunto():
@@ -256,9 +266,9 @@ def test_call_sites_passam_o_conjunto():
     de estar coberto."""
     import inspect
 
-    for mod in ("agent_cmd", "serve_cmd"):
-        fonte = inspect.getsource(__import__(f"bauer.commands.{mod}", fromlist=["x"]))
-        assert 'conjunto="local" if local else "default"' in fonte, mod
+    from bauer.commands import agent_cmd
+
+    assert 'conjunto="local" if local else "default"' in inspect.getsource(agent_cmd)
 
 
 def test_schema_aceita_o_campo():

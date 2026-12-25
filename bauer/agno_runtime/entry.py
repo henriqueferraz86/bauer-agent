@@ -63,7 +63,6 @@ def run_governed(
     runtime_adapter: str | None = None,
     max_retries: int = 0,
     retry_backoff_s: float = 0.0,
-    fallback_adapters: "list[str] | None" = None,
     metadata: "dict[str, Any] | None" = None,
     autonomous: bool = False,
 ) -> GovernedResult:
@@ -116,7 +115,6 @@ def run_governed(
             task=task, agent_id=agent_id, input=payload_in, session_id=session_id or "",
             operation=operation, runtime_adapter=runtime_adapter or "", max_retries=max_retries,
             retry_backoff_s=retry_backoff_s,
-            fallback_adapters=list(fallback_adapters or []),
             metadata=dict(metadata or {}),
             # Declarado por quem CHAMA: só o caller sabe se vai haver humano
             # entre os turnos. Ver RunRequest.autonomous.

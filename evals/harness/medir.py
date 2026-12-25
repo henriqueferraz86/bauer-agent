@@ -82,7 +82,7 @@ def _conta(padrao: str, arquivo: Path) -> int:
 def cap_kernel_coverage() -> Capacidade:
     """Pontos de execução que passam pelo Kernel (EXECUTION_PATHS.md §1.5)."""
     governados = [
-        "bauer run", "bauer agent interativo", "bauer agent run-one", "bauer kernel",
+        "bauer run", "bauer agent interativo", "bauer agent run-one", "bauer runs approve",
         "serve /chat", "serve /loop", "scheduler", "canais", "/v1 batch",
         "/stream (admit)", "/v1 stream (admit)", "orchestrate run (admit)",
     ]

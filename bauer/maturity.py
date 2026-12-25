@@ -78,7 +78,7 @@ def build_maturity_report(root: str | Path = ".") -> MaturityReport:
         (repo / path).exists()
         for path in (
             "bauer/agno_runtime/entry.py",
-            "tests/test_arquitetura_custodia_kernel.py",
+            "tests/test_arquitetura_custodia.py",
         )
     )
     memory_ok = False

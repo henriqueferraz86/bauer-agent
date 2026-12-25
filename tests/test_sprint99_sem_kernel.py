@@ -28,11 +28,10 @@ def _modulos(arquivo: Path) -> set[str]:
     return achados
 
 
-def test_ninguem_fora_do_kernel_importa_o_kernel():
+def test_ninguem_importa_o_kernel():
     culpados = [
         str(p.relative_to(RAIZ)) for pasta in ("bauer", "evals", "deploy") for p in (RAIZ / pasta).rglob("*.py")
-        if not p.is_relative_to(RAIZ / "bauer" / "core" / "kernel")
-        and any(m == "bauer.core.kernel" or m.startswith("bauer.core.kernel.") for m in _modulos(p))]
+        if any(m == "bauer.core.kernel" or m.startswith("bauer.core.kernel.") for m in _modulos(p))]
     assert culpados == []
 
 
@@ -62,21 +61,12 @@ def test_kill_switch_alcanca_agente_do_agentos(tmp_path, monkeypatch):
             agente.pre_hooks[0]()
 
 
-def test_equipe_agendador_e_cli_informam_o_estado_do_bauer(tmp_path, monkeypatch):
-    from bauer.commands import kernel_cmd
-    from bauer.core.runtime.adapters import agno_adapter
+def test_equipe_e_agendador_informam_o_estado_do_bauer(tmp_path):
     from bauer.core.runtime.agno_team_orchestrator import AgnoTeamOrchestrator
     from bauer.core.runtime.scheduler import Scheduler
 
     assert AgnoTeamOrchestrator(kernel=None, root=tmp_path)._adapter().runtime_policy_root == tmp_path
     assert Scheduler(root=tmp_path).adapter_factory("agno").runtime_policy_root == tmp_path
-
-    raizes = []
-    monkeypatch.setattr(agno_adapter.AgnoRuntimeAdapter, "run_agent",
-                        lambda self, _req: raizes.append(self.runtime_policy_root) or {"output": "ok"})
-    cfg = SimpleNamespace(model=SimpleNamespace(provider="ollama", name="m"))
-    kernel_cmd._executor(cfg, tmp_path)({"task": "x"})
-    assert raizes == [tmp_path]
 
 
 @pytest.mark.parametrize("desfecho", ["cancelled", "failed"])
@@ -137,33 +127,6 @@ def test_barra_do_cli_mostra_a_validacao():
     from bauer.ui_hud import estado_do_evento
 
     assert estado_do_evento("run.validation.started", "running") == "evaluating"
-
-
-def test_estado_deixado_pelo_kernel_continua_utilizavel(tmp_path):
-    """Atualizar com uma aprovação pendente e um run preso não perde nenhum dos dois."""
-    from bauer.agno_runtime import Governance
-    from bauer.core.kernel import BauerKernel, KernelRequest
-    from bauer.core.policy.approvals import ApprovalManager
-    from bauer.core.policy.engine import PolicyEngine
-
-    regra = [{"id": "r", "operation": "runtime.execute", "action": "ask", "reason": "confirme"}]
-
-    def monta(classe):
-        runs = RunManager(root=tmp_path)
-        return classe(runs=runs, bus=runs.event_bus, approvals=ApprovalManager(root=tmp_path, event_bus=runs.event_bus),
-                      policy=PolicyEngine(workspace=tmp_path, runtime_root=tmp_path, rules=regra),
-                      heartbeat_interval_s=0)
-
-    antigo = monta(BauerKernel)
-    pendente = antigo.execute(KernelRequest(task="publicar"), executor=lambda _p: {"output": "cedo demais"})
-    preso = antigo.runs.create_run(session_id="s", status="evaluating")
-    assert pendente.status == "waiting_approval"
-
-    novo = monta(Governance)
-    pronto = novo.approve(pendente.approval_id, executor=lambda p: {"output": f"feito: {p['task']}"})
-    assert (pronto.status, pronto.run_id, pronto.output) == ("completed", pendente.run_id, "feito: publicar")
-    assert [r["run_id"] for r in novo.recover(max_age_s=0)] == [preso.id]
-    assert novo.runs.get_run(preso.id).status == "failed"
 
 
 def test_time_que_acompanha_o_bauer_monta_pela_cli_e_pelo_painel(tmp_path):

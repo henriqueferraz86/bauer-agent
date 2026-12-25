@@ -500,11 +500,11 @@ def runtime_teams_run_cmd(
     estimated_cost_usd: float = typer.Option(0.0, "--estimated-cost-usd", min=0.0),
     autonomous: bool = typer.Option(False, "--autonomous"),
 ):
-    """Executa um time Agno inteiro sob a governança do Bauer Kernel."""
-    from .kernel_cmd import _build
+    """Executa um time Agno inteiro sob a governança do Bauer."""
+    from ._runtime import monta_governanca
     from ..core.runtime import AgnoTeamOrchestrator, TeamOrchestrationError
 
-    kernel, cfg = _build(config, state_dir, with_policy=True)
+    kernel, cfg = monta_governanca(config, state_dir, with_policy=True)
     orchestrator = AgnoTeamOrchestrator(
         kernel=kernel,
         config=cfg,
@@ -552,9 +552,9 @@ def runtime_recover_cmd(
     state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
 ):
     """Marca runs travadas como failed."""
-    from ..core.runtime.resilience import RuntimeRecovery
+    from ..agno_runtime import build_governance
 
-    recovered = RuntimeRecovery(root=state_dir).recover_stuck_runs(max_age_s=max_age_s)
+    recovered = build_governance(None, root=str(state_dir), workspace="", with_policy=False).recover(max_age_s=max_age_s)
     if not recovered:
         console.print("[green]runtime recover[/green] nenhuma run travada encontrada")
         return

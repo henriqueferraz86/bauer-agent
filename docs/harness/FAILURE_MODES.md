@@ -53,7 +53,7 @@ migraram. Custódia 21% → 79%. Verificado no Beelink com run real:
 Os três que sobram (`/stream`, `/v1` streaming, `orchestrate run --background`)
 não podem ter custódia: o gerador SSE é dono do run, e o background submete e
 retorna. Forçar produziria falso sucesso. A garantia neles é o teste
-arquitetural `tests/test_arquitetura_custodia_kernel.py`.
+arquitetural `tests/test_arquitetura_custodia.py`.
 
 ---
 

@@ -201,7 +201,7 @@ build_slices:
     status: done
     note: >-
       Uses the durable cron (AutomationScheduler) with an internal job kind; the run
-      goes through core.kernel.entry.run_governed(autonomous=True).
+      goes through agno_runtime.run_governed(autonomous=True).
   - id: 3
     name: feedback_directives
     deliverable: >-

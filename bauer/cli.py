@@ -99,7 +99,6 @@ from bauer.commands.factory_cmd import factory_app  # noqa: E402
 from bauer.commands.run_cmd import run as _run_command  # noqa: E402
 from bauer.commands.audit_cmd import audit_app  # noqa: E402
 from bauer.commands.perf_cmd import perf_app  # noqa: E402
-from bauer.commands.kernel_cmd import kernel_app  # noqa: E402
 from bauer.commands.benchmark_cmd import benchmark_app  # noqa: E402
 from bauer.commands.home_cmd import home_app  # noqa: E402
 from bauer.commands.voice_cmd import voice_app  # noqa: E402
@@ -128,7 +127,6 @@ app.add_typer(boards_app, name="boards", rich_help_panel=PANEL_PROJ)
 app.add_typer(factory_app, name="factory", rich_help_panel=PANEL_PROJ)
 
 # ── Autonomia & orquestração ──────────────────────────────────────────────────
-app.add_typer(kernel_app, name="kernel", rich_help_panel=PANEL_AUTO)
 app.add_typer(orchestrate_app, name="orchestrate", rich_help_panel=PANEL_AUTO)
 app.add_typer(dispatch_app, name="dispatch", rich_help_panel=PANEL_AUTO)
 app.add_typer(daemon_app, name="daemon", rich_help_panel=PANEL_AUTO)

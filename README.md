@@ -46,7 +46,7 @@ Agentes especialistas e limites: [docs/bauer-specialist-agents.md](docs/bauer-sp
 - [⚡ Instalação](#instalação)
 - [⚙️ Configuração](#configuração)
 - [🧠 Modos de uso](#modos-de-uso) — chat · agent · `--local` · App Factory · /loop · especialistas · skills
-- [🛡️ Governança da execução](#governança-da-execução) — Kernel · gates · `.bauer/task.yaml` · isolamento
+- [🛡️ Governança da execução](#governança-da-execução) — gates · `.bauer/task.yaml` · isolamento
 - [🌐 bauer serve](#bauer-serve)
 - [💬 bauer gateway — canais de chat](#bauer-gateway--canais-de-chat-telegram-discord-slack)
 - [🔌 bauer gateway-ws (Claw3D)](#bauer-gateway-ws-claw3d)
@@ -208,7 +208,7 @@ Não confunda com os outros limites do config, que têm escopos diferentes:
 | `loop.max_tool_calls` | uma execução autônoma inteira (`bauer run` / `/loop`) |
 | `tools.max_tool_calls` | a sessão inteira do ToolRouter (qualquer modo) |
 | `tools.max_tool_turns` | um único turno / rodada |
-| `bauer budget` / `bauer autonomy` | teto de runtime/Kernel (ledger diário) — camada separada |
+| `bauer budget` / `bauer autonomy` | teto de runtime (ledger diário) — camada separada |
 
 ### 🧭 Perdido? Comece por aqui
 
@@ -803,7 +803,7 @@ unidade não vê nenhum deles.
 A camada de governança existe para isso: **o agente não pode declarar sucesso
 sem validação**.
 
-### O Kernel — ligado por padrão
+### A governança — ligada por padrão
 
 Toda execução passa pela `Governance` (`bauer/agno_runtime`): estados persistidos, policy
 antes de qualquer chamada ao LLM, kill-switch central, eventos auditáveis e —
@@ -815,8 +815,8 @@ kernel:
   evaluator_enabled: true  # roda os gates antes de declarar completed
 ```
 
-Estados de um run: `created → planning → policy_check → queued → running →
-evaluating → completed`. Se um gate reprova, o Kernel devolve o veredito como
+Estados de um run: `created → queued → running → completed`, ou `failed`,
+`cancelled` e `waiting_approval`. Se um gate reprova, a governança devolve o veredito como
 feedback e replaneja em vez de fechar o run — até `kernel.max_replans` vezes
 (default 1); esgotado, o run falha com o motivo do gate.
 
@@ -825,6 +825,8 @@ bauer runs list                 # runs recentes e seus estados
 bauer runs show <run_id>        # o run inteiro
 bauer runs events <run_id>      # a trilha de eventos
 bauer approvals list            # o que está esperando você
+bauer runs approve <approval_id>  # aprova e continua o run
+bauer runs deny <approval_id>     # nega e encerra o run
 ```
 
 ### Os gates
@@ -879,7 +881,7 @@ validation:
 
 isolation: worktree      # none | worktree | container
 risk_level: high         # low | medium | high | critical
-requires_approval: true  # o Kernel PARA e espera você
+requires_approval: true  # o run PARA e espera você
 ```
 
 Dois detalhes que não são acidentais:
@@ -888,8 +890,8 @@ Dois detalhes que não são acidentais:
   Um agente que edita o próprio `task.yaml` no meio do caminho não escreve o
   critério que vai julgá-lo. `scope.forbidden` incluir `.bauer/` é defesa em
   profundidade, não a defesa principal.
-- `risk_level: high` ou `critical` faz o Kernel entrar em `waiting_approval` e
-  **parar**, esperando `bauer approvals approve`.
+- `risk_level: high` ou `critical` faz o run entrar em `waiting_approval` e
+  **parar**, esperando `bauer runs approve`.
 
 ### Isolamento — o que está e o que não está contido
 
@@ -1421,7 +1423,7 @@ docker compose up -d
 # Logs
 docker compose logs -f
 
-# Bauer/Kernels: http://localhost:8000
+# Bauer:        http://localhost:8000
 # AgentOS:      http://localhost:7777
 # Agent UI:     http://localhost:3000
 # Os modelos Ollama são baixados automaticamente no primeiro boot 🚀

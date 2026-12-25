@@ -156,7 +156,7 @@ site está embrulhado em `try/except log_suppressed` justamente por ser opt-in.
 |---|---|---|
 | `bauer run` (= o `/loop`) | ⚠️ flag, via `admit()` — **sem custódia** | `commands/run_cmd.py:155` |
 | `bauer agent` interativo | ⚠️ flag, custódia completa | `agent.py:5186` |
-| `bauer kernel *` | ✅ custódia completa | `commands/kernel_cmd.py:68` |
+| `bauer runs approve` | ✅ custódia completa | `commands/runs_cmd.py` |
 | serve `/chat` | ⚠️ flag, custódia completa | `server.py:1558` |
 | serve `/stream` (SSE) | ⚠️ flag, via `admit()` — **sem custódia** | `server.py:1756` |
 | serve (2º endpoint) | ⚠️ flag, via `admit()` — **sem custódia** | `server.py:2148` |

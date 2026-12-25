@@ -2,7 +2,7 @@
 
 Bauer Agent é um **runtime adaptativo para LLMs locais e cloud** (Python 3.11+):
 sobe com o que tem, ajusta o que precisa, avisa claramente. CLI em Typer,
-servidor HTTP em FastAPI, e um Kernel de execução governada ligado por padrão.
+servidor HTTP em FastAPI, e governança de execução ligada por padrão.
 
 ## Como verificar (rode ANTES de abrir PR)
 
@@ -55,10 +55,10 @@ mypy continuam usando exclusivamente o ambiente frozen. Com o pacote já em cach
 | Tools | `tool_router.py` + `tools/*.py` (mixins herdados pelo ToolRouter: fs, web, execution, kanban, media, memory, browser…) |
 | Modo autônomo | `serve_loop.py` (motor de rodadas, compartilhado CLI+web), `autonomous_budget.py` (guardrails tempo/tools/custo), `progress_signals.py` (estagnação/repetição) |
 | Governança pelo Agno (plano 069) | `agno_runtime/` — `governance.py` (admissão, aprovação, gates, fechamento do run), `entry.py` (`run_governed`), `hooks.py` (falham fechados), `cancellation.py` (SQLite) |
-| Runtime e policy | `core/runtime/` (scheduler, run_manager, autonomy, resilience, adapters), `core/policy/` — ligados por default (`kernel.enabled: true`); `core/kernel/` está sem uso, até a fase 7 |
+| Runtime e policy | `core/runtime/` (scheduler, run_manager, autonomy, resilience, adapters), `core/policy/` — ligados por default (`kernel.enabled: true`) |
 | Gates de qualidade | `agno_runtime/gates/` — `tests`, `scope`, `baseline`, `acceptance`, `secrets`, `diff`; os básicos (`NonEmptyOutput`, `NoTraceback`) ficam em `evaluator.py` |
 | Contrato e isolamento | `core/task/contract.py` (`.bauer/task.yaml`), `core/workspace/isolation.py` (worktree) |
-| Capacidade do runtime | `runtime_capability.py` — modo de tool calling (nativo × bridge) por provider |
+| Capacidade do runtime | `runtime_capability.py` — aviso quando o modelo não declara suporte a tools |
 | Harness (medição) | `evals/harness/` — `medir.py` (scorecard), `runner.py` + `scenarios/` (cenários de comportamento) |
 | Memória (sessão/decisão) | `decision_memory.py`, `sqlite_session_store.py`, `memory_context.py` (prefetch/sync por turno), `embeddings.py` |
 | Memória (`bauer memory`) | `memory_manager.py` (Markdown, `memory/*.md` — a memória automática, ver abaixo) + `memory_provider.py` (ABC `MemoryProvider`, 6 implementações, hooks por turno) + `core/runtime/memory.py` (`RuntimeMemoryManager`, JSONL com escopo/validade — só manual/CLI hoje) |
@@ -85,19 +85,19 @@ A distinção mais importante do runtime, e a que mais custou para descobrir:
 | | `execute()` / `stream()` / `continue_run()` | `admit()` |
 |---|---|---|
 | preflight (kill-switch, policy, budget) | ✅ | ✅ |
-| **quem declara `completed`** | **o Kernel** | **o caller** |
+| **quem declara `completed`** | **a Governance** | **o caller** |
 | Evaluator / quality gates | ✅ rodam | ❌ **nunca rodam** |
 | retry / fallback / replan | ✅ | ❌ |
 
-`admit()` é admissão **sem custódia**. Existe para motores que o Kernel não pode
+`admit()` é admissão **sem custódia**. Existe para motores que a Governance não pode
 envolver (o `/stream` roda o turno em thread órfã com persistência própria após
 timeout). Se você está escrevendo um caminho de execução novo, use
-`core.kernel.entry.run_governed()` / `continue_governed()` — `admit()` só com
+`agno_runtime.run_governed()` / `continue_governed()` — `admit()` só com
 justificativa registrada.
 
-**Isso é travado por teste.** `tests/test_arquitetura_custodia_kernel.py` mantém
-um mapa `PERMITIDOS` de quem pode chamar `complete_run`/`fail_run` fora do
-Kernel, com contagem e motivo escrito. Caminho novo falha o teste; e quando a
+**Isso é travado por teste.** `tests/test_arquitetura_custodia.py` mantém
+um mapa `PERMITIDOS` de quem pode chamar `complete_run`/`fail_run` fora da
+Governance, com contagem e motivo escrito. Caminho novo falha o teste; e quando a
 contagem **cai**, o teste também falha, pedindo que você trave o ganho. Mesma
 mecânica de catraca vale para outros invariantes do repo.
 

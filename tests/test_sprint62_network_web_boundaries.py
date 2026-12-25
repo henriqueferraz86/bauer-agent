@@ -250,7 +250,7 @@ def _llm() -> MagicMock:
 
 
 def _app(tmp_path: Path, *, profile_set: str = "default", api_key: str = "",
-         config: str | None = None, fallback_clients=None):
+         config: str | None = None):
     ws = tmp_path / "workspace"
     ws.mkdir(exist_ok=True)
     cfg = tmp_path / "config.yaml"
@@ -260,8 +260,7 @@ def _app(tmp_path: Path, *, profile_set: str = "default", api_key: str = "",
     ), encoding="utf-8")
     return create_app("fake", 4096, ToolRouter(workspace=ws), _llm(), "test",
                       tmp_path / "sessions", api_key=api_key, rate_limit_requests=0,
-                      workspace=ws, config_path=cfg, profile_set=profile_set,
-                      fallback_clients=fallback_clients)
+                      workspace=ws, config_path=cfg, profile_set=profile_set)
 
 
 def _cloud() -> MagicMock:
@@ -379,7 +378,7 @@ def test_local_mode_oauth_does_not_select_cloud_model(tmp_path):
 
 def test_local_mode_drops_cloud_fallback_clients(tmp_path):
     seen = {}
-    config = ("model:\n  provider: ollama\n  name: fake\n  fallback_models:\n"
+    config = ("model:\n  provider: ollama\n  name: fake\n  fallback_models_local:\n"
               "    - {provider: openai, name: gpt}\n    - {provider: ollama, name: small}\n"
               "kernel:\n  enabled: false\n")
 

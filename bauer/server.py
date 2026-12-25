@@ -137,7 +137,6 @@ def create_app(
     enable_gzip: bool = True,
     enable_access_log: bool = False,
     config_path: Optional[Path] = None,
-    fallback_clients: list | None = None,
     workspace: Optional[Path] = None,
     profile_set: str = "default",
 ):
@@ -155,7 +154,6 @@ def create_app(
 
     from .session_ids import InvalidSessionIdError, optional_session_id
 
-    _fallback_clients = fallback_clients or []
     from .context_manager import ContextManager
     from .provider_profile import resolver_contexto_aplicado
     from .core.events import EventBus
@@ -758,17 +756,6 @@ def create_app(
 
         return provider_e_local(provider, _local_cfg())
 
-    if _local_only and _fallback_clients:
-        _kept_fallbacks = []
-        for _fb in _fallback_clients:
-            _fb_client = _fb[0] if isinstance(_fb, (tuple, list)) and _fb else _fb
-            if _provider_allowed(_detect_provider(_fb_client)):
-                _kept_fallbacks.append(_fb)
-            else:
-                _log.warning("--local: fallback fora da máquina descartado (%s)",
-                             _detect_provider(_fb_client) or "provider desconhecido")
-        _fallback_clients = _kept_fallbacks
-
     _model_state_file = runtime_root / "serve-model-state.json"
     try:
         _saved_model_state = json.loads(_model_state_file.read_text(encoding="utf-8"))
@@ -830,8 +817,7 @@ def create_app(
 
         provider = str((route.provider if route is not None else "")
                        or _state["provider"] or cfg.model.provider)
-        return provider, [alvo for alvo in fallback_targets(cfg, (provider, model))
-                          if _provider_allowed(alvo[0])]
+        return provider, fallback_targets(cfg, (provider, model), local=_local_only)
 
     def _run_agno_turn(
         ctx: Any, active_router: Any, turn_client: Any, turn_model: str, route: Any,
@@ -1474,7 +1460,6 @@ def create_app(
         run_manager=run_manager,
         kernel=_kernel,
         router=router,
-        fallback_clients=_fallback_clients,
         state=_state,
         resolve_project_router=_resolve_project_router,
         resolve_request_context=_resolve_request_context,
@@ -2714,7 +2699,6 @@ def create_app(
         run_manager=run_manager,
         kernel=_kernel,
         router=router,
-        fallback_clients=_fallback_clients,
         metrics=_metrics,
         state=_state,
         new_context=_new_context,

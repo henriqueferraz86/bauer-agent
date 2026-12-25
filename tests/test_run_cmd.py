@@ -91,7 +91,7 @@ def test_run_is_in_comecar_aqui_panel():
 def test_no_command_removed_still_discoverable():
     """Nenhum comando 'avançado' sumiu — só mudou de painel de exibição."""
     result = runner.invoke(app, ["--help"])
-    for cmd in ("kernel", "orchestrate", "dispatch", "daemon", "runtime", "budget"):
+    for cmd in ("orchestrate", "dispatch", "daemon", "runtime", "budget"):
         assert cmd in result.output, f"comando {cmd} sumiu do help"
 
 

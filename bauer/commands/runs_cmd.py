@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import typer
+from rich.markup import escape
 from rich.table import Table
 
 from ..core.runtime.run_manager import RunManager
@@ -65,13 +66,64 @@ def runs_cancel(
     run_id: str = typer.Argument(...),
     state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
 ):
-    manager = RunManager(root=state_dir)
+    """Cancela um run, com a aprovação pendente e a reserva de orçamento dele."""
+    from ..agno_runtime import build_governance
+
     try:
-        run = manager.cancel_run(run_id)
+        out = build_governance(None, root=str(state_dir), workspace="", with_policy=False).cancel(run_id)
     except KeyError:
         console.print(f"[red]Run nao encontrada:[/red] {run_id}")
         raise typer.Exit(code=1)
-    console.print(f"[green]Run[/green] {run.id} -> [bold]{run.status}[/bold]")
+    console.print(f"[green]Run[/green] {run_id} -> [bold]{out['status']}[/bold]")
+
+
+@runs_app.command("approve")
+def runs_approve(
+    approval_id: str = typer.Argument(..., help="ID da aprovação (veja `bauer approvals list`)"),
+    config: Path = typer.Option(Path("config.yaml"), "--config"),
+    state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
+):
+    """Aprova um run parado em waiting_approval e continua a execução."""
+    from ..core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
+    from ._runtime import monta_governanca
+
+    governanca, cfg = monta_governanca(config, state_dir, with_policy=False)
+    if cfg is None:
+        console.print(f"[red]Nao consegui ler a config:[/red] {config}")
+        raise typer.Exit(code=1)
+
+    def executa(payload: dict) -> dict:
+        spec = {"provider": str(cfg.model.provider), "model": str(cfg.model.name), **(payload.get("agent_spec") or {})}
+        return AgnoRuntimeAdapter(config=cfg, runtime_policy_root=state_dir).run_agent({**payload, "agent_spec": spec})
+
+    try:
+        out = governanca.approve(approval_id, executor=executa)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1)
+    console.print(f"[{'green' if out.ok else 'red'}]{out.status}[/] run={out.run_id}")
+    if out.error:
+        console.print(f"[red]{escape(str(out.error))}[/red]")
+    if out.output:
+        console.print(str(out.output), markup=False)
+    if not out.ok:
+        raise typer.Exit(code=1)
+
+
+@runs_app.command("deny")
+def runs_deny(
+    approval_id: str = typer.Argument(...),
+    state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
+):
+    """Nega uma aprovação pendente (run -> failed)."""
+    from ..agno_runtime import build_governance
+
+    try:
+        out = build_governance(None, root=str(state_dir), workspace="", with_policy=False).deny(approval_id)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1)
+    console.print(f"[red]denied[/red] {approval_id} (run {out.get('run_id')})")
 
 
 @runs_app.command("events")

@@ -5,6 +5,26 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### O Kernel saiu (Sprint 101, plano 069 fase 7)
+
+- **Quebra:** saíram `bauer/core/kernel` e o comando `bauer kernel`. No lugar dele:
+
+  | Antes | Agora |
+  |---|---|
+  | `bauer kernel run` | `bauer run` |
+  | `bauer kernel approve`, `deny` | `bauer runs approve`, `bauer runs deny` |
+  | `bauer kernel cancel` | `bauer runs cancel` |
+  | `bauer kernel recover` | `bauer runtime recover` |
+  | `bauer kernel resume` | sem substituto: aprovar já continua o run |
+
+- A seção `kernel:` do config continua valendo: é ela que liga e ajusta a governança. `kernel.fallback_adapters` e
+  `runtime.cli_default_adapter` perderam o efeito e são aceitas com aviso.
+- `bauer runs cancel` fecha a aprovação pendente e libera a reserva de orçamento do run; `bauer runtime recover`
+  também libera a reserva.
+- **Corrigido:** em `--local`, painel, canais e `/loop` usam `model.fallback_models_local` como reserva. Desde a
+  troca de motor, liam a lista geral e só descartavam os provedores de nuvem no painel.
+- Removidos `create_app(fallback_clients=)` e `bauer/circuit_breaker.py`, que só o Kernel usava.
+
 ### O motor nativo saiu (Sprint 100, plano 069 fase 6)
 
 - **Quebra:** só existe o motor Agno. Saíram `run_one_turn`, `run_one_turn_with_fallback`, o adapter
