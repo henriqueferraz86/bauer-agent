@@ -245,3 +245,16 @@ for _cid, _title, _cat, _reason in (
     ("agno.airflow", "Airflow", _DEV, "Lê/grava arquivos de DAG em caminho livre; use bauer.read_file/write_file."),
 ):
     _incompatible(_cid, _title, _cat, _reason)
+
+# ── novidades do Agno 3.3.6 (plano 069, fase 0): bloqueadas até revisão ─────
+
+for _cid, _title, _cat, _reason in (
+    ("agno.anakin", "Anakin", _SEARCH, "Lê e rastreia URLs arbitrárias em serviço de terceiros; use bauer.web_fetch."),
+    ("agno.keenable", "Keenable", _SEARCH, "Mistura busca com leitura de URL arbitrária em serviço de terceiros; ações ainda não revisadas."),
+    ("agno.sixtydb", "60db", _MEDIA, _MEDIA_REASON),
+    ("agno.chart", "Chart", _DATA, "Toolkit novo no Agno 3.3; ações ainda não revisadas."),
+):
+    _blocked(_cid, _title, _cat, _reason)
+
+for _cid, _title in (("agno.company", "Company"), ("agno.company_files", "Company files")):
+    _incompatible(_cid, _title, _RUNTIME, _RUNTIME_REASON)

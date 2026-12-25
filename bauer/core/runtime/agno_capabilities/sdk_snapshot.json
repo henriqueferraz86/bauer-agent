@@ -1,5 +1,5 @@
 {
- "agno_version": "3.0.10",
+ "agno_version": "3.3.6",
  "modules": {
   "agno.adanos": {
    "classes": [
@@ -84,6 +84,23 @@
     "save_dag_file"
    ],
    "optional_imports": []
+  },
+  "agno.anakin": {
+   "classes": [
+    "AnakinTools"
+   ],
+   "env_vars": [
+    "ANAKIN_API_KEY"
+   ],
+   "functions": [
+    "crawl_website",
+    "map_website",
+    "scrape_url",
+    "search_web"
+   ],
+   "optional_imports": [
+    "httpx"
+   ]
   },
   "agno.annotations": {
    "classes": [],
@@ -354,6 +371,16 @@
     "cartesia"
    ]
   },
+  "agno.chart": {
+   "classes": [
+    "ChartTools"
+   ],
+   "env_vars": [],
+   "functions": [
+    "create_chart"
+   ],
+   "optional_imports": []
+  },
   "agno.clickup": {
    "classes": [
     "ClickUpTools"
@@ -435,6 +462,22 @@
     "run_shell",
     "write_file"
    ],
+   "optional_imports": []
+  },
+  "agno.company": {
+   "classes": [
+    "CompanyTools"
+   ],
+   "env_vars": [],
+   "functions": [],
+   "optional_imports": []
+  },
+  "agno.company_files": {
+   "classes": [
+    "CompanyFileTools"
+   ],
+   "env_vars": [],
+   "functions": [],
    "optional_imports": []
   },
   "agno.component": {
@@ -917,6 +960,7 @@
     "get_issue",
     "get_pull_request",
     "get_pull_request_changes",
+    "get_pull_request_checks",
     "get_pull_request_comments",
     "get_pull_request_count",
     "get_pull_request_with_details",
@@ -938,7 +982,8 @@
     "update_file"
    ],
    "optional_imports": [
-    "github"
+    "github",
+    "urllib3"
    ]
   },
   "agno.gitlab": {
@@ -1082,6 +1127,12 @@
    ],
    "optional_imports": []
   },
+  "agno.input_required": {
+   "classes": [],
+   "env_vars": [],
+   "functions": [],
+   "optional_imports": []
+  },
   "agno.jina": {
    "classes": [
     "JinaReaderTools"
@@ -1115,6 +1166,22 @@
    "optional_imports": [
     "jira"
    ]
+  },
+  "agno.keenable": {
+   "classes": [
+    "KeenableTools"
+   ],
+   "env_vars": [
+    "KEENABLE_API_KEY",
+    "KEENABLE_API_URL"
+   ],
+   "functions": [
+    "afetch_url_content",
+    "aweb_search",
+    "fetch_url_content",
+    "web_search"
+   ],
+   "optional_imports": []
   },
   "agno.knowledge": {
    "classes": [
@@ -1234,6 +1301,18 @@
    ]
   },
   "agno.mcp.params": {
+   "classes": [],
+   "env_vars": [],
+   "functions": [],
+   "optional_imports": []
+  },
+  "agno.mcp.pause": {
+   "classes": [],
+   "env_vars": [],
+   "functions": [],
+   "optional_imports": []
+  },
+  "agno.mcp.tasks": {
    "classes": [],
    "env_vars": [],
    "functions": [],
@@ -1982,6 +2061,19 @@
     "get_sales_trends",
     "get_shop_info",
     "get_top_selling_products"
+   ],
+   "optional_imports": []
+  },
+  "agno.sixtydb": {
+   "classes": [
+    "SixtyDBTools"
+   ],
+   "env_vars": [
+    "SIXTYDB_API_KEY"
+   ],
+   "functions": [
+    "get_voices",
+    "text_to_speech"
    ],
    "optional_imports": []
   },

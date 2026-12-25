@@ -23,7 +23,7 @@ dependencies = [
     # Pesquisa web e extração funcionam na instalação base; não exigem extra.
     "ddgs>=6.0",
     "beautifulsoup4>=4.12",
-    "agno>=1.7",
+    "agno>=3.3.6,<3.4",
     "sqlalchemy>=2.0",
     "openai>=1.0",
     "playwright>=1.50",

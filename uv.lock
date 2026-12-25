@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -30,7 +30,7 @@ wheels = [
 
 [[package]]
 name = "agno"
-version = "3.0.10"
+version = "3.3.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agnoctl" },
@@ -44,9 +44,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/c4/1952e896fc04df0f754683512038a7d93d0a30f9846d1588e33d70fb7227/agno-3.0.10.tar.gz", hash = "sha256:7f25bb3f0b549923e18c20835d54fe16426b6bfe591b7690f0b4c8c08d068f9e", size = 3512656, upload-time = "2026-09-16T17:42:17.285Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/a4/b79d04b3cac789d695f943bceee43ea1f536e73af0b69aea8d03d2b40b5f/agno-3.3.6.tar.gz", hash = "sha256:3e981b8c2bbc6a9af4f82e159e1b22d3b6007623f1e190d91768d47ff2b0f050", size = 5268152, upload-time = "2026-12-23T19:43:50.826Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/3a/ec8ca20bc5158288edeacb500a82af37b035de6f32f5d0a600c848d5c587/agno-3.0.10-py3-none-any.whl", hash = "sha256:0bc7b86cd386dd4ee334f81c5d9c686bafecca1ba3c541ebfab1d86162eac034", size = 3995527, upload-time = "2026-09-16T17:42:13.596Z" },
+    { url = "https://files.pythonhosted.org/packages/69/20/75ff37ac05ce54a90619492d9a6e02387e2deecc8deb89490315fa3edf02/agno-3.3.6-py3-none-any.whl", hash = "sha256:902b2d1aee8bc6287b394b7baf1e1fdef9012c4c5e2cd6b5825a36a9e3b583a0", size = 5889876, upload-time = "2026-12-23T19:43:48.393Z" },
 ]
 
 [[package]]
@@ -528,7 +528,7 @@ web = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agno", specifier = ">=1.7" },
+    { name = "agno", specifier = ">=3.3.6,<3.4" },
     { name = "agno", marker = "extra == 'agno'" },
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "argon2-cffi", marker = "extra == 'all'", specifier = ">=25.1" },

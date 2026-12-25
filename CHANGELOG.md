@@ -5,6 +5,16 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 86 — provas do Agno como runtime único
+
+- Agno fixado em `>=3.3.6,<3.4` nos testes e na imagem; antes a suíte validava
+  a 3.0.10 e a imagem instalava a 3.3.6.
+- O catálogo volta a reconhecer as ações do `agno.github` no Agno 3.3. Seis
+  toolkits novos do SDK entram bloqueados.
+- Testes de contrato fixam o comportamento do Agno em hooks, aprovação e
+  cancelamento. Decisão e condições em
+  [ADR 002](plans/adr/002-agno-runtime-unico.md).
+
 ### Sprint 85 — críticos da auditoria
 
 - **Segurança:** `.env` fora do `BAUER_HOME` não define mais variáveis que

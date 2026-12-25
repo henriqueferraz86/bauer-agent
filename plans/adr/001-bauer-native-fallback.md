@@ -1,6 +1,6 @@
 # ADR 001 — Manter `bauer_native` como fallback permanente configurável
 
-**Status:** aceito
+**Status:** substituído pela [ADR 002](002-agno-runtime-unico.md) em 2026-12-25
 **Data:** 2026-11-03
 **Contexto:** plano 062 ("Agno como motor de execução padrão do turno"),
 consolidado no sprint 39.
