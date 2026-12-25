@@ -3,7 +3,7 @@
 Fachada fina sobre serve_loop.run_loop_rounds, governada pelo Kernel. Estes
 testes provam o contrato: CWD=workspace, config canônico vence config do
 projeto, limites/banner, exit codes 0/2/130, pasta sensível recusada, não lê
-stdin. Nenhum toca rede/LLM real (run_one_turn_with_fallback é mockado).
+stdin. Nenhum toca rede/LLM real (run_agno_round é mockado; ver test_run_cmd_agno.py).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _patches(cfg: BauerConfig, turn_responses):
     seen: dict = {}
     responses = iter(turn_responses)
 
-    def _turn(ctx, router, client, model, fallbacks):
+    def _turn(*_args, **_kwargs):
         r = next(responses)
         seen.setdefault("turns", []).append(r)
         return r  # (text, tool_log)
@@ -54,7 +54,7 @@ def _patches(cfg: BauerConfig, turn_responses):
         patch("bauer.commands._runtime._build_router", side_effect=_mk_router),
         patch("bauer.commands.agent_cmd._build_fallback_clients", return_value=[]),
         patch("bauer.agent._build_system_prompt", return_value="sys"),
-        patch("bauer.agent.run_one_turn_with_fallback", side_effect=_turn),
+        patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=_turn),
     ], seen
 
 
@@ -141,7 +141,7 @@ def test_config_canonical_wins_over_project_config(tmp_path: Path):
          patch("bauer.commands._runtime._build_router") as mk_router, \
          patch("bauer.commands.agent_cmd._build_fallback_clients", return_value=[]), \
          patch("bauer.agent._build_system_prompt", return_value="sys"), \
-         patch("bauer.agent.run_one_turn_with_fallback", side_effect=[("fim", []), ("ok", [])]), \
+         patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=[("fim", []), ("ok", [])]), \
          patch("bauer.commands.run_cmd.Path.cwd", return_value=proj):
         r = MagicMock(); r.available_tools.return_value = []; r._approval_callback = None
         mk_router.return_value = r
@@ -224,7 +224,7 @@ def test_max_cost_guardrail_stops_the_run(tmp_path: Path):
     proj = tmp_path / "p"; proj.mkdir()
     cfg = _cfg()
 
-    def _turn_reports_cost(ctx, router, client, model, fallbacks):
+    def _turn_reports_cost(*_args, **_kwargs):
         # Simula uma LLM call de US$0.05 reportada ao sink instalado pelo run_cmd.
         from bauer.cost_meter import cost_sink
         sink = cost_sink.get()
@@ -238,7 +238,7 @@ def test_max_cost_guardrail_stops_the_run(tmp_path: Path):
         patch("bauer.commands._runtime._build_router", side_effect=lambda c, ws, **k: _mk_router_stub(ws)),
         patch("bauer.commands.agent_cmd._build_fallback_clients", return_value=[]),
         patch("bauer.agent._build_system_prompt", return_value="sys"),
-        patch("bauer.agent.run_one_turn_with_fallback", side_effect=_turn_reports_cost),
+        patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=_turn_reports_cost),
     ]
     with contextlib.ExitStack() as stack:
         for p in patches:

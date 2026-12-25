@@ -2038,7 +2038,7 @@ class ToolRouter(
                     result = _future.result(timeout=_eff_timeout)
                 except _cf.TimeoutError as _te:
                     control = current_control()
-                    if control is not None:
+                    if control is not None and control.tool_timeout_cancels:
                         control.request_cancel()
                         result = _future.result()
                     else:
@@ -2064,7 +2064,7 @@ class ToolRouter(
                     result = _future.result(timeout=_timeout_sec)
                 except _cf.TimeoutError as _te:
                     control = current_control()
-                    if control is not None:
+                    if control is not None and control.tool_timeout_cancels:
                         control.request_cancel()
                         result = _future.result()
                     else:

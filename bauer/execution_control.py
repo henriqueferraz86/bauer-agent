@@ -51,7 +51,10 @@ class ExecutionControl:
         self._generation_parent: ExecutionControl | None = None
         self._processes: dict[int, tuple[Any, Callable[[], None]]] = {}
         self._termination_threads: dict[int, threading.Thread] = {}
-        self.max_tool_calls: int | None = None
+        self.max_tool_calls: float | None = None
+        #: False: tool que estoura o próprio tempo vira erro para o modelo em
+        #: vez de encerrar a execução. É o caso do laço autônomo da CLI.
+        self.tool_timeout_cancels = True
         #: Sprint 77: objetivo que o turno de canal pediu para virar /loop
         #: (`channel_autonomous_handoff`); lido depois que o turno termina.
         self.autonomous_goal: str | None = None

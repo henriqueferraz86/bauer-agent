@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -416,9 +417,12 @@ class AgnoRuntimeAdapter:
         # invoke() with no tool call involved — the leanest case where this
         # race could matter.
         sdk_events_seen = 0
+        agent: Any = None
+        partial_usage: dict[str, int] = {}
+        calls_reported = 0
         try:
             agent = self._runtime_for_request(request, session_id=session_id, user_id=user_id)
-            prompt = self._prompt_from_request(request)
+            prompt = self._input_from_request(request)
             final_content = ""
             agno_run_id = None
             team_request = self._is_team_request(request)
@@ -430,6 +434,15 @@ class AgnoRuntimeAdapter:
                 sdk_events_seen += 1
                 agno_run_id = getattr(event, "run_id", agno_run_id)
                 agno_event = self._agno_event_name(event)
+                call_metrics = self._call_metrics(agent, team_request) if agno_event == "ModelRequestCompleted" else None
+                if call_metrics is not None:
+                    # Por chamada, como o motor nativo: conta certo e deixa o
+                    # orçamento agir no meio do turno.
+                    calls_reported += 1
+                    self._report_run_cost(SimpleNamespace(metrics=call_metrics), request)
+                elif agno_event.endswith("ModelRequestCompleted"):
+                    for field in _USAGE_FIELDS:
+                        partial_usage[field] = partial_usage.get(field, 0) + int(getattr(event, field, 0) or 0)
                 singular_tool = getattr(event, "tool", None)
                 if singular_tool is not None and agno_event in {"ToolCallCompleted", "ToolCallError"}:
                     remember_tools([singular_tool], error=str(getattr(event, "error", "") or "") or None)
@@ -487,32 +500,27 @@ class AgnoRuntimeAdapter:
                     }
 
                 if (not is_member_event and agno_event in {"RunCompleted", "TeamRunCompleted"}
-                        and str(getattr(event, "run_id", None) or run_id) == run_id):
+                        and str(getattr(event, "run_id", None) or run_id) == run_id
+                        and not calls_reported):
                     self._report_run_cost(event, request)
         except Exception as exc:  # noqa: BLE001 — normalize cancellation at the adapter boundary
             cancelled = isinstance(exc, ProviderRetryInterrupted) or _is_agno_cancellation(exc)
-            if sdk_events_seen > 0:
-                # Known SDK gap (plano 062, sprint 40): RunCompleted/
-                # TeamRunCompleted is the only event that carries metrics, and
-                # a cancelled/failed run never reaches it — any LLM cost
-                # already incurred before the interruption never reaches
-                # cost_sink. `sdk_events_seen > 0` means agent.run() actually
-                # started (at minimum a RunStarted event came back), so real
-                # provider cost may well have been incurred. No clean fix
-                # exists without a fragile monkeypatch of agno internals (no
-                # public hook fires per-call, no persisted run_response to
-                # read after the fact, no event besides the terminal one
-                # carries metrics — confirmed by inspecting agno 3.0.10's
-                # Agent/Model source directly, not guessed). This makes the
-                # gap visible in logs instead of silently under-reporting
-                # budget, without attempting to reconstruct a cost figure we
-                # cannot verify.
+            if calls_reported:
+                pass  # só a chamada em voo se perde
+            elif any(partial_usage.values()):
+                # Só o evento final traz o total do run. As chamadas já
+                # concluídas foram somadas; a que estava em voo se perde.
+                self._report_run_cost(SimpleNamespace(metrics=SimpleNamespace(**partial_usage)), request)
+            elif sdk_events_seen > 0:
+                # Nenhuma chamada terminou: a que estava em voo pode ter sido
+                # cobrada, e o SDK não informa o uso dela. O aviso deixa a
+                # lacuna visível em vez de inventar um valor.
                 logging.getLogger("bauer.agno_adapter").warning(
                     "run %s terminou %s após pelo menos %d evento(s) do SDK, "
                     "mas nenhum custo de LLM foi reportado ao cost_sink — a "
                     "contabilidade de orçamento deste run pode estar "
-                    "incompleta (limitação conhecida do SDK Agno: só o evento "
-                    "final de conclusão carrega métricas de uso).",
+                    "incompleta (o SDK Agno não informa o uso de uma chamada "
+                    "interrompida).",
                     run_id, "cancelado" if cancelled else "com falha", sdk_events_seen,
                 )
             failed = {
@@ -522,6 +530,8 @@ class AgnoRuntimeAdapter:
                 "session_id": session_id,
                 "runtime_adapter": self.name,
                 "error": str(exc),
+                "status_code": getattr(
+                    getattr(getattr(agent, "model", None), "bauer_last_error", None), "status_code", None),
                 "metadata": {"tools": tools},
             }
             self._runs[run_id] = failed
@@ -798,6 +808,17 @@ class AgnoRuntimeAdapter:
         }
         return aliases.get(raw.lower(), raw)
 
+    @staticmethod
+    def _call_metrics(agent: Any, team_request: bool) -> Any:
+        """Métricas da chamada que acabou de terminar; ``None`` se não observável.
+
+        Em Team a conversa observada seria só a do líder: segue o total do run.
+        """
+        messages = getattr(getattr(agent, "model", None), "bauer_messages", None)
+        if team_request or not messages or getattr(messages[-1], "role", "") != "assistant":
+            return None
+        return getattr(messages[-1], "metrics", None)
+
     def _report_run_cost(self, event: Any, request: dict[str, Any]) -> None:
         """Feed Agno's RunMetrics to the active cost_sink, same accounting as bauer_native.
 
@@ -922,19 +943,23 @@ class AgnoRuntimeAdapter:
         instructions = self._instructions_from_spec(spec)
         model = self._build_model(spec)
         tools = [] if getattr(model, "supports_native_tools", True) is False else self._map_tools(spec.get("tools"))
-        from ..agno_models import reject_textual_tool_call
+        from ..agno_models import reject_textual_tool_call, observe_model
 
+        # stateless: o caller entrega o histórico inteiro a cada turno. Gravar
+        # também na sessão do Agno repetiria a conversa toda a cada rodada.
+        stateless = bool(spec.get("stateless"))
         return Agent(
             id=str(spec.get("id") or spec.get("name") or f"agno-agent-{uuid4()}"),
             name=str(spec.get("name") or "Agno Bauer Agent"),
-            model=model,
-            db=self._build_db(),
+            model=observe_model(model),
+            db=None if stateless else self._build_db(),
             tools=tools,
+            tool_call_limit=spec.get("tool_call_limit"),
             post_hooks=[reject_textual_tool_call] if tools else None,
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
             instructions=instructions or None,
-            add_history_to_context=True,
+            add_history_to_context=not stateless,
             num_history_runs=int(spec.get("num_history_runs") or 3),
             # Agno reports every run to its API by default; Bauer keeps runs local.
             telemetry=False,
@@ -1340,13 +1365,24 @@ class AgnoRuntimeAdapter:
             return agno_agent_spec_from_bauer(spec)
         if isinstance(spec, dict):
             normalized = agno_agent_spec_from_bauer(agent_spec_from_mapping(spec))
-            for key in ("agno_model", "num_history_runs", "session_id", "user_id"):
+            for key in ("agno_model", "num_history_runs", "session_id", "stateless", "tool_call_limit", "user_id"):
                 if key in spec:
                     normalized[key] = spec[key]
             if any(not isinstance(tool, str) for tool in spec.get("tools", []) or []):
                 normalized["tools"] = spec.get("tools", [])
             return normalized
         return {}
+
+    @classmethod
+    def _input_from_request(cls, request: dict[str, Any]) -> Any:
+        """Histórico estruturado (``history``) ou, sem ele, o prompt em texto."""
+        history = request.get("history")
+        if not history:
+            return cls._prompt_from_request(request)
+        from agno.models.message import Message
+
+        campos = ("role", "content", "tool_calls", "tool_call_id", "tool_name")
+        return [Message(**{campo: m[campo] for campo in campos if m.get(campo) is not None}) for m in history]
 
     @staticmethod
     def _prompt_from_request(request: dict[str, Any]) -> str:
@@ -1389,6 +1425,9 @@ class AgnoRuntimeAdapter:
         if hasattr(value, "__dict__"):
             return dict(value.__dict__)
         return {}
+
+
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
 def _is_api_key_client(client: Any) -> bool:

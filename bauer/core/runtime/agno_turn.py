@@ -1,29 +1,105 @@
-"""Um turno pelo Agno para quem hoje chama ``agent.run_one_turn`` (plano 069, fase 2).
+"""Turnos pelo Agno para quem hoje chama ``agent.run_one_turn`` (plano 069, fase 2).
 
-Quem chama continua dono do run: esta função não abre nem fecha ``Run``. Ela
-recebe o contexto já montado e o ``ToolRouter`` do caller, então política,
-workspace e eventos de tool são os mesmos do motor nativo.
+Quem chama continua dono do run: nada aqui abre nem fecha ``Run``. O contexto e
+o ``ToolRouter`` são os do caller, então política, workspace e eventos de tool
+são os mesmos do motor nativo.
+
+- ``run_agno_turn``: um turno, contexto com uma única mensagem de usuário.
+- ``run_agno_round``: uma rodada de laço. O ``ContextManager`` do Bauer é o dono
+  do histórico; ele vai inteiro ao modelo e recebe de volta o que aconteceu.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from .adapters.agno_adapter import AgnoRuntimeAdapter
+
+
+class AgnoTurnError(RuntimeError):
+    """Turno que não concluiu. ``status_code`` é o HTTP do provider, se houver."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def split_context(payload: list[dict[str, Any]]) -> tuple[str, str]:
     """(instruções, tarefa) de um contexto de turno único.
 
-    O histórico do Agno vem da sessão dele. Um contexto com turnos anteriores
-    seria achatado em silêncio, então é recusado.
+    Um contexto com turnos anteriores seria achatado em silêncio, então é
+    recusado: para isso existe ``run_agno_round``.
     """
-    instrucoes = [str(m.get("content") or "") for m in payload if m.get("role") == "system"]
-    conversa = [m for m in payload if m.get("role") != "system"]
+    instrucoes, conversa = _separa(payload)
     if len(conversa) != 1 or conversa[0].get("role") != "user" or not isinstance(conversa[0].get("content"), str):
         raise ValueError("run_agno_turn aceita exatamente uma mensagem de usuário em texto.")
-    return "\n\n".join(i for i in instrucoes if i), conversa[0]["content"]
+    return instrucoes, conversa[0]["content"]
+
+
+def _separa(payload: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    instrucoes = [str(m.get("content") or "") for m in payload if m.get("role") == "system"]
+    return "\n\n".join(i for i in instrucoes if i), [m for m in payload if m.get("role") != "system"]
+
+
+def _executa(
+    config: Any, router: Any, *, provider: str, model: str, instrucoes: str,
+    run_id: str, session_id: str, agent_id: str, user_id: str,
+    runtime_root: str | Path | None, event_bus: Any | None, chatgpt_client: Any | None,
+    entrada: dict[str, Any], spec_extra: dict[str, Any] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """(resposta, tools cruas). Falha leva as tools já executadas em ``agno_tools``."""
+    adapter = AgnoRuntimeAdapter(
+        config=config,
+        adapter_config={**AgnoRuntimeAdapter._adapter_config_from(config), "workspace": str(router.workspace)},
+        chatgpt_client=chatgpt_client,
+        tool_router=router,
+        runtime_event_bus=event_bus,
+        runtime_policy_root=runtime_root,
+    )
+    result = adapter.run_agent({
+        "run_id": run_id,
+        "session_id": session_id,
+        "user_id": user_id,
+        "agent_id": agent_id,
+        **entrada,
+        "agent_spec": {
+            "id": agent_id,
+            "name": "Bauer",
+            "provider": provider,
+            "model": model,
+            "instructions": instrucoes,
+            "tools": router.available_tools(),
+            "session_id": session_id,
+            "user_id": user_id,
+            **(spec_extra or {}),
+        },
+    })
+    tools = [t for t in (result.get("metadata") or {}).get("tools") or [] if isinstance(t, dict)]
+    if result.get("status") == "completed":
+        return str(result.get("output") or ""), tools
+
+    erro = str(result.get("error") or "")
+    exc: Exception
+    if result.get("status") == "cancelled":
+        from ...provider_retry import ProviderRetryInterrupted
+
+        if "kill_switch" in erro:
+            exc = ProviderRetryInterrupted("kill_switch")
+        else:
+            exc = ProviderRetryInterrupted("budget_exhausted" if "budget_exhausted" in erro else "cancelled")
+    else:
+        exc = AgnoTurnError(erro or "Agno não concluiu o turno", status_code=result.get("status_code"))
+    exc.__dict__["agno_tools"] = tools
+    raise exc
+
+
+def _tool_log(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"tool": str(t.get("tool_name") or "agno.tool"),
+             "result": str(t.get("result") or t.get("status") or "completed")} for t in tools]
 
 
 def run_agno_turn(
@@ -43,46 +119,106 @@ def run_agno_turn(
     """Executa o turno e devolve ``(resposta, tool_log)``, como ``run_one_turn``.
 
     Cancelamento sobe como ``ProviderRetryInterrupted`` e qualquer outro fim
-    que não seja ``completed`` sobe como ``RuntimeError`` com o motivo.
+    que não seja ``completed`` sobe como ``AgnoTurnError`` com o motivo.
     """
     instrucoes, tarefa = split_context(context.get_payload())
-    adapter = AgnoRuntimeAdapter(
-        config=config,
-        adapter_config={**AgnoRuntimeAdapter._adapter_config_from(config), "workspace": str(router.workspace)},
-        chatgpt_client=chatgpt_client,
-        tool_router=router,
-        runtime_event_bus=event_bus,
-        runtime_policy_root=runtime_root,
+    texto, tools = _executa(
+        config, router, provider=str(config.model.provider), model=model or str(config.model.name),
+        instrucoes=instrucoes, run_id=run_id, session_id=session_id, agent_id=agent_id, user_id=user_id,
+        runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=chatgpt_client,
+        entrada={"task": tarefa},
     )
-    result = adapter.run_agent({
-        "run_id": run_id,
-        "session_id": session_id,
-        "user_id": user_id,
-        "task": tarefa,
-        "agent_id": agent_id,
-        "agent_spec": {
-            "id": agent_id,
-            "name": "Bauer",
-            "provider": str(config.model.provider),
-            "model": model or str(config.model.name),
-            "instructions": instrucoes,
-            "tools": router.available_tools(),
-            "session_id": session_id,
-            "user_id": user_id,
-        },
-    })
-    erro = str(result.get("error") or "")
-    if result.get("status") == "cancelled":
-        from ...provider_retry import ProviderRetryInterrupted
+    return texto, _tool_log(tools)
 
-        if "kill_switch" in erro:
-            raise ProviderRetryInterrupted("kill_switch")
-        raise ProviderRetryInterrupted("budget_exhausted" if "budget_exhausted" in erro else "cancelled")
-    if result.get("status") != "completed":
-        raise RuntimeError(erro or "Agno não concluiu o turno")
-    tools = (result.get("metadata") or {}).get("tools") or []
-    return str(result.get("output") or ""), [
-        {"tool": str(item.get("tool_name") or "agno.tool"),
-         "result": str(item.get("result") or item.get("status") or "completed")}
-        for item in tools if isinstance(item, dict)
-    ]
+
+def fallback_targets(config: Any, primary: tuple[str, str]) -> list[tuple[str, str]]:
+    """(provider, modelo) de ``model.fallback_models``, sem repetir o principal."""
+    alvos: list[tuple[str, str]] = []
+    for item in getattr(config.model, "fallback_models", None) or []:
+        ler = item.get if isinstance(item, dict) else lambda campo, item=item: getattr(item, campo, "")
+        alvo = (str(ler("provider") or ""), str(ler("name") or ""))
+        if all(alvo) and alvo != primary and alvo not in alvos:
+            alvos.append(alvo)
+    return alvos
+
+
+def _registra_no_contexto(context: Any, tools: list[dict[str, Any]], texto: str) -> None:
+    """Devolve ao histórico do Bauer o que o turno executou e respondeu.
+
+    Vale também para turno que falhou: a próxima tentativa precisa saber quais
+    ações já aconteceram, para não repeti-las.
+    """
+    from ...agent import _ctx_result_for_context
+
+    for tool in tools:
+        nome = str(tool.get("tool_name") or "agno.tool")
+        call_id = str(tool.get("tool_call_id") or f"call_{uuid4().hex}")
+        resultado, _ = _ctx_result_for_context(nome, str(tool.get("result") or tool.get("status") or ""))
+        context.messages.append({"role": "assistant", "content": "", "tool_calls": [{
+            "id": call_id, "type": "function",
+            "function": {"name": nome, "arguments": json.dumps(tool.get("tool_args") or {}, ensure_ascii=False)},
+        }]})
+        context.messages.append({"role": "tool", "tool_call_id": call_id, "tool_name": nome, "content": resultado})
+    if texto.strip():
+        context.add_assistant(texto)
+
+
+def run_agno_round(
+    config: Any,
+    router: Any,
+    context: Any,
+    *,
+    provider: str,
+    model: str,
+    fallbacks: list[tuple[str, str]],
+    run_id: str,
+    agent_id: str,
+    user_id: str,
+    runtime_root: str | Path | None = None,
+    event_bus: Any | None = None,
+    chatgpt_client: Any | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Uma rodada de laço, com o contrato de ``run_one_turn_with_fallback``.
+
+    Limites de tempo, tools e kill-switch dentro da rodada vêm do
+    ``ExecutionControl`` ativo. A exceção sobe com ``partial_tool_log``.
+    """
+    from ...agent import MAX_TOOL_TURNS
+    from ...error_classifier import classify_api_error
+
+    alvos = [(provider, model), *fallbacks]
+    feitas: list[dict[str, Any]] = []
+    indice, recuperou_vazia = 0, False
+    while True:
+        provider, model = alvos[indice]
+        instrucoes, conversa = _separa(context.get_payload())
+        try:
+            texto, tools = _executa(
+                config, router, provider=provider, model=model, instrucoes=instrucoes,
+                run_id=run_id, session_id=f"{run_id}-loop", agent_id=agent_id, user_id=user_id,
+                runtime_root=runtime_root, event_bus=event_bus,
+                # O cliente vivo é o do provider principal.
+                chatgpt_client=chatgpt_client if indice == 0 else None,
+                entrada={"history": conversa},
+                spec_extra={"stateless": True, "tool_call_limit": MAX_TOOL_TURNS},
+            )
+        except Exception as exc:
+            parciais = getattr(exc, "agno_tools", [])
+            _registra_no_contexto(context, parciais, "")
+            feitas.extend(parciais)
+            if (isinstance(exc, AgnoTurnError) and indice < len(alvos) - 1
+                    and classify_api_error(exc).should_fallback):
+                indice += 1
+                logging.getLogger("bauer.agno_turn").info(
+                    "provider %s falhou; fallback %d/%d", provider, indice, len(alvos) - 1)
+                continue
+            exc.partial_tool_log = _tool_log(feitas)  # type: ignore[attr-defined]
+            raise
+        _registra_no_contexto(context, tools, texto)
+        feitas.extend(tools)
+        if not texto.strip() and not feitas and not recuperou_vazia:
+            # Contexto sobrecarregado é a causa comum de resposta vazia.
+            recuperou_vazia = True
+            context.force_compress()
+            continue
+        return texto, _tool_log(feitas)

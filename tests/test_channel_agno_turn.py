@@ -5,19 +5,9 @@ Reexecuta os critérios de aceite do sprint 34/plano 061
 prova um turno simples completando pelo canal com o SDK Agno real (sem
 provider), mesmo padrão de `tests/test_agno_runtime_adapter.py`.
 
-Achado documentado (ver `specs/sprint-40-telegram/BACKLOG.md`): o
-cancelamento cooperativo em si propaga corretamente — o Run termina
-``cancelled``, a sessão desbloqueia, nenhum run fica órfão — mas
-``AgnoRuntimeAdapter`` (sprint 35/36, fora do escopo desta sprint) só
-reporta custo ao ``cost_sink`` no evento final ``RunCompleted``/
-``TeamRunCompleted``. Um turno cancelado NUNCA emite esse evento, então
-qualquer custo de LLM já incorrido por chamadas completadas ANTES do
-cancelamento (ex.: a 1ª chamada de um loop de tool-calling) nunca chega ao
-``cost_sink`` — ao contrário do motor nativo, que reporta cada chamada
-assim que ela completa, antes do próximo checkpoint. `test_
-agno_cancellation_during_tool_loop_loses_partial_llm_cost_confirmed_gap`
-reproduz isso com o SDK real e documenta o comportamento atual (não é uma
-correção; `AgnoRuntimeAdapter`/`execution_control.py` não foram tocados).
+Achado da sprint 40, resolvido na 90: o adaptador só reportava custo no evento
+final, que um turno cancelado nunca emite. Hoje cada chamada de LLM é reportada
+ao terminar; só a que estava em voo no cancelamento se perde, com aviso no log.
 """
 
 from __future__ import annotations
@@ -27,7 +17,6 @@ import threading
 import pytest
 
 from bauer.channel_base import AgentBackend, ChannelMessage
-from bauer.channel_projects import operator_key
 from bauer.core.runtime.run_manager import RunManager
 from bauer.cost_meter import cost_sink
 from bauer.execution_control import current_control
@@ -207,21 +196,12 @@ def test_agno_happy_path_completes_simple_turn_through_channel(tmp_path):
     assert len(user_msgs) == 1
 
 
-# ─── Achado documentado (STOP): custo de um turno Agno cancelado durante um
-# loop de tool-calling não chega ao cost_sink — ver docstring do módulo. ───
+# ─── Custo de um turno Agno cancelado no meio de um loop de tools ───
 
 
-def test_agno_cancellation_during_tool_loop_loses_partial_llm_cost_confirmed_gap(tmp_path):
-    """Reproduz, com o SDK Agno real (sem monkeypatch de `run_agent`), que um
-    turno cancelado NO MEIO de um tool call não reporta nenhum custo ao
-    `cost_sink` — mesmo tendo uma chamada de LLM completa (com usage real)
-    antes do cancelamento. `AgnoRuntimeAdapter._report_run_cost` só roda no
-    evento final `RunCompleted`, que nunca é emitido numa execução
-    cancelada. Isto é uma lacuna de paridade com o motor nativo (que reporta
-    cada chamada de LLM assim que ela completa, antes do próximo
-    checkpoint) — confirmada aqui, não corrigida (fora do escopo desta
-    sprint: `AgnoRuntimeAdapter` não foi tocado). Ver BACKLOG.md.
-    """
+def test_agno_cancellation_during_tool_loop_keeps_completed_call_accounting(tmp_path):
+    """Com o SDK Agno real: a chamada de LLM que terminou antes do cancelamento
+    chega ao `cost_sink`, como no motor nativo."""
     from agno.models.base import Model
     from agno.models.response import ModelResponse
 
@@ -309,21 +289,14 @@ def test_agno_cancellation_during_tool_loop_loses_partial_llm_cost_confirmed_gap
     assert result["status"] == "cancelled"
     assert model.calls == 1  # a 1ª chamada de LLM completou de verdade
     assert router.calls == 1
-    # Achado confirmado: nenhum custo chega ao sink, apesar da chamada
-    # completada. Se uma sprint futura corrigir isso em
-    # `AgnoRuntimeAdapter`, este teste vai falhar — é o sinal para
-    # atualizá-lo junto da correção.
-    assert reported == []
+    # O modelo falso não informa uso: chega uma chamada, com uso desconhecido.
+    assert len(reported) == 1
+    assert reported[0][2] == {}
 
 
-def test_agno_cancellation_with_lost_cost_logs_a_visible_warning(tmp_path, caplog):
-    """Mitigação (não correção — ver teste acima) para o gap confirmado:
-    `AgnoRuntimeAdapter.stream_agent` loga um warning quando um run
-    cancelado/com falha teve pelo menos um evento real do SDK (prova de
-    que o turno começou a rodar, não falhou antes de qualquer chamada de
-    LLM) mas não reportou custo nenhum. Não recupera o valor perdido, só
-    torna a lacuna visível em vez de silenciosa — decisão registrada em
-    `plans/062-agno-executor-padrao.md`."""
+def test_agno_cancellation_without_lost_cost_does_not_warn(tmp_path, caplog):
+    """Cancelar durante uma tool não perde custo: a chamada já foi reportada, e o
+    aviso ficaria falso. Com a chamada em voo o aviso continua (teste próprio)."""
     import logging
 
     from agno.models.base import Model
@@ -402,10 +375,7 @@ def test_agno_cancellation_with_lost_cost_logs_a_visible_warning(tmp_path, caplo
 
     assert not canceller.is_alive()
     assert result["status"] == "cancelled"
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "cancel-warning" in warnings[0].message
-    assert "nenhum custo de LLM foi reportado" in warnings[0].message
+    assert not [r for r in caplog.records if "nenhum custo de LLM foi reportado" in r.message]
 
 
 def test_agno_normal_completion_never_logs_the_cost_gap_warning(tmp_path, caplog):
@@ -443,7 +413,6 @@ def test_agno_cancellation_during_bare_llm_call_still_logs_the_warning(tmp_path,
     import threading
 
     from agno.models.base import Model
-    from agno.models.response import ModelResponse
 
     from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
     from bauer.execution_control import ExecutionControl, checkpoint_execution

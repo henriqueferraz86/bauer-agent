@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 90 — `bauer run` pelo Agno
+
+- `bauer run` executa pelo Agno, com o mesmo histórico, fallback de provider,
+  veredito e códigos de saída.
+- Os limites de tempo, custo e ferramentas e o kill-switch agora param também no meio
+  de uma rodada, não só entre rodadas.
+- Correção: no motor Agno, o custo de uma execução que falhava não era contado, e
+  várias chamadas ao modelo contavam como uma.
+
 ### Sprint 89 — `agent run-one` pelo Agno
 
 - `bauer agent run-one`, `voice ask` e as delegações por subprocesso executam pelo
