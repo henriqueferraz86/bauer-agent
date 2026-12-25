@@ -70,16 +70,16 @@ class TestEsteiraDoKernel:
         assert ui.active_glyphs().step_on not in out
         assert ui.active_glyphs().step_off not in out
 
-    def test_estado_planning_acende_primeiro_passo(self):
-        out = ui.render_str(render_hud(HudState(kernel_estado="planning")), 80)
+    def test_estado_queued_acende_primeiro_passo(self):
+        out = ui.render_str(render_hud(HudState(kernel_estado="queued")), 80)
         g = ui.active_glyphs()
         assert out.count(g.step_on) == 1
-        assert "planning" in out
+        assert "queued" in out
 
     def test_estado_evaluating_acende_quase_tudo(self):
         out = ui.render_str(render_hud(HudState(kernel_estado="evaluating")), 80)
         g = ui.active_glyphs()
-        assert out.count(g.step_on) == 5  # último da esteira monitorada
+        assert out.count(g.step_on) == 3  # último da esteira monitorada
 
     def test_estado_desconhecido_nao_quebra(self):
         """Kernel pode reportar um estado que o HUD não mapeou (evolução da

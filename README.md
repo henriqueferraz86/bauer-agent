@@ -805,7 +805,7 @@ sem validação**.
 
 ### O Kernel — ligado por padrão
 
-Toda execução passa pelo `BauerKernel`: estados persistidos, `policy_check`
+Toda execução passa pela `Governance` (`bauer/agno_runtime`): estados persistidos, policy
 antes de qualquer chamada ao LLM, kill-switch central, eventos auditáveis e —
 com `evaluator_enabled` — quality gates antes de concluir.
 

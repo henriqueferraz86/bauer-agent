@@ -17,7 +17,7 @@ def kernel_temp(*, evaluator: Any = None, control: Any = None,
                 policy: Any = None, gates: Any = None):
     """(kernel, raiz) — Kernel de verdade sobre store descartável."""
     from bauer.core.events.bus import EventBus
-    from bauer.core.kernel import BauerKernel
+    from bauer.agno_runtime import Governance
     from bauer.agno_runtime.evaluator import Evaluator
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
@@ -27,17 +27,17 @@ def kernel_temp(*, evaluator: Any = None, control: Any = None,
     bus = EventBus(store=store)
     if gates is not None and evaluator is None:
         evaluator = Evaluator(gates, max_replans=0)
-    k = BauerKernel(runs=RunManager(store=store, event_bus=bus), bus=bus,
+    k = Governance(runs=RunManager(store=store, event_bus=bus), bus=bus,
                     evaluator=evaluator, control=control, policy=policy)
     return k, raiz
 
 
 def pedido(**kw):
-    from bauer.core.kernel import KernelRequest
+    from bauer.agno_runtime import RunRequest
 
     base = {"agent_id": "eval", "operation": "runtime.execute", "input": {}}
     base.update(kw)
-    return KernelRequest(**base)
+    return RunRequest(**base)
 
 
 def trajetoria(kernel, run_id: str) -> list[str]:

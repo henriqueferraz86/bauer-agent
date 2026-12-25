@@ -142,7 +142,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         route: Any,
     ) -> ChatResponse | JSONResponse:
         """Executa um turno pelo Kernel, que mantém custódia da conclusão."""
-        from .core.kernel import KernelRequest
+        from .agno_runtime import RunRequest
 
         captured: dict[str, Any] = {}
         base_messages = len(ctx.messages)
@@ -211,7 +211,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 deps.record_turn_budget(cost, run_id, request_agent_id)
 
         out = deps.kernel.execute(
-            KernelRequest(
+            RunRequest(
                 task=req.message,
                 session_id=session_id,
                 agent_id=request_agent_id,

@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.core.runtime.resilience import RunHeartbeat, RuntimeRecovery
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
@@ -155,8 +155,8 @@ def test_pulso_desligado_nao_escreve_nada(kit):
 def test_run_curto_nao_gera_pulso(kit):
     """Custo zero no caso comum: run mais rápido que o intervalo não escreve."""
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=30.0)
-    krun = k.execute(KernelRequest(task="t"), executor=lambda p: {"output": "ok"})
+    k = Governance(runs=runs, bus=bus, heartbeat_interval_s=30.0)
+    krun = k.execute(RunRequest(task="t"), executor=lambda p: {"output": "ok"})
     assert krun.status == "completed"
     assert RunHeartbeat(store=runs.store).ultimo(krun.run_id) is None
 
@@ -168,7 +168,7 @@ def test_kernel_mantem_o_pulso_durante_o_executor(kit):
     """Sem isto o pulso seria uma peça que existe e ninguém usa — o Kernel é o
     único que sabe quando um executor começou e ainda não voltou."""
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=0.05)
+    k = Governance(runs=runs, bus=bus, heartbeat_interval_s=0.05)
     visto: list = []
 
     def executor_lento(payload):
@@ -176,7 +176,7 @@ def test_kernel_mantem_o_pulso_durante_o_executor(kit):
         visto.append(RunHeartbeat(store=runs.store).ultimo(payload["run_id"]))
         return {"output": "ok"}
 
-    krun = k.execute(KernelRequest(task="t"), executor=executor_lento)
+    krun = k.execute(RunRequest(task="t"), executor=executor_lento)
 
     assert krun.status == "completed"
     assert visto and visto[0] is not None, (
@@ -199,9 +199,9 @@ def test_kernel_mantem_o_pulso_durante_os_gates(kit):
 
     from bauer.agno_runtime.evaluator import Evaluator
 
-    k = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=0.05,
+    k = Governance(runs=runs, bus=bus, heartbeat_interval_s=0.05,
                     evaluator=Evaluator([_GateLento()], max_replans=0))
-    krun = k.execute(KernelRequest(task="t"), executor=lambda p: {"output": "ok"})
+    krun = k.execute(RunRequest(task="t"), executor=lambda p: {"output": "ok"})
     visto.append(RunHeartbeat(store=runs.store).ultimo(krun.run_id))
 
     assert krun.status == "completed"
@@ -211,14 +211,14 @@ def test_kernel_mantem_o_pulso_durante_os_gates(kit):
 def test_kernel_mantem_o_pulso_no_stream(kit):
     """A terceira porta. Entre um delta e o próximo não há transição de estado."""
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=0.05)
+    k = Governance(runs=runs, bus=bus, heartbeat_interval_s=0.05)
 
     def executor(payload):
         yield {"event": "message.delta", "content": "a"}
         threading.Event().wait(0.25)
         yield {"event": "message.delta", "content": "b"}
 
-    final = list(k.stream(KernelRequest(task="t"), executor=executor))[-1]
+    final = list(k.stream(RunRequest(task="t"), executor=executor))[-1]
 
     assert final["run"].status == "completed"
     assert RunHeartbeat(store=runs.store).ultimo(final["run"].run_id) is not None

@@ -20,10 +20,10 @@ from rich.text import Text
 
 from . import theme, ui
 
-#: Estados do Kernel, na ordem em que a esteira acende (ver
-#: bauer/core/kernel/states.py:KERNEL_TRANSITIONS). "completed"/"failed"/
+#: Etapas do turno, na ordem em que a esteira acende. "evaluating" vem do evento
+#: `run.validation.started`: enquanto os gates rodam, o run segue `running`. "completed"/"failed"/
 #: "cancelled" são terminais e não aparecem na esteira — o turno já colapsou.
-_ESTEIRA = ("planning", "policy_check", "queued", "running", "evaluating")
+_ESTEIRA = ("queued", "running", "evaluating")
 
 #: Status que o Kernel publica e que NÃO são estado de run. `policy.evaluated`
 #: manda `status=decision.action` — "allow"/"deny"/"ask" — no mesmo campo que
@@ -38,12 +38,11 @@ def estado_do_evento(event_type: str, status: "str | None") -> "str | None":
     Devolve `None` quando o evento não carrega estado de run — o chamador
     mantém o que já tinha em vez de apagar a esteira.
 
-    Existe porque o Kernel publica estado por CINCO tópicos diferentes
-    (`run.planning.started`, `run.state.changed`, `run.replanning`,
-    `run.validation.started`, `run.progress.warning`), não só por
-    `run.state.changed`. Assinar apenas esse tópico — como o plano 028 dizia
-    originalmente — perderia planning e evaluating, ou seja, metade da esteira.
+    O estado chega por vários tópicos (`run.state.changed`, `run.replanning`,
+    `run.validation.started`, `run.progress.warning`), não só pelo primeiro.
     """
+    if event_type == "run.validation.started":
+        return "evaluating"
     if not status:
         return None
     s = str(status).strip().lower()

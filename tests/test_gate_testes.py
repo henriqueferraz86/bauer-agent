@@ -205,7 +205,7 @@ def test_gate_quebrado_nao_reprova_o_run(tmp_path):
 
 def test_evaluator_monta_o_gate_pelo_config(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(
         model=ModelSection(provider="ollama", name="x"),
@@ -229,7 +229,7 @@ def test_gate_ligado_por_default(tmp_path):
     desligado só deixaria o critério 4 do plano como aspiração.
     """
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True))
@@ -240,7 +240,7 @@ def test_gate_ligado_por_default(tmp_path):
 
 def test_gate_pode_ser_desligado_explicitamente(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True, tests_gate=False))
@@ -252,7 +252,7 @@ def test_gate_pode_ser_desligado_explicitamente(tmp_path):
 def test_sem_workspace_nao_monta_o_gate():
     """Sem projeto não há onde rodar — e o gate não pode chutar um caminho."""
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True, tests_gate=True))
@@ -266,7 +266,7 @@ def test_reprovacao_vira_replan_feedback(tmp_path):
     motivo -> corrige. É o que troca 'o agente disse que terminou' por 'os
     testes passaram'."""
     from bauer.core.events.bus import EventBus
-    from bauer.core.kernel import BauerKernel, KernelRequest
+    from bauer.agno_runtime import Governance, RunRequest
     from bauer.agno_runtime.evaluator import Evaluator
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
@@ -288,7 +288,7 @@ def test_reprovacao_vira_replan_feedback(tmp_path):
 
     store = JsonlStateStore(str(tmp_path / "rt"))
     bus = EventBus(store=store)
-    kernel = BauerKernel(
+    kernel = Governance(
         runs=RunManager(store=store, event_bus=bus), bus=bus,
         evaluator=Evaluator([TestsGate(repo, verify_fn=_verify)], max_replans=1),
     )
@@ -297,7 +297,7 @@ def test_reprovacao_vira_replan_feedback(tmp_path):
         tentativas.append(payload.get("replan_feedback"))
         return {"output": "feito"}
 
-    out = kernel.execute(KernelRequest(agent_id="t", operation="runtime.execute",
+    out = kernel.execute(RunRequest(agent_id="t", operation="runtime.execute",
                                        input={}), executor=_executor)
 
     assert out.status == "completed"

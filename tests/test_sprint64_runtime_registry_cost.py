@@ -152,7 +152,7 @@ class _InstantApprover:
 
 
 def _ask_kernel(tmp_path, decision="approve"):
-    from bauer.core.kernel import BauerKernel
+    from bauer.agno_runtime import Governance
     from bauer.core.policy.approvals import ApprovalManager
     from bauer.core.policy.engine import PolicyEngine
     from bauer.core.runtime.run_manager import RunManager
@@ -161,7 +161,7 @@ def _ask_kernel(tmp_path, decision="approve"):
     ref: list = []
     approvals = _InstantApprover(ApprovalManager(root=tmp_path, event_bus=runs.event_bus), ref,
                                  decision)
-    kernel = BauerKernel(
+    kernel = Governance(
         runs=runs, heartbeat_interval_s=0, approvals=approvals,
         policy=PolicyEngine(workspace=tmp_path, runtime_root=tmp_path, rules=[
             {"id": "ask", "operation": "runtime.execute", "action": "ask"}]),
@@ -171,10 +171,10 @@ def _ask_kernel(tmp_path, decision="approve"):
 
 
 def test_admission_reports_waiting_approval_even_if_approved_before_reread(tmp_path):
-    from bauer.core.kernel import KernelRequest
+    from bauer.agno_runtime import RunRequest
 
     kernel, runs = _ask_kernel(tmp_path)
-    run, early = kernel.admit(KernelRequest(task="x", session_id="s"))
+    run, early = kernel.admit(RunRequest(task="x", session_id="s"))
     assert early is not None and early.approval_id
     # O chamador precisa entrar no fluxo de aprovação (que encontra o pedido
     # já aprovado e inicia o worker), não tratar a admissão como bloqueio.
@@ -183,10 +183,10 @@ def test_admission_reports_waiting_approval_even_if_approved_before_reread(tmp_p
 
 
 def test_admission_keeps_terminal_status_when_denied_before_reread(tmp_path):
-    from bauer.core.kernel import KernelRequest
+    from bauer.agno_runtime import RunRequest
 
     kernel, runs = _ask_kernel(tmp_path, decision="deny")
-    run, early = kernel.admit(KernelRequest(task="x", session_id="s"))
+    run, early = kernel.admit(RunRequest(task="x", session_id="s"))
     assert early is not None
     assert early.status == runs.get_run(run.id).status == "failed"
 

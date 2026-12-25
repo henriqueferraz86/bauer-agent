@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from bauer.core.kernel.kernel import BauerKernel
-from bauer.core.kernel.schemas import KernelRequest
+from bauer.agno_runtime import Governance
+from bauer.agno_runtime import RunRequest
 from bauer.core.runtime.run_manager import RunManager
 from bauer.decision_router import decide_with_fallback
 from bauer.routing_runtime import decision_catalog
@@ -53,7 +53,7 @@ def test_decision_catalog_exposes_formal_runtime_choices():
 
 def test_kernel_persists_explicit_decision_snapshot_and_event(tmp_path):
     runs = RunManager(root=tmp_path / "runtime")
-    kernel = BauerKernel(runs=runs, config=_config())
+    kernel = Governance(runs=runs, config=_config())
     selected = {
         "profile": "coding",
         "runtime": "agno",
@@ -65,7 +65,7 @@ def test_kernel_persists_explicit_decision_snapshot_and_event(tmp_path):
     }
 
     result = kernel.execute(
-        KernelRequest(
+        RunRequest(
             task="melhorar o Bauer",
             agent_id="bauer.product",
             decision=selected,

@@ -16,7 +16,7 @@ def test_unified_memory_is_the_local_provider_contract():
 def test_maturity_report_has_explicit_gates(monkeypatch, tmp_path: Path):
     monkeypatch.setattr("bauer.maturity._ruff_issue_count", lambda root: (0, "0 avisos"))
     for relative in (
-        "bauer/core/kernel/entry.py",
+        "bauer/agno_runtime/entry.py",
         "bauer/memory_facade.py",
         "bauer/routing_runtime.py",
         "bauer/decision_router.py",

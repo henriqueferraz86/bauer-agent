@@ -85,13 +85,17 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
     from ._runtime import _build_router, _load_or_die
     from ..core.events import EventBus
     from ..core.runtime import RunManager, SessionManager
-    from ..core.runtime.agno_turn import run_agno_turn
+    from ..core.runtime.agno_turn import loop_control, run_agno_turn
+    from ..cost_meter import cost_sink
+    from ..serve_loop import resolve_loop_limits
+    from .run_cmd import _CostRecorder
     from ..tool_router import reset_runtime_ids, set_runtime_ids
 
     cfg, _ = _load_or_die(config, models)
     bus = EventBus(root=state_dir)
     runs = RunManager(root=state_dir, event_bus=bus)
     sessions = SessionManager(root=state_dir)
+    limites = resolve_loop_limits(getattr(cfg, "loop", None), clamp_to_config=False)
 
     def execute(item, workspace: Path) -> str:
         session = sessions.create_session(user_id="benchmark", agent_id="benchmark")
@@ -115,12 +119,23 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
                            provider=str(cfg.model.provider), bus=bus, run_id=run.id)
             .conteudo("tarefa", item.prompt)
             .montar())
-        token = set_runtime_ids(session.id, run.id)
+        # Cada cenário tem os limites de `loop:`; sem eles, um modelo que se
+        # perde num erro roda (e gasta) até alguém interromper.
+        custo = _CostRecorder()
+        budget = limites.budget()
+
+        def estourou() -> str | None:
+            if custo.total_usd > budget.max_cost_usd or budget.elapsed_seconds > budget.max_wall_seconds:
+                return "budget_exhausted"
+            return None
+
+        token, token_custo = set_runtime_ids(session.id, run.id), cost_sink.set(custo)
         try:
-            response, tool_log = run_agno_turn(
-                cfg, router, context, run_id=run.id, session_id=session.id, agent_id="benchmark",
-                user_id="benchmark", runtime_root=state_dir, event_bus=bus,
-            )
+            with loop_control(workspace, estourou, budget).activate():
+                response, tool_log = run_agno_turn(
+                    cfg, router, context, run_id=run.id, session_id=session.id, agent_id="benchmark",
+                    user_id="benchmark", runtime_root=state_dir, event_bus=bus,
+                )
             runs.complete_run(
                 run.id,
                 output={"response": response},
@@ -129,6 +144,7 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
         except Exception as exc:
             runs.fail_run(run.id, str(exc))
         finally:
+            cost_sink.reset(token_custo)
             reset_runtime_ids(token)
         return run.id
 

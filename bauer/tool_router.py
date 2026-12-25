@@ -1746,10 +1746,10 @@ class ToolRouter(
                             run = manager.get_run(self._runtime_run_id)
                             if run is None or run.status in TERMINAL_RUN_STATUSES:
                                 if not telegram_wait and run is not None:
-                                    from .core.kernel.kernel import BauerKernel
+                                    from .agno_runtime import Governance
 
                                     try:
-                                        BauerKernel(
+                                        Governance(
                                             runs=manager, bus=self._event_bus,
                                             approvals=approvals,
                                         ).expire_approval(record.id)
@@ -1779,15 +1779,14 @@ class ToolRouter(
                         if telegram_wait:
                             approvals.resolve_for_run(record.id, "expired", run_status=None)
                             raise ToolError(f"approval timed out after {wait_seconds:g}s")
-                        from .core.kernel.kernel import BauerKernel
+                        from .agno_runtime import Governance
 
-                        kernel = BauerKernel(runs=manager, bus=self._event_bus, approvals=approvals)
+                        kernel = Governance(runs=manager, bus=self._event_bus, approvals=approvals)
                         try:
                             kernel.expire_approval(record.id)
                         except ValueError:
-                            kernel._fail_se_nao_terminal(
-                                self._runtime_run_id, "approval timed out before execution", [],
-                            )
+                            kernel._fecha(
+                                self._runtime_run_id, "failed", None, "approval timed out before execution")
                         raise ToolError(
                             f"approval timed out: approval_id={record.id} "
                             f"wait_seconds={wait_seconds:g}"

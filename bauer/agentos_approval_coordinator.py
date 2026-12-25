@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from .agno_runtime.hooks import is_kill_switch
 from .agentos_approval_store import ApprovalConflict, RemoteApproval, RemoteApprovalStore
 
 
@@ -36,9 +37,12 @@ class RemoteApprovalCoordinator:
             "read_chat_history", "read_tool_call_history", "search_past_sessions",
             "enable_agentic_memory", "enable_agentic_state", "_result_store", "_learning",
             "knowledge", "knowledge_retriever", "skills", "save_response_to_file",
-            "pre_hooks", "post_hooks", "tool_hooks", "reasoning_agent",
+            "post_hooks", "tool_hooks", "reasoning_agent",
         )
         if any(getattr(agent, name, None) for name in implicit_sources):
+            raise ApprovalConflict("automatic tools or hooks unsupported")
+        # O kill-switch do Bauer é o único hook aceito: só bloqueia, não age.
+        if not all(is_kill_switch(hook) for hook in getattr(agent, "pre_hooks", None) or []):
             raise ApprovalConflict("automatic tools or hooks unsupported")
 
     def _validate_toolset(self, agent_id: str, agent: Any) -> None:

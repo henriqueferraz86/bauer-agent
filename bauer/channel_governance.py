@@ -48,7 +48,7 @@ def build_channel_kernel(cfg: Any, *, workspace: str | Path,
                          event_bus: EventBus | None = None,
                          effect_barrier: Any = None) -> Any:
     """Compose fail-closed governance using this project's policy and gates."""
-    from .core.kernel import build_kernel, require_kernel
+    from .agno_runtime import build_governance, require_governance
 
     if not isinstance(workspace, (str, Path)):
         raise TypeError("workspace must be a path")
@@ -60,13 +60,13 @@ def build_channel_kernel(cfg: Any, *, workspace: str | Path,
 
     def build():
         bus = _runtime_bus(sessions_dir, event_bus)
-        return build_kernel(
+        return build_governance(
             cfg, root=str(runtime_root(sessions_dir)),
             workspace=str(effective_workspace), bus=bus,
             **({"effect_barrier": effect_barrier} if effect_barrier is not None else {}),
         )
 
-    return require_kernel(cfg, build, label="channel worker")
+    return require_governance(cfg, build, label="channel worker")
 
 
 class TurnMetrics:

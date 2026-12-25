@@ -195,7 +195,7 @@ def test_baseline_fica_no_ruido_ignorado_pelo_git(tmp_path):
 
 def test_modo_default_e_regressao(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True, tests_gate=True))
@@ -207,7 +207,7 @@ def test_modo_default_e_regressao(tmp_path):
 
 def test_modo_estrito_pelo_config(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True, tests_gate=True,

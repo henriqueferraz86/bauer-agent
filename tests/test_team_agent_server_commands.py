@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from rich.console import Console  # noqa: E402
 
 from bauer import desktop_api  # noqa: E402
-from bauer.core.kernel.entry import GovernedResult  # noqa: E402
+from bauer.agno_runtime import GovernedResult  # noqa: E402
 from bauer.core.runtime.team_registry import TeamRegistry  # noqa: E402
 
 

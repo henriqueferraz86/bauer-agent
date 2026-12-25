@@ -13,7 +13,7 @@ from .state_store import RuntimeStateStore, SqliteStateStore
 
 # Estados base (caminho legado: queued → running → completed) + estados do
 # Kernel (created/planning/policy_check/evaluating/retrying/paused — só usados
-# quando a execução passa pelo BauerKernel; ver core/kernel/states.py).
+# quando a execução passa pelo Governance; os que a governança não usa mais ficam para o histórico antigo).
 # EXTENSÃO ADITIVA: nenhum consumidor legado quebra — os terminais e o caminho
 # queued→running→completed permanecem intocados.
 RunStatus = Literal[

@@ -8,7 +8,6 @@ verdade, num fluxo de verdade.
 
 O que o §14 pede e o que faltava:
 
-    run.planning.started    planejamento começou (e recomeçou, no replan)
     run.context.built       o que entrou na janela, e quanto cada fonte gastou
     run.workspace.created   o trabalho NÃO está acontecendo onde você olha
     run.progress.warning    o agente está girando em falso
@@ -24,13 +23,13 @@ import pytest
 
 from bauer.core.events.bus import EventBus
 from bauer.core.events.schema import EVENT_TYPES, Event
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 
 MINIMOS_DO_PLANO = (
-    "run.created", "run.planning.started", "run.context.built",
+    "run.created", "run.context.built",
     "policy.evaluated", "run.workspace.created", "run.started",
     "tool.call.requested", "tool.call.completed", "tool.denied",
     "run.progress.warning", "run.validation.started", "run.validation.failed",
@@ -97,21 +96,12 @@ def test_tool_denied_chega_ao_bus_e_nao_so_ao_kanban(bus, tmp_path):
 # ─── planejamento e validação: o Kernel publicando ───────────────────────────
 
 
-def _kernel(bus, **kw) -> BauerKernel:
-    return BauerKernel(runs=RunManager(store=bus.store, event_bus=bus), bus=bus, **kw)
+def _kernel(bus, **kw) -> Governance:
+    return Governance(runs=RunManager(store=bus.store, event_bus=bus), bus=bus, **kw)
 
 
-def _req(**kw) -> KernelRequest:
-    return KernelRequest(agent_id="t", operation="runtime.execute", input={}, **kw)
-
-
-def test_planning_started_sai_em_todo_run(bus):
-    _kernel(bus).execute(_req(), executor=lambda p: {"output": "ok"})
-
-    planning = [e for e in bus.list_events() if e.event_type == "run.planning.started"]
-    assert len(planning) == 1
-    assert planning[0].data["replan"] is False
-    assert planning[0].data["operation"] == "runtime.execute"
+def _req(**kw) -> RunRequest:
+    return RunRequest(agent_id="t", operation="runtime.execute", input={}, **kw)
 
 
 def test_validacao_publica_started_e_os_gates_que_rodaram(bus):
@@ -148,7 +138,7 @@ def test_gate_reprovado_diz_QUAL_gate(bus):
     assert "3 testes falharam" in (falhas[0].message or "")
 
 
-def test_replan_publica_o_motivo_e_reabre_o_planejamento(bus):
+def test_replan_publica_o_motivo(bus):
     """O replan é a decisão mais cara que o Kernel toma sozinho: gasta um
     orçamento inteiro de novo. Ele precisa deixar por escrito por quê."""
     tentativas = {"n": 0}
@@ -168,10 +158,6 @@ def test_replan_publica_o_motivo_e_reabre_o_planejamento(bus):
     assert len(replans) == 1
     assert replans[0].data["attempt"] == 1
     assert "saída vazia" in (replans[0].message or "")
-
-    plan = [e for e in bus.list_events() if e.event_type == "run.planning.started"]
-    assert [p.data["replan"] for p in plan] == [False, True], (
-        "o replan reabre o planejamento — e o evento tem que distinguir os dois")
 
 
 def test_run_sem_evaluator_nao_inventa_validacao(bus):

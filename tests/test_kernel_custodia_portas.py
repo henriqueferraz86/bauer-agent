@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.policy.approvals import ApprovalManager
 from bauer.core.runtime.run_manager import RunManager
@@ -63,10 +63,10 @@ def test_replan_funciona_por_continue_run_e_nao_so_por_execute(kit):
     fallbacks já liam por getattr, pela mesma razão.
     """
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus,
+    k = Governance(runs=runs, bus=bus,
                     evaluator=Evaluator([_ReprovaNaPrimeira()], max_replans=1))
 
-    run, early = k.admit(KernelRequest(task="t", agent_id="a"))
+    run, early = k.admit(RunRequest(task="t", agent_id="a"))
     assert early is None and run.status == "queued"
 
     vistos: list[str | None] = []
@@ -84,12 +84,8 @@ def test_replan_funciona_por_continue_run_e_nao_so_por_execute(kit):
         "a segunda passada tem que receber o motivo do gate no payload")
     assert runs.get_run(run.id).status == "completed"
 
-    planning = [e for e in bus.list_events() if e.event_type == "run.planning.started"]
-    assert [p.data["replan"] for p in planning] == [False, True], (
-        "o planning inicial vem do preflight do admit(); o segundo é o replan — "
-        "e é ESTE que estourava, deixando a auditoria sem o evento")
-    assert planning[1].data["operation"] == "runtime.execute", (
-        "sem request, a operação cai no default — mas o evento não pode sumir")
+    replans = [e for e in bus.list_events() if e.event_type == "run.replanning"]
+    assert len(replans) == 1, "o replan sem request também tem que ficar na auditoria"
 
 
 # ── aprovação: o desfecho não pode ser silencioso ─────────────────────────────
@@ -119,7 +115,7 @@ def test_approve_nao_engole_falha_inesperada_nem_deixa_run_em_limbo(kit, tmp_pat
     """
     _store, bus, runs = kit
     approvals = ApprovalManager(root=tmp_path / "runtime", event_bus=bus)
-    k = BauerKernel(runs=runs, bus=bus, approvals=approvals,
+    k = Governance(runs=runs, bus=bus, approvals=approvals,
                     evaluator=_EvaluatorQuebrado())
 
     run = runs.create_run(session_id="s", agent_id="a", input={}, status="created")
@@ -152,14 +148,14 @@ def test_stream_preserva_custo_e_tools_com_evento_apos_run_completed(kit):
     todo run via streaming subcontava o orçamento.
     """
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus)
+    k = Governance(runs=runs, bus=bus)
 
     def executor(payload):
         yield {"event": "message.delta", "content": "oi"}
         yield {"event": "run.completed", "tool_calls_count": 7, "cost_estimate": 0.42}
         yield {"event": "tool.finished", "name": "bash"}  # chega DEPOIS
 
-    eventos = list(k.stream(KernelRequest(task="t"), executor=executor))
+    eventos = list(k.stream(RunRequest(task="t"), executor=executor))
     final = eventos[-1]
     assert final["event"] == "final" and final["run"].status == "completed"
 
@@ -183,7 +179,7 @@ def test_stream_nao_apaga_desfecho_terminal_ja_escrito(kit):
     `stream()` chamava `fail_run` direto. Mesma corrida, mesma correção.
     """
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus)
+    k = Governance(runs=runs, bus=bus)
 
     def executor(payload):
         yield {"event": "message.delta", "content": "trabalho feito"}
@@ -191,13 +187,13 @@ def test_stream_nao_apaga_desfecho_terminal_ja_escrito(kit):
         runs.complete_run(payload["run_id"], output={"output": "trabalho feito"})
         raise RuntimeError("timeout do SSE")
 
-    final = list(k.stream(KernelRequest(task="t"), executor=executor))[-1]
+    final = list(k.stream(RunRequest(task="t"), executor=executor))[-1]
 
     assert runs.get_run(final["run"].run_id).status == "completed", (
         "quem chega primeiro ao terminal decide — falha posterior é ruído "
         "sobre um fato já estabelecido")
     assert final["run"].status == "completed", (
-        "o KernelRun devolvido lê o estado persistido; não pode mentir")
+        "o RunOutcome devolvido lê o estado persistido; não pode mentir")
 
 
 def test_stream_cancelado_por_desconexao_nao_apaga_terminal(kit):
@@ -208,14 +204,14 @@ def test_stream_cancelado_por_desconexao_nao_apaga_terminal(kit):
     `cancel_run` sempre teve, e era o único caminho que a usava.
     """
     _store, bus, runs = kit
-    k = BauerKernel(runs=runs, bus=bus)
+    k = Governance(runs=runs, bus=bus)
 
     def executor(payload):
         runs.complete_run(payload["run_id"], output={"output": "pronto"})
         yield {"event": "message.delta", "content": "pronto"}
         yield {"event": "message.delta", "content": "mais"}
 
-    gen = k.stream(KernelRequest(task="t"), executor=executor)
+    gen = k.stream(RunRequest(task="t"), executor=executor)
     primeiro = next(gen)
     assert primeiro["event"] == "message.delta"
     run_id = [r.id for r in runs.list_runs()][0]

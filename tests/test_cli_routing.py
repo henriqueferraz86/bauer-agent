@@ -184,14 +184,14 @@ def test_provider_with_explicit_empty_entry_never_falls_back(tmp_path: Path):
 
 def _make_kernel(tmp_path: Path, **kw):
     from bauer.core.events.bus import EventBus
-    from bauer.core.kernel import BauerKernel
+    from bauer.agno_runtime import Governance
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
 
     store = JsonlStateStore(tmp_path / "runtime")
     bus = EventBus(store=store)
     runs = RunManager(store=store, event_bus=bus)
-    return BauerKernel(runs=runs, bus=bus, **kw), runs
+    return Governance(runs=runs, bus=bus, **kw), runs
 
 
 def test_kernel_turn_creates_auditable_run(tmp_path: Path):
@@ -215,7 +215,7 @@ def test_kernel_turn_creates_auditable_run(tmp_path: Path):
     assert len(all_runs) == 1 and all_runs[0].status == "completed"
     assert all_runs[0].agent_id == "cli.agent"
     statuses = [r["status"] for r in runs.store.list("runs")]
-    assert statuses[:4] == ["created", "planning", "policy_check", "queued"]
+    assert statuses[:3] == ["created", "queued", "running"]
 
 
 def test_kernel_kill_switch_blocks_turn_before_llm(tmp_path: Path):

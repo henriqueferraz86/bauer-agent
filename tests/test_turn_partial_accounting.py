@@ -12,9 +12,9 @@ from bauer.cli import app
 from bauer.config_loader import BauerConfig, ModelSection
 from bauer.context_manager import ContextManager
 from bauer.cost_meter import cost_sink
-from bauer.core.kernel.kernel import BauerKernel
-from bauer.core.kernel.entry import continue_governed, run_governed
-from bauer.core.kernel.schemas import KernelRequest
+from bauer.agno_runtime import Governance
+from bauer.agno_runtime import continue_governed, run_governed
+from bauer.agno_runtime import RunRequest
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.openai_client import OpenAIClient, OpenAIClientError
@@ -268,7 +268,7 @@ def _invoke_cli(tmp_path, monkeypatch, client):
     (tmp_path / "marker.txt").write_text("marker", encoding="utf-8")
     root = tmp_path / "memory" / "runtime"
     budget = BudgetManager(root=root)
-    kernel = BauerKernel(runs=RunManager(root=root), budget=budget, heartbeat_interval_s=0)
+    kernel = Governance(runs=RunManager(root=root), budget=budget, heartbeat_interval_s=0)
     # Nuvem: provider local tem custo zero por definição.
     config = BauerConfig(model=ModelSection(provider="openrouter", name="controlled"))
     monkeypatch.setattr("bauer.commands._runtime._load_or_die", lambda *_a: (config, MagicMock()))
@@ -278,14 +278,14 @@ def _invoke_cli(tmp_path, monkeypatch, client):
     monkeypatch.setattr("bauer.commands.agent_cmd._build_fallback_clients", lambda *_a, **_k: [])
     monkeypatch.setattr("bauer.agent._build_system_prompt", lambda *_a, **_k: "controlled")
     monkeypatch.setattr("bauer.commands.run_cmd.Path.cwd", lambda: tmp_path)
-    monkeypatch.setattr("bauer.core.kernel.build_kernel", lambda *_a, **_k: kernel)
+    monkeypatch.setattr("bauer.agno_runtime.build_governance", lambda *_a, **_k: kernel)
     return CliRunner().invoke(app, ["run", "controlled"]), kernel, budget
 
 
 @pytest.mark.parametrize("mode", ["execute", "continue", "direct"])
 def test_governed_cancel_preserves_partial_executor_metrics(tmp_path, mode):
     budget = BudgetManager(root=tmp_path)
-    kernel = BauerKernel(runs=RunManager(root=tmp_path), budget=budget, heartbeat_interval_s=0)
+    kernel = Governance(runs=RunManager(root=tmp_path), budget=budget, heartbeat_interval_s=0)
     error = KeyboardInterrupt("controlled cancellation")
     error.partial_metrics = {"output": "partial", "cost_estimate": 0.4,
                              "llm_calls_count": 3, "tool_calls_count": 2,
@@ -295,7 +295,7 @@ def test_governed_cancel_preserves_partial_executor_metrics(tmp_path, mode):
         raise error
 
     if mode == "continue":
-        run, early = kernel.admit(KernelRequest(task="controlled", agent_id="test"))
+        run, early = kernel.admit(RunRequest(task="controlled", agent_id="test"))
         assert early is None
         result = continue_governed(kernel, run.id, interrupted)
     else:

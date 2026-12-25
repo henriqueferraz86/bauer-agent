@@ -275,7 +275,20 @@ memória → workflows e teams → web e OpenAI-compat → canais e Telegram →
 
 **Aceite:** nenhum import de `core.kernel` fora de `core/kernel/` e dos seus testes.
 
+**Resultado (sprint 99):** aceite cumprido, com um desvio: o registro de runs continua no banco do Bauer, e o
+do Agno guarda só as sessões. O histórico antigo fica no mesmo lugar e não precisou ser arquivado.
+A troca foi em um PR só, para não haver dois donos do mesmo run.
+
 ### Fase 6 — Remover o motor nativo (M)
+
+**Herdado da fase 5**
+
+| Tarefa | Tipo | Aceite |
+|---|---|---|
+| `RunManager`, `agent_spec` e o agendador ainda têm `bauer_native` como padrão | lacuna | padrão `agno` em todos |
+| Tarefa agendada guardada com `bauer_native` | migração | roda pelo Agno depois da remoção, com aviso |
+| llama-3.1-8b declara conclusão depois de teste reprovado | limitação | documentada em modelos suportados |
+| Mensagem real pelo Telegram e voz com microfone | cobertura | operador testa; o token do bot está recusado |
 
 Apagar `adapters/bauer_native.py`, `agent_native_turn.py`,
 `agent_native_interactive.py`, `run_one_turn*` e as opções `bauer_native` de

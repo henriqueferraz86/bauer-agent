@@ -11,14 +11,13 @@ import json
 import textwrap
 import threading
 import time
-from pathlib import Path
 
 import httpx
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel
-from bauer.core.kernel.entry import run_governed
+from bauer.agno_runtime import Governance
+from bauer.agno_runtime import run_governed
 from bauer.core.policy.approvals import ApprovalManager
 from bauer.core.policy.engine import PolicyEngine
 from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
@@ -73,7 +72,7 @@ def kit(tmp_path, monkeypatch):
     bus = EventBus(root=root)
     runs = RunManager(root=root, event_bus=bus)
     approvals = ApprovalManager(root=root, event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, approvals=approvals, heartbeat_interval_s=0)
+    kernel = Governance(runs=runs, bus=bus, approvals=approvals, heartbeat_interval_s=0)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     return {"api": api, "root": root, "bus": bus, "runs": runs, "approvals": approvals,

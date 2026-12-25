@@ -190,11 +190,11 @@ def test_run_one_executa_tool_e_registra_o_run_como_agno(run_one, monkeypatch):
 
     from agno.models.response import ModelResponse
 
-    from bauer.core import kernel as kernel_mod
+    from bauer import agno_runtime as kernel_mod
 
     criados = []
-    original = kernel_mod.build_kernel
-    monkeypatch.setattr(kernel_mod, "build_kernel", lambda *a, **k: criados.append(original(*a, **k)) or criados[-1])
+    original = kernel_mod.build_governance
+    monkeypatch.setattr(kernel_mod, "build_governance", lambda *a, **k: criados.append(original(*a, **k)) or criados[-1])
     run_one.modelo.passos.insert(0, ModelResponse(role="assistant", tool_calls=[{
         "id": "c1", "type": "function",
         "function": {"name": "write_file", "arguments": _json.dumps({"path": "ola.txt", "content": "oi"})}}]))

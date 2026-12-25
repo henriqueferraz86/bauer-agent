@@ -228,9 +228,9 @@ def test_waiting_approval_does_not_claim_started_and_persists_received(tmp_path)
     backend = backend_at(tmp_path)
 
     def _admit_waiting(kernel, request):
-        from bauer.core.kernel import KernelRun
+        from bauer.agno_runtime import RunOutcome
         run = kernel.runs.create(status="waiting_approval")
-        early = KernelRun(run_id=run.id, session_id=request.session_id,
+        early = RunOutcome(run_id=run.id, session_id=request.session_id,
                           status="waiting_approval", approval_id="appr-1",
                           policy_reason="custo alto")
         return run, early
@@ -256,9 +256,9 @@ def test_policy_deny_persists_nothing(tmp_path):
     backend = backend_at(tmp_path)
 
     def _admit_deny(kernel, request):
-        from bauer.core.kernel import KernelRun
+        from bauer.agno_runtime import RunOutcome
         run = kernel.runs.create(status="failed")
-        early = KernelRun(run_id=run.id, session_id=request.session_id,
+        early = RunOutcome(run_id=run.id, session_id=request.session_id,
                           status="failed", error="política negou",
                           policy_action="deny", policy_reason="ação proibida")
         return run, early

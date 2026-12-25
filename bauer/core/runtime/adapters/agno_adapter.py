@@ -114,6 +114,34 @@ def _is_agno_cancellation(exc: Exception) -> bool:
     return isinstance(exc, RunCancelledException)
 
 
+def _com_uso(executa: Callable[[dict[str, Any]], dict[str, Any]], request: dict[str, Any]) -> dict[str, Any]:
+    """Executa e devolve o uso medido no resultado, sem tirar o de quem já mede fora."""
+    from ....cost_meter import cost_sink
+    from ....usage_pricing import provider_e_local
+
+    externo = cost_sink.get()
+    trava = threading.Lock()
+    uso: dict[str, Any] = {"cost_usd": 0.0, "llm_calls_count": 0, "usage_known": True}
+
+    def anota(provider: str, model: str, usage: dict[str, Any], cost_usd: float) -> None:
+        with trava:
+            uso["cost_usd"] += float(cost_usd or 0.0)
+            uso["llm_calls_count"] += 1
+            uso["usage_known"] = uso["usage_known"] and (bool(usage) or bool(cost_usd) or provider_e_local(provider))
+        if externo is not None:
+            externo(provider, model, usage, cost_usd)
+
+    token = cost_sink.set(anota)
+    try:
+        resultado = executa(request)
+    finally:
+        cost_sink.reset(token)
+    if not uso["llm_calls_count"]:
+        return resultado
+    ferramentas = (resultado.get("metadata") or {}).get("tools") or []
+    return {**resultado, **uso, "tool_calls_count": len(ferramentas)}
+
+
 class AgnoRuntimeAdapter:
     """Adapter that runs Bauer agent requests through the Agno Python SDK."""
 
@@ -196,6 +224,9 @@ class AgnoRuntimeAdapter:
         }
 
     def run_agent(self, request: dict[str, Any]) -> dict[str, Any]:
+        return _com_uso(self._run_agent, request)
+
+    def _run_agent(self, request: dict[str, Any]) -> dict[str, Any]:
         run_id = str(request.get("run_id") or f"run-{uuid4()}")
         chunks: list[str] = []
         last_event: dict[str, Any] = {}
@@ -254,6 +285,9 @@ class AgnoRuntimeAdapter:
         }
 
     def run_team(self, request: dict[str, Any]) -> dict[str, Any]:
+        return _com_uso(self._run_team, request)
+
+    def _run_team(self, request: dict[str, Any]) -> dict[str, Any]:
         run_id = str(request.get("run_id") or f"run-{uuid4()}")
         chunks: list[str] = []
         last_event: dict[str, Any] = {}
@@ -293,14 +327,14 @@ class AgnoRuntimeAdapter:
             final_content = ""
             agno_run_id = None
             member_events: list[dict[str, Any]] = []
-            for event in _checkpointed_events(_in_agno_session(session_id, team.run(
+            for event in _checkpointed_events(_in_agno_session(session_id, self._vigiado(run_id, team.run(
                 prompt,
                 stream=True,
                 stream_events=True,
                 run_id=run_id,
                 session_id=session_id,
                 user_id=user_id,
-            ))):
+            )))):
                 agno_run_id = getattr(event, "run_id", agno_run_id)
                 agno_event = self._agno_event_name(event)
                 event_name = agno_event.lower()
@@ -652,8 +686,10 @@ class AgnoRuntimeAdapter:
         return {"status": "healthy", "runtime_adapter": self.name, "mode": self.mode}
 
     @classmethod
-    def from_config(cls, config: Any | None = None) -> "AgnoRuntimeAdapter":
-        return cls(config=config)
+    def from_config(
+        cls, config: Any | None = None, runtime_policy_root: str | Path | None = None,
+    ) -> "AgnoRuntimeAdapter":
+        return cls(config=config, runtime_policy_root=runtime_policy_root)
 
     def _default_db_file(self, runtime_root: str | Path | None) -> Path:
         """Where the Agno SDK keeps its session history.

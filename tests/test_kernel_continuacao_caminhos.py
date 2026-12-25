@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
 from bauer import channel_execution, telegram_loop
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.runtime.resilience import RuntimeControl
 from bauer.core.runtime.run_manager import RunManager
 from tests.test_serve_loop import _app, _cfg, _wait_done
@@ -30,7 +30,7 @@ from tests.test_telegram_loop import (  # noqa: F401 — fixture autouse
 
 
 def _liga_kill_switch_apos_admitir(monkeypatch):
-    original = BauerKernel.admit
+    original = Governance.admit
 
     def admit(self, request):
         run, early = original(self, request)
@@ -38,7 +38,7 @@ def _liga_kill_switch_apos_admitir(monkeypatch):
             self.control.set_kill_switch(True)
         return run, early
 
-    monkeypatch.setattr(BauerKernel, "admit", admit)
+    monkeypatch.setattr(Governance, "admit", admit)
 
 
 def _conta_laco(monkeypatch) -> list[int]:
@@ -79,7 +79,7 @@ def test_web_loop_kill_switch_entre_admissao_e_worker(tmp_path: Path, monkeypatc
 def test_telegram_loop_kill_switch_entre_admissao_e_worker(tmp_path: Path, monkeypatch):
     backend = backend_at(tmp_path)
     runs = RunManager(root=tmp_path / "runtime")
-    kernel = BauerKernel(runs=runs, control=RuntimeControl(store=runs.store),
+    kernel = Governance(runs=runs, control=RuntimeControl(store=runs.store),
                          heartbeat_interval_s=0)
     install_kernel(backend, kernel)
     _liga_kill_switch_apos_admitir(monkeypatch)

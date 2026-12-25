@@ -96,12 +96,12 @@ def test_daily_zero_blocks_project_worker_before_provider(tmp_path, monkeypatch)
 
 
 def test_lost_production_config_does_not_disable_governance(tmp_path, monkeypatch):
-    from bauer.core.kernel import KernelWiringError
+    from bauer.agno_runtime import GovernanceWiringError
 
     backend, msg, _ = setup_backend(tmp_path, monkeypatch)
     backend._config_mtime = 1.0
     backend.config_path.unlink()
-    with backend.project_scope(msg), pytest.raises(KernelWiringError):
+    with backend.project_scope(msg), pytest.raises(GovernanceWiringError):
         backend._resolver_kernel()
 
 

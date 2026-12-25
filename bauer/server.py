@@ -295,29 +295,29 @@ def create_app(
 
     # ── Bauer Kernel (Fase 12 / Sprint 6b) — ligado por default ─────────────
     #
-    # Quando ligado, /chat passa a executar pelo BauerKernel.execute() com um
+    # Quando ligado, /chat passa a executar pelo Governance.execute() com um
     # EXECUTOR que envolve o motor de turno JÁ EXISTENTE (run_one_turn_with_
     # fallback) — não o adapter genérico bauer_native (que não tem o loop de
     # tool-calling/memória/skills). O Kernel reusa run_manager/event_bus/
     # approval_manager/budget_manager JÁ CONSTRUÍDOS acima — não duplica
     # estado. Quando explicitamente desligado (kernel.enabled=false), /chat
     # preserva o caminho legado para compatibilidade.
-    # Wiring quebrado com a flag LIGADA derruba o boot (KernelWiringError) em
+    # Wiring quebrado com a flag LIGADA derruba o boot (GovernanceWiringError) em
     # vez de subir um serve que afirma governar e não governa. Sem config_path
     # não há flag para ler — segue desligado, como antes.
     _kernel = None
     if config_path is not None:
         from .config_loader import load_config as _load_kernel_cfg
-        from .core.kernel import require_kernel
+        from .agno_runtime import require_governance
         _kcfg = _load_kernel_cfg(config_path)
 
         def _compose_serve_kernel():
-            from .core.kernel import BauerKernel
-            from .core.kernel.kernel import evaluator_from_config
+            from .agno_runtime import Governance
+            from .agno_runtime import evaluator_from_config
             from .core.policy.engine import PolicyEngine
             from .core.runtime.resilience import RuntimeControl
 
-            return BauerKernel(
+            return Governance(
                 runs=run_manager, bus=event_bus,
                 policy=PolicyEngine(workspace=router.workspace, runtime_root=runtime_root),
                 control=RuntimeControl(store=event_bus.store),
@@ -329,7 +329,7 @@ def create_app(
                 evaluator=evaluator_from_config(_kcfg, workspace=str(router.workspace)),
             )
 
-        _kernel = require_kernel(_kcfg, _compose_serve_kernel, label="bauer serve")
+        _kernel = require_governance(_kcfg, _compose_serve_kernel, label="bauer serve")
 
     from .tool_gateway_wiring import install_tool_gateway
 
@@ -1761,7 +1761,7 @@ def create_app(
             # (estados created→planning→policy_check→queued, kill-switch,
             # policy/budget ANTES de qualquer LLM) e devolve a execução ao
             # motor comprovado abaixo, que completa/falha o run como sempre.
-            from .core.kernel import KernelRequest as _KReq
+            from .agno_runtime import RunRequest as _KReq
             run, _early = _kernel.admit(_KReq(
                 task=message, session_id=sid, agent_id=request_agent_id,
                 input=_run_input(message, "/stream", resolved),
@@ -2445,12 +2445,12 @@ def create_app(
         run_input = {**_run_input(req.message, "/loop", resolved), "limits": limits}
 
         if _kernel is not None:
-            from .core.kernel import KernelRequest as _KReq
+            from .agno_runtime import RunRequest as _KReq
             run, _early = _kernel.admit(_KReq(
                 task=req.message, session_id=sid, agent_id=request_agent_id,
                 input=run_input,
                 # /loop da web: o usuário dispara e sai. Ver
-                # KernelRequest.autonomous.
+                # RunRequest.autonomous.
                 autonomous=True, runtime_adapter="agno",
             ))
             if _early is not None:
@@ -2464,7 +2464,7 @@ def create_app(
                     raise HTTPException(status_code=403, detail=_early.error or "Bloqueado pela politica.")
                 raise HTTPException(status_code=503, detail=_early.error or "Execução bloqueada.")
             # NÃO chama start_run aqui: o run fica em `queued` e o worker assume a
-            # custódia via kernel.continue_run() (core/kernel/entry.continue_governed).
+            # custódia via kernel.continue_run() (agno_runtime.continue_governed).
             # É o que faz os gates rodarem no /loop da web — com admit() sozinho o
             # Evaluator nunca rodava, igual ao que o S7 mediu no `bauer run`.
         else:
@@ -2647,7 +2647,7 @@ def create_app(
                 return {**out, "status": "failed", "error": error}
 
             try:
-                from .core.kernel import continue_governed
+                from .agno_runtime import continue_governed
                 _gov = continue_governed(_kernel, run.id, _rodar_rodadas)
                 if (_kernel is not None and not _gov.ok
                         and stop_reason == "completed"):

@@ -274,7 +274,7 @@ def test_contrato_liga_aceite_e_diff_sem_flag_extra(tmp_path):
     faria o perímetro declarado não valer por esquecimento."""
     from types import SimpleNamespace
 
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     (tmp_path / ".bauer").mkdir()
     (tmp_path / ".bauer" / "task.yaml").write_text(
@@ -293,7 +293,7 @@ def test_secrets_vale_mesmo_sem_contrato(tmp_path):
     cujo custo de falso-negativo (credencial commitada) não tem desfazer."""
     from types import SimpleNamespace
 
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     ev = evaluator_from_config(
         SimpleNamespace(kernel=SimpleNamespace(evaluator_enabled=True,

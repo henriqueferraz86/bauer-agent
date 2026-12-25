@@ -13,7 +13,7 @@ from bauer.channel_governance import (
     TurnMetrics, build_channel_kernel, configure_router, runtime_root,
 )
 from bauer.core.events import EventBus
-from bauer.core.kernel import KernelWiringError, run_governed
+from bauer.agno_runtime import GovernanceWiringError, run_governed
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.cost_meter import cost_sink, report_llm_cost
 from bauer.runtime_ids import get_runtime_ids
@@ -156,7 +156,7 @@ def test_wrong_store_cannot_split_policy_and_events(tmp_path):
     router = ToolRouter(workspace=tmp_path / "project")
     with pytest.raises(ValueError, match="runtime root"):
         configure_router(router, sessions_dir=tmp_path / "sessions", event_bus=bus)
-    with pytest.raises(KernelWiringError, match="runtime root"):
+    with pytest.raises(GovernanceWiringError, match="runtime root"):
         build_channel_kernel(config(), workspace=tmp_path,
                              sessions_dir=tmp_path / "sessions", event_bus=bus)
 

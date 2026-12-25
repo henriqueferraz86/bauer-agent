@@ -11,6 +11,7 @@ from .governance import (
     GovernanceStateError,
     GovernanceWiringError,
     build_governance,
+    evaluator_from_config,
     require_governance,
 )
 from .schemas import RunOutcome, RunRequest
@@ -18,5 +19,5 @@ from .schemas import RunOutcome, RunRequest
 __all__ = [
     "CANCELLED", "FAILED", "Governance", "GovernanceStateError", "GovernanceWiringError",
     "GovernedResult", "RunOutcome", "RunRequest", "build_governance", "continue_governed",
-    "require_governance", "run_governed",
+    "evaluator_from_config",    "require_governance", "run_governed",
 ]

@@ -2722,7 +2722,7 @@ def run_agent_session(
             entrada, cai em `route_profiles` como sempre. Sem isto, trocar de
             provider via `/model` não mudava os tiers — a sessão continuava
             roteando turnos para o provider antigo, mesmo sem credencial nele.
-        kernel: BauerKernel (Sprint 6c) — quando presente, cada turno roda
+        kernel: Governance (Sprint 6c) — quando presente, cada turno roda
             via kernel.execute() com o corpo do turno como executor: run
             auditável + kill-switch/policy/budget antes da chamada LLM.
             None (default) = comportamento de sempre, sem kernel.
@@ -3884,7 +3884,7 @@ def run_agent_session(
             # acontece dentro dele — execute() basta, não precisa de stream()).
             # Ganhos: cada turno interativo vira um Run auditável com estados
             # completos; kill-switch/policy/budget barram ANTES da chamada LLM.
-            from .core.kernel import KernelRequest as _KReq
+            from .agno_runtime import RunRequest as _KReq
             _base_msgs = len(ctx.messages)  # snapshot p/ replan (ver /chat)
             _captured: dict = {}
 

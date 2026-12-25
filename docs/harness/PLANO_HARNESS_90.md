@@ -197,8 +197,8 @@ tabela escrita à mão envelhece em silêncio, gerada ou está certa ou quebra.
 
 | Capacidade | % | itens | meta | o que falta |
 |---|---|---|---|---|
-| Uso obrigatorio do Kernel | **100%** ✅ | 12/12 | 100% | — |
-| Kernel e ciclo de vida | **100%** ✅ | 12/12 | 95% | — |
+| Uso obrigatorio da governanca | **100%** ✅ | 12/12 | 100% | — |
+| Governanca e ciclo de vida | **100%** ✅ | 7/7 | 95% | — |
 | Context Builder | **100%** ✅ | 10/10 | 90% | — |
 | Validacao deterministica | **100%** ✅ | 8/8 | 90% | — |
 | Contrato de tarefa | **0%** ✅ | 0/0 | 0% | — |
@@ -206,7 +206,7 @@ tabela escrita à mão envelhece em silêncio, gerada ou está certa ou quebra.
 | Controle de progresso | **100%** ✅ | 9/9 | 85% | — |
 | Observabilidade | **100%** ✅ | 17/17 | 90% | — |
 | Capacidade do runtime | **100%** ✅ | 6/6 | 100% | — |
-| Retry, fallback e recovery | **100%** ✅ | 6/6 | 90% | — |
+| Retry, fallback e recovery | **100%** ✅ | 5/5 | 90% | — |
 | Avaliacoes de harness | **100%** ✅ | 26/26 | 85% | — |
 | **média (só o mensurável)** | **98%** | | **90%** | |
 
