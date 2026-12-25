@@ -270,7 +270,7 @@ def run_loop_rounds(
 
     round_num = 0
     retries = 0
-    confirm_pending = False
+    confirm_pending = asked_verdict = False
     stop_reason = "completed"
     last_text = ""
     all_tool_log: list[dict] = []
@@ -365,7 +365,7 @@ def run_loop_rounds(
                 stop_reason = "empty_response"
                 break
             # Sinal natural genuíno (mesma regra da CLI): rodada só-texto.
-            if confirm_pending:
+            if confirm_pending or (asked_verdict and loop_verdict(text) == "done"):
                 # O modelo confirmou que parou; o veredito diz se cumpriu.
                 stop_reason = ("objetivo_pendente"
                                if loop_verdict(text) == "pending" else "completed")
@@ -375,5 +375,10 @@ def run_loop_rounds(
             ctx.add_user(confirm_nudge)
         else:
             confirm_pending = False
+            asked_verdict = bool(text.strip())
+            if asked_verdict:
+                # O modelo parou com texto. Chamá-lo de novo sem uma mensagem
+                # nossa faz modelos reais responderem vazio (sprint 91).
+                ctx.add_user(confirm_nudge)
 
     return stop_reason, round_num, last_text, all_tool_log

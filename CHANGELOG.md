@@ -5,6 +5,16 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 91 — proteção contra repetição no Agno
+
+- No motor Agno, uma leitura idêntica devolve o resultado anterior sem executar,
+  falhas repetidas são avisadas e depois bloqueadas, e cinco repetições seguidas
+  encerram o turno com o motivo. Vale para comandos, painel e canais.
+- Correção: laços autônomos podiam terminar como "Resposta vazia" com a tarefa já
+  feita, porque o modelo era chamado de novo sem uma mensagem.
+- No Agno, a resposta de `agent run-one` e `bauer run` não traz mais a narração entre
+  ferramentas, e recusas comuns de ferramenta não imprimem mais rastros de erro.
+
 ### Sprint 90 — `bauer run` pelo Agno
 
 - `bauer run` executa pelo Agno, com o mesmo histórico, fallback de provider,

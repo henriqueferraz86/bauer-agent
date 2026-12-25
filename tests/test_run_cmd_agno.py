@@ -314,3 +314,18 @@ def test_status_http_real_decide_o_fallback(tmp_path, monkeypatch, status, troca
     finally:
         servidor.shutdown()
         servidor.server_close()
+
+
+def test_resposta_da_rodada_nao_traz_a_narracao_entre_ferramentas(comando):
+    chamada = _escreve("a.txt")
+    chamada.content = "Vou gravar."
+    result = comando(chamada, _texto("Feito.\nRESULTADO: CONCLUIDO"), _texto("Feito.\nRESULTADO: CONCLUIDO"))
+    assert result.exit_code == 0, result.output
+    assert "Vou gravar." not in result.output
+
+
+def test_rodada_com_tools_e_texto_pede_o_veredito_antes_da_proxima(comando, modelo_agno):
+    result = comando(_escreve("a.txt"), _texto("Gravei o arquivo."), _texto("RESULTADO: CONCLUIDO"))
+    assert result.exit_code == 0, result.output
+    ultima = modelo_agno.mensagens[-1][-1]
+    assert ultima.role == "user" and "RESULTADO:" in ultima.content

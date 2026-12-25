@@ -1,0 +1,195 @@
+"""Proteção contra repetição de ferramentas, como ``tool_hook`` do Agno (sprint 91).
+
+Vale para todo agente que o adaptador monta. Os limites são os que o Bauer já
+usava (``tool_dedup``, ``tool_guardrails`` e ``tool_loop``); aqui eles passam a
+agir em volta de cada chamada:
+
+1. leitura idêntica devolve o resultado anterior, sem executar;
+2. falha repetida avisa o modelo e depois bloqueia a chamada;
+3. ciclo sem progresso avisa e, se continuar, encerra o turno.
+
+O estado é por run. Um run não enxerga as chamadas de outro, mesmo que o
+adaptador reaproveite o agente.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import OrderedDict
+from inspect import isawaitable
+from typing import Any, Callable
+
+from ...tool_dedup import ToolCallDeduper
+from ...tool_effects import call_has_side_effects
+from ...tool_guardrails import ToolCallGuardrailController
+from ...tool_loop import _args_sig, _detect_loop, _is_failed_result
+
+LOOP_STOPPED = "[Loop detectado — tarefa interrompida automaticamente]"
+_MAX_RUNS = 64
+
+#: Leituras cujo valor muda sem que o agente faça nada: repetir é legítimo.
+_VOLATILE = frozenset({
+    "datetime_now", "kanban_read", "app_factory_status", "browser_snapshot", "browser_console",
+    "browser_get_images", "browser_vision",
+})
+#: Contam como efeito no ``dry_run``, mas a repetição idêntica é o laço mais
+#: comum em uso real. ``execute_code`` ainda invalida as leituras anteriores.
+_REPLAYABLE_EFFECTS = frozenset({"web_fetch", "execute_code"})
+
+
+class _RunState:
+    def __init__(self, bus: Any, run_id: str) -> None:
+        self.guardrail = ToolCallGuardrailController(bus=bus, run_id=run_id)
+        self.deduper = ToolCallDeduper()
+        self.log: list[dict[str, Any]] = []
+        self.stopped = ""
+
+
+class RepetitionGuard:
+    """Hook síncrono que também serve à execução assíncrona do Agno."""
+
+    def __init__(self, bus: Any = None) -> None:
+        self._bus = bus
+        self._runs: OrderedDict[str, _RunState] = OrderedDict()
+        self._lock = threading.RLock()
+
+    def __deepcopy__(self, _memo: Any) -> "RepetitionGuard":
+        # O AgentOS copia o agente a cada run; o estado já é separado por run.
+        return self
+
+    def stop_reason(self, run_id: str) -> str:
+        """Por que o turno foi encerrado; vazio se não foi."""
+        with self._lock:
+            state = self._runs.get(run_id)
+            return state.stopped if state is not None else ""
+
+    def __call__(self, function_name: str, function: Callable[..., Any],
+                 arguments: dict[str, Any], run_context: Any = None) -> Any:
+        args = dict(arguments or {})
+        run_id = str(getattr(run_context, "run_id", "") or "")
+        with self._lock:
+            state = self._state(run_id)
+            answer = self._before(state, function_name, args)
+        if answer is not None:
+            return answer
+        try:
+            result = function(**arguments)
+        except Exception as exc:  # noqa: BLE001 — a falha segue para o Agno
+            expected = self._failed(state, function_name, args, exc)
+            if expected is None:
+                raise
+            return expected
+        if isawaitable(result):
+            return self._finish_async(state, function_name, args, result)
+        return self._after(state, function_name, args, result)
+
+    async def _finish_async(self, state: _RunState, name: str, args: dict[str, Any], pending: Any) -> Any:
+        try:
+            result = await pending
+        except Exception as exc:  # noqa: BLE001 — a falha segue para o Agno
+            expected = self._failed(state, name, args, exc)
+            if expected is None:
+                raise
+            return expected
+        return self._after(state, name, args, result)
+
+    def _state(self, run_id: str) -> _RunState:
+        state = self._runs.get(run_id)
+        if state is None:
+            state = self._runs[run_id] = _RunState(self._bus, run_id)
+            while len(self._runs) > _MAX_RUNS:
+                self._runs.popitem(last=False)
+        self._runs.move_to_end(run_id)
+        return state
+
+    def _before(self, state: _RunState, name: str, args: dict[str, Any]) -> str | None:
+        """Resposta pronta, ou ``None`` para executar."""
+        if state.stopped:
+            # Demais chamadas da mesma resposta do modelo.
+            self._stop(state, state.stopped)
+        decision = state.guardrail.before_call(name, args)
+        if decision.action == "halt":
+            self._stop(state, decision.message)
+        if decision.should_halt:
+            answer = f"[BLOCKED] {decision.message}"
+            return self._annotate(state, name, args, answer, answer)
+        cached = state.deduper.check(name, args) if _replayable(name, args) else None
+        if cached is None:
+            return None
+        original = cached.split("\n", 1)[1]
+        state.guardrail.after_call(name, args, original, failed=False)
+        return self._annotate(state, name, args, original, cached)
+
+    def _after(self, state: _RunState, name: str, args: dict[str, Any], result: Any) -> Any:
+        if not isinstance(result, str):
+            # Tool própria do Agno: conta para o ciclo, mas o valor não é tocado.
+            result_text, texto = f"<{type(result).__name__}>", False
+        else:
+            result_text, texto = result, True
+        failed = texto and _is_failed_result(result_text)
+        with self._lock:
+            if _replayable(name, args):
+                if texto:
+                    state.deduper.record(name, args, result_text, failed=failed)
+            elif call_has_side_effects(name, args):
+                state.deduper.clear()
+            if not texto:
+                return result
+            decision = state.guardrail.after_call(name, args, result_text, failed=failed)
+            shown = f"{result}\n\n{decision.message}" if decision.action == "warn" else result
+            return self._annotate(state, name, args, result_text, shown)
+
+    def _failed(self, state: _RunState, name: str, args: dict[str, Any], exc: Exception) -> Any:
+        """Conta a falha. Recusa esperada do ToolRouter volta como resultado de
+        erro: levantada, o Agno imprimiria um rastro inteiro para cada uma."""
+        if type(exc).__module__.partition(".")[0] == "agno":
+            return None  # cancelamento, pausa e parada são sinais do Agno, não falhas
+        from ...provider_retry import ProviderRetryInterrupted
+        from ...tool_router import ToolError
+
+        if isinstance(exc, ProviderRetryInterrupted):
+            return None
+        with self._lock:
+            # Uma gravação que falhou no meio pode ter mudado algo.
+            if name == "execute_code" or call_has_side_effects(name, args):
+                state.deduper.clear()
+            decision = state.guardrail.after_call(name, args, str(exc), failed=True)
+            shown = f"{exc}\n\n{decision.message}" if decision.action == "warn" else str(exc)
+            shown = self._annotate(state, name, args, f"[Erro: {exc}]", shown)
+        if isinstance(exc, ToolError):
+            from agno.tools.function import ToolResult
+
+            return ToolResult(content=shown, is_error=True)
+        if shown != str(exc):
+            raise ToolError(shown) from exc
+        return None
+
+    def _annotate(self, state: _RunState, name: str, args: dict[str, Any], result: str, shown: str) -> str:
+        """Registra a chamada e aplica a detecção de ciclo."""
+        state.log.append({"tool": name, "args_sig": _args_sig(args), "result": result[:300]})
+        warning, hard_stop = _detect_loop(state.log)
+        if hard_stop:
+            self._stop(state, LOOP_STOPPED)
+        return f"{shown}\n\n{warning}" if warning else shown
+
+    @staticmethod
+    def _stop(state: _RunState, reason: str) -> None:
+        from agno.exceptions import StopAgentRun
+
+        state.stopped = reason
+        raise StopAgentRun(reason)
+
+
+def _replayable(name: str, args: dict[str, Any]) -> bool:
+    """Só leitura conhecida. Tool desconhecida nunca é respondida de memória:
+    um "enviado" repetido sem enviar é pior do que uma chamada a mais."""
+    if name in _VOLATILE:
+        return False
+    return name in _REPLAYABLE_EFFECTS or not call_has_side_effects(name, args)
+
+
+def guard_of(agent: Any) -> RepetitionGuard | None:
+    for hook in getattr(agent, "tool_hooks", None) or []:
+        if isinstance(hook, RepetitionGuard):
+            return hook
+    return None
