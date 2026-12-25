@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import json
 import asyncio
 from pathlib import Path
@@ -27,6 +28,8 @@ from bauer.server import create_app
 from bauer.core.events import EventBus
 from bauer.core.policy import ApprovalManager
 from bauer.core.runtime.run_manager import RunManager
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 def _seed_runtime(root: Path) -> tuple[str, str]:

@@ -372,12 +372,6 @@ def test_healthcheck_helper_degrades_gracefully():
     assert adapter_resume(_Bare(), "r1")["status"] == "unsupported"
 
 
-def test_native_adapter_healthcheck():
-    from bauer.core.runtime.adapters.bauer_native import BauerNativeRuntimeAdapter
-
-    assert BauerNativeRuntimeAdapter().healthcheck()["status"] == "healthy"
-
-
 # ─── Sprint 3: governança no ciclo de vida ───────────────────────────────────
 
 

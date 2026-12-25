@@ -23,6 +23,8 @@ from bauer.session_store import SessionStore  # noqa: E402
 from bauer.sqlite_session_store import SqliteSessionStore  # noqa: E402
 from bauer.tool_router import SandboxError, ToolError, ToolRouter  # noqa: E402
 
+from tests.turnos import como_rodada
+
 
 pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
@@ -143,9 +145,9 @@ def web_app(request, tmp_path):
         return "RESPOSTA", []
 
     with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"), \
-         patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_turn), \
+         patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_turn)), \
          patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=lambda cfg, router, ctx, **k: fake_turn(ctx)), \
-         patch("bauer.agent.run_one_turn", side_effect=fake_turn):
+         patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_turn)):
         from bauer.server import create_app
         app = create_app("fake", 4096, ToolRouter(workspace=ws, audit_enabled=False), llm, "s",
                          tmp_path / "sessions", api_key="k", rate_limit_requests=0, workspace=ws,

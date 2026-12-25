@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 
 from tests.test_chat_project_context import chat_projects  # noqa: F401
 
+from tests.turnos import como_rodada
+
 
 @pytest.mark.parametrize("governed", [False, True])
 def test_stream_initial_activity_is_separate_and_matches_persisted_run(chat_projects, monkeypatch, governed):
@@ -16,7 +18,7 @@ def test_stream_initial_activity_is_separate_and_matches_persisted_run(chat_proj
         ctx.add_assistant("Resposta")
         return "Resposta", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     with TestClient(build(governed=governed)) as client:
         response = client.get("/stream", params={"message": "Revise os testes"})
         frames = response.text.split("\n\n")
@@ -42,7 +44,7 @@ def test_blocked_admission_publishes_terminal_activity_without_starting_turn(cha
     build, _, _ = chat_projects
     app = build(governed=True)
     RuntimeControl(store=JsonlStateStore(tmp_path / "runtime")).set_kill_switch(True)
-    monkeypatch.setattr("bauer.agent.run_one_turn", lambda *a, **k: pytest.fail("LLM invoked"))
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", lambda *a, **k: pytest.fail("LLM invoked"))
     with TestClient(app) as client:
         response = client.get("/stream", params={"message": "Revise os testes"})
     frames = response.text.split("\n\n")
@@ -65,7 +67,7 @@ def test_accessory_snapshot_failure_does_not_break_response_or_claim_idle(chat_p
     def unavailable(*args, **kwargs):
         raise OSError("private store failure")
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     monkeypatch.setattr("bauer.server_activity.build_chat_activity", unavailable)
     with TestClient(build()) as client:
         response = client.get("/stream", params={"message": "Revise os testes"})

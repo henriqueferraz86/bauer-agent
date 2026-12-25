@@ -294,7 +294,6 @@ def run(
     router = _build_router(cfg, ws, llm_client=client)
 
     from ..core.runtime.agno_turn import fallback_targets, run_agno_round
-    from ..runtime_capability import modo_do_motor_agno
     fallbacks = fallback_targets(cfg, (provider_efetivo, model_name))
     if fallbacks:
         console.print(f"[dim]Fallback: {len(fallbacks)} modelo(s).[/dim]")
@@ -312,7 +311,7 @@ def run(
 
     ctx, _ = (ContextBuilder(applied_context=applied_context, bus=_bus,
                              run_id=_run_slug)
-              .instrucao("seguranca", _build_system_prompt(router, tool_mode=modo_do_motor_agno()))
+              .instrucao("seguranca", _build_system_prompt(router))
               .montar())
 
     # Kernel: governa quando ligado no config (mesma admissão da web). Flag

@@ -10,16 +10,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from bauer.agent import run_one_turn, run_one_turn_with_fallback
-from bauer.autonomous_budget import AutonomousBudget
 from bauer.chatgpt_backend import ChatGPTBackendClient, DEFAULT_CHATGPT_BASE
 from bauer.context_manager import ContextManager
 from bauer.core.events import EventBus
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.resilience import RuntimeControl
-from bauer.cost_meter import cost_sink
-from bauer.openai_client import OpenAIClientError
 from bauer.server import create_app
 from bauer.session_store import SessionStore
 from bauer.tool_router import ToolRouter
@@ -83,79 +79,6 @@ def assert_preserved_output(body):
     outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
     assert outputs == [{"type": "function_call_output", "call_id": "call_append",
                         "output": "Acrescentado em 'effect.txt': 15 chars"}]
-
-
-def test_native_responses_overload_retries_only_request_and_preserves_tool_result(native, monkeypatch):
-    client, router, ctx, waits = native
-    requests = install_responses(monkeypatch, [
-        [append_event(), completed()],
-        # A proposed call from the failed stream must never be dispatched.
-        [append_event("uncommitted", "must not run\n"), overloaded()],
-        [{"type": "response.output_text.delta", "delta": "Concluído com o arquivo preservado."}, completed(200, 80)],
-    ])
-    budget = AutonomousBudget(max_cost_usd=1, max_llm_calls=10)
-    records = []
-    token = cost_sink.set(lambda provider, model, usage, cost: records.append((provider, model, usage, cost)))
-    try:
-        answer, tools = run_one_turn(ctx, router, client, MODEL, budget=budget, tool_timeout_s=0)
-    finally:
-        cost_sink.reset(token)
-    assert answer == "Concluído com o arquivo preservado."
-    assert [tool["tool"] for tool in tools] == ["append_file"]
-    assert (router.workspace / "effect.txt").read_text(encoding="utf-8") == "performed once\n"
-    assert len(requests) == budget.snapshot().llm_calls == len(records) == 3
-    assert waits == [5]
-    assert_preserved_output(requests[1])
-    assert requests[2] == requests[1]
-    assert records[0][2]["input_tokens"] == 100
-    assert records[1][2] == {} and records[1][3] == 0
-    assert records[2][2]["input_tokens"] == 200
-    assert sum(record[3] for record in records) == pytest.approx(0.00205)
-    assert all("overloaded" not in str(message) for message in ctx.messages)
-
-
-@pytest.mark.parametrize("failure", [
-    httpx.Response(401, text='{"error":"invalid OAuth token"}'),
-    httpx.Response(402, text='{"error":"insufficient credits"}'),
-    [{"type": "error", "error": {"message": "maximum context length exceeded"}}],
-])
-def test_permanent_responses_error_preserves_completed_tool_without_retry(native, monkeypatch, failure):
-    client, router, ctx, waits = native
-    requests = install_responses(monkeypatch, [[append_event(), completed()], failure])
-    with pytest.raises(OpenAIClientError) as raised:
-        run_one_turn(ctx, router, client, MODEL, tool_timeout_s=0)
-    assert len(requests) == 2 and waits == []
-    assert len(raised.value.partial_tool_log) == 1
-    assert (router.workspace / "effect.txt").read_text(encoding="utf-8") == "performed once\n"
-    assert_preserved_output(requests[1])
-    assert len([message for message in ctx.messages if message["role"] == "tool"]) == 1
-
-
-def test_exhausted_responses_retry_preserves_partial_tools_once(native, monkeypatch):
-    client, router, ctx, waits = native
-    requests = install_responses(monkeypatch, [
-        [append_event(), completed()], [overloaded()], [overloaded()], [overloaded()],
-    ])
-    with pytest.raises(OpenAIClientError, match="overloaded") as raised:
-        run_one_turn(ctx, router, client, MODEL, tool_timeout_s=0)
-    assert len(requests) == 4 and waits == [5, 10]
-    assert len(raised.value.partial_tool_log) == 1
-    assert requests[1] == requests[2] == requests[3]
-    assert (router.workspace / "effect.txt").read_text(encoding="utf-8") == "performed once\n"
-
-
-def test_exhausted_request_retry_then_configured_fallback_counts_old_tool_once(native, monkeypatch):
-    client, router, ctx, waits = native
-    fallback = ChatGPTBackendClient(access_token="controlled-fallback", model=MODEL)
-    requests = install_responses(monkeypatch, [
-        [append_event(), completed()], [overloaded()], [overloaded()], [overloaded()],
-        [{"type": "response.output_text.delta", "delta": "Resposta pelo fallback."}, completed()],
-    ])
-    answer, tools = run_one_turn_with_fallback(ctx, router, client, MODEL, [(fallback, MODEL)], tool_timeout_s=0)
-    assert answer == "Resposta pelo fallback."
-    assert len(requests) == 5 and waits == [5, 10]
-    assert [tool["tool"] for tool in tools] == ["append_file"]
-    assert (router.workspace / "effect.txt").read_text(encoding="utf-8") == "performed once\n"
 
 
 def make_loop_app(tmp_path, monkeypatch, router, client):

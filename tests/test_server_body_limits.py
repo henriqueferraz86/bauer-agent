@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from bauer.server import create_app  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 @pytest.fixture
 def client(tmp_path: Path) -> TestClient:
@@ -29,8 +31,8 @@ def client(tmp_path: Path) -> TestClient:
     model_client.list_models.return_value = ["test-model"]
     model_client.has_model.return_value = True
     with (
-        patch("bauer.agent.run_one_turn", return_value=("ok", [])),
-        patch("bauer.agent.run_one_turn_with_fallback", return_value=("ok", [])),
+        patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("ok", [])),
+        patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("ok", [])),
     ):
         app = create_app(
             model_name="test-model",

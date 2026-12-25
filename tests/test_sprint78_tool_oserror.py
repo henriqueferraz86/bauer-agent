@@ -15,8 +15,6 @@ import sys
 
 import pytest
 
-from bauer.agent import run_one_turn
-from bauer.context_manager import ContextManager
 from bauer.openai_client import OpenAIClient
 from bauer.tool_router import ToolRouter
 
@@ -51,33 +49,3 @@ class _Client(OpenAIClient):
             }}]}
         self.seen_tool_results = [m["content"] for m in messages if m.get("role") == "tool"]
         return {"content": "segui em frente", "tool_calls": []}
-
-
-def test_tool_oserror_becomes_a_tool_result_and_the_turn_continues(tmp_path):
-    router = ToolRouter(workspace=tmp_path)
-
-    def probe(_args):
-        raise FileNotFoundError(2, "No such file or directory", "/x/.venv/bin/python")
-
-    router._tools["fs_probe"] = {"fn": probe, "description": "probe", "args": {}}
-    ctx = ContextManager(applied_context=4096, system_prompt="controlled")
-    ctx.add_user("explore")
-    client = _Client()
-    text, tool_log = run_one_turn(ctx, router, client, "controlled")
-    assert text == "segui em frente"
-    assert client.calls == 2
-    assert any("FileNotFoundError" in r and ".venv/bin/python" in r for r in client.seen_tool_results)
-    assert [entry["tool"] for entry in tool_log] == ["fs_probe"]
-
-
-def test_other_unexpected_tool_exceptions_still_propagate(tmp_path):
-    router = ToolRouter(workspace=tmp_path)
-
-    def probe(_args):
-        raise KeyError("bug de programação")
-
-    router._tools["fs_probe"] = {"fn": probe, "description": "probe", "args": {}}
-    ctx = ContextManager(applied_context=4096, system_prompt="controlled")
-    ctx.add_user("explore")
-    with pytest.raises(KeyError):
-        run_one_turn(ctx, router, _Client(), "controlled")

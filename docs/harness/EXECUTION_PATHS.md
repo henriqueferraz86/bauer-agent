@@ -119,7 +119,7 @@ Quatro entradas da tabela §2 **não são pontos de execução**:
   `subprocess.run`) — a governança dele vem do processo filho, que agora é
   governado. O dispatcher não executa turno de LLM.
 - `daemon.py` delega ao TaskDispatcher (`daemon.py:442`).
-- `swarm.py` e `app_factory.py` não chamam `run_agent` nem `run_one_turn`.
+- `swarm.py` e `app_factory.py` não chamam `run_agent` nem `run_agno_round`.
 - `serve_loop.py` é biblioteca: o turno é **injetado** (`turn_fn`). A entrada é
   o `_loop_worker` do `server.py`, esse sim migrado.
 

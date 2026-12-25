@@ -11,6 +11,8 @@ import pytest
 from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.tool_router import ToolError, ToolRouter
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 def _msg(text: str, chat: str = "42") -> ChannelMessage:
     return ChannelMessage(

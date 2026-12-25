@@ -32,6 +32,10 @@ from bauer.core.runtime.run_manager import TERMINAL_RUN_STATUSES, RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 from tests._deadlines import ANTI_HANG  # noqa: E402
 
+from tests.turnos import como_rodada
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 @pytest.fixture
 def runs(tmp_path):
@@ -135,7 +139,7 @@ def test_timeout_do_observador_preserva_custodia_do_worker(tmp_path, monkeypatch
         ctx.add_assistant("final completo")
         return "final completo", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     monkeypatch.setattr("bauer.server._STREAM_TURN_TIMEOUT_SECONDS", 0.02)
     app = create_app(model_name="controlled", client=object(), applied_context=4096,
                      router=ToolRouter(workspace=tmp_path), system_prompt="",

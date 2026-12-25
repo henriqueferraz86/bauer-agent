@@ -143,16 +143,7 @@ def serve(
         console.print("[green]--local: nada sai desta maquina[/green]")
 
     from ..agent import _build_system_prompt
-    # HARNESS-029: o modo vem do CLIENTE que este processo acabou de construir,
-    # não do `.runtime_state.json`. Ler de disco significava montar o prompt a
-    # partir do que um `bauer doctor` decidiu noutro momento — possivelmente
-    # noutra máquina, possivelmente com outro modelo, e com um default `"bridge"`
-    # quando o arquivo nem existia. O runtime, esse, sempre perguntou ao cliente.
-    # Prompt de bridge com execução nativa é o bug de julho: instrução em
-    # conflito direto, o modelo ora chama a tool, ora devolve o JSON como texto.
-    from ..runtime_capability import modo_de_tool_calling
-    _tmode = modo_de_tool_calling(_client)
-    system_prompt = _build_system_prompt(router, tool_mode=_tmode, client=_client)
+    system_prompt = _build_system_prompt(router)
 
     # Fallback de provider (429/5xx) — paridade com o CLI `bauer agent`.
     try:
@@ -182,7 +173,6 @@ def serve(
         config_path=config,
         profile_set="local" if local else "default",
         fallback_clients=_fallback_clients,
-        tool_mode=_tmode,
         workspace=workspace,
     )
 
@@ -195,14 +185,13 @@ def serve(
     # o boot só imprimia uma linha "HTTP", então ninguém sabia que existia.
     _tem_cockpit = (Path(__file__).resolve().parents[1] / "static" / "index.html").exists()
     try:
-        from ..runtime_capability import modo_de_tool_calling as _modo_tc
         from ..ui_boot import boot_panel as _boot_panel
         from ..ui_boot import serve_panel as _serve_panel
 
         console.print()
         console.print(_boot_panel(
             state,
-            tool_mode=_modo_tc(_client),
+            tool_mode="native",
             tools=list(router.available_tools()),
             local=bool(local) or cfg.model.provider == "ollama",
             console=console,

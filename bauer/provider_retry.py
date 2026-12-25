@@ -7,20 +7,14 @@ import time
 from collections.abc import Callable
 from typing import Literal
 
-import httpx
 
 from .error_classifier import FailReason, classify_api_error
-from .ollama_client import OllamaError
-from .openai_client import OpenAIClientError
 
 MAX_CONSECUTIVE_RETRIES = 2
 MAX_RETRY_DELAY_S = 20.0
 POLL_INTERVAL_S = 0.2
 RetryStopReason = Literal["cancelled", "kill_switch", "budget_exhausted"]
 _RETRY_REASONS = {FailReason.PROVIDER_DOWN, FailReason.RATE_LIMIT, FailReason.SERVER_ERROR, FailReason.TIMEOUT}
-_PROVIDER_ERRORS = (OpenAIClientError, OllamaError, httpx.HTTPError, TimeoutError, ConnectionError)
-
-
 class ProviderRetryInterrupted(RuntimeError):
     """A request cooldown stopped without another provider call."""
 
@@ -29,10 +23,6 @@ class ProviderRetryInterrupted(RuntimeError):
             raise ValueError("invalid provider retry interruption reason")
         self.reason = reason
         super().__init__(f"Provider retry interrupted: {reason}")
-
-
-def is_retryable_provider_error(error: Exception) -> bool:
-    return isinstance(error, _PROVIDER_ERRORS) and is_transient_failure(error)
 
 
 def is_transient_failure(error: Exception) -> bool:

@@ -8,7 +8,7 @@ esta sessão encontrou (três Ctrl+C travavam o Bauer inteiro).
 from __future__ import annotations
 
 from ..runner import cenario
-from ._base import kernel_temp, pedido, trajetoria
+from ._base import kernel_temp, pedido
 
 
 @cenario("11. cliente abandona o stream e o run não fica preso",
@@ -107,15 +107,13 @@ def container_nao_finge():
     return "não implementado" in iso.aviso, f"aviso={iso.aviso!r}"
 
 
-@cenario("21. cliente com tool calling nativo NÃO recebe protocolo bridge",
+@cenario("21. o prompt NÃO ensina a escrever tool call como texto",
          critico=True)
 def runtime_capability():
     from bauer.agent import _build_system_prompt
 
     class _Router:
-        """Router mínimo: o que importa é o prompt do modo NATIVO não trazer o
-        protocolo de bridge — a duplicação que custava ~3.4k tokens por turno e
-        que, com default errado, deixava o agente intermitente."""
+        """Router mínimo: só os nomes das tools vão no prompt; o resto vai pela API."""
 
         workspace = "."
 
@@ -131,15 +129,9 @@ def runtime_capability():
         def get_tools_prompt(self):
             return "BRIDGE-PROTOCOL-MARKER"
 
-    # OpenAIClient declara supports_native_tools como PROPERTY (sem setter), e
-    # `_client_supports_native_tools` exige uma instancia real da classe — usar
-    # um dublê aqui testaria o dublê, nao o gate de capacidade.
-    from bauer.openai_client import OpenAIClient
-
-    nativo = object.__new__(OpenAIClient)
-    prompt = _build_system_prompt(_Router(), client=nativo)
-    return "BRIDGE-PROTOCOL-MARKER" not in prompt, \
-        "prompt do cliente nativo contém o protocolo de bridge"
+    prompt = _build_system_prompt(_Router())
+    return "BRIDGE-PROTOCOL-MARKER" not in prompt and '{"action"' not in prompt, \
+        "o prompt contém o protocolo de tool call por texto"
 
 
 @cenario("22. o gate G4 nunca roda com o modelo julgando a si mesmo",

@@ -336,7 +336,7 @@ class ExecToolsMixin:
                 # resolvida depois. `get_runtime_ids()` já devolve o
                 # session_id correto aqui porque `_run_command` roda dentro
                 # de `TurnMetrics.context()` (channel_governance.py:98),
-                # ativo tanto no executor bauer_native quanto no Agno
+                # ativo no Agno
                 # (plano 062). CLI/testes sem canal não têm runtime ids
                 # instalados — `origin_session_id` fica `None` e nenhum
                 # watcher é criado (sem canal, não há onde entregar).

@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 from bauer.core.ux import tool_phase
+import pytest
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 class TestToolPhase:

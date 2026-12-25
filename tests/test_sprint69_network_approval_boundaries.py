@@ -19,6 +19,8 @@ from bauer.tool_registry import ToolRegistry
 from bauer.tool_router import _TOOL_SECURITY, ToolRouter, _policy_operation_for_tool
 from bauer.tools.base import ToolError
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 _REPO = Path(__file__).resolve().parents[1]
 _SECRET = "sk-" + "A" * 32
 

@@ -3,7 +3,7 @@
 Porta a LÓGICA DE RODADAS de ``agent._run_loop_mode`` (sinal natural de
 conclusão + nudge de confirmação + orçamento de segurança) para fora do
 console: a execução de cada rodada é INJETADA (``turn_fn``) — o serve usa o
-mesmo motor do /chat e do /stream (``run_one_turn_with_fallback``); os testes
+mesmo motor do /chat e do /stream (``run_agno_round``); os testes
 usam stubs. Paradas externas (kill-switch, run cancelado) são checadas entre
 rodadas via ``should_stop`` — é assim que o botão "parar" da UI e o
 ``bauer runtime kill-switch on`` interrompem um loop em andamento.
@@ -274,6 +274,8 @@ def run_loop_rounds(
     persistência nem telemetria — isso é papel do ``on_round``/caller (o
     motor fica puro e testável sem threads).
     """
+    from .core.runtime.agno_repetition import parada_por_repeticao
+
     ctx.add_user(goal)
 
     round_num = 0
@@ -282,6 +284,7 @@ def run_loop_rounds(
     stop_reason = "completed"
     last_text = ""
     all_tool_log: list[dict] = []
+    repeticoes = 0
 
     def preserve_tools(exc: BaseException) -> None:
         try:
@@ -367,6 +370,12 @@ def run_loop_rounds(
             except BaseException as exc:
                 preserve_tools(exc)
                 raise
+
+        repeticoes = repeticoes + 1 if parada_por_repeticao(text) else 0
+        if repeticoes >= 2:
+            # Nova rodada já teve sua chance de mudar de estratégia.
+            stop_reason = "objetivo_pendente"
+            break
 
         if not tool_log:
             if not text.strip():

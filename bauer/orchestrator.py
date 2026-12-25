@@ -528,9 +528,7 @@ class AgentOrchestrator:
         # Execução usa self.client (provider principal: Groq, OpenAI, Ollama…).
         # self._planner_client é reservado exclusivamente para planejamento (qwen3:0.6b).
         if needs_tools:
-            from .runtime_capability import modo_do_motor_agno
-
-            base_system = _build_system_prompt(self.router, tool_mode=modo_do_motor_agno())
+            base_system = _build_system_prompt(self.router)
             if agent_system:
                 system_prompt = base_system + f"\n\n# ESPECIALIZACAO DO AGENT '{agent_name}'\n{agent_system}"
             else:

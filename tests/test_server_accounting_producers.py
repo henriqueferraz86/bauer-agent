@@ -14,10 +14,12 @@ from bauer.server import create_app
 from bauer.session_store import SessionStore
 from bauer.tool_router import ToolRouter
 
+from tests.turnos import como_rodada
+
 
 def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False, client=None):
     if turn is not None:
-        monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+        monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
         monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
                             lambda cfg, router, ctx, **kwargs: turn(ctx))
     if replan:

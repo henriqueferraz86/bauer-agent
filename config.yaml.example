@@ -632,7 +632,7 @@ runtime:
   safety_margin_mb: 1024
 
   # Adapter default do Agent Runtime.
-  # agno e o padrao; bauer_native existe so para voltar atras e sera removido.
+  # agno e o unico motor de execucao.
   default_adapter: agno
   # cli_default_adapter: agno        # chat interativo (`bauer agent`)
   # telegram_default_adapter: agno
@@ -640,8 +640,6 @@ runtime:
   # Adapters disponiveis. Campos omitidos usam os defaults do Bauer, entao
   # configs antigas sem esta secao continuam validas.
   adapters:
-    bauer_native:
-      enabled: true
     agno:
       enabled: true
       mode: sdk

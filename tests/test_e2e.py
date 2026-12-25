@@ -9,13 +9,11 @@ Estes testes exercitam o ciclo completo:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
-import pytest
 
-from bauer.agent import run_one_turn, _try_parse_tool, _collect_response
+from bauer.agent import _collect_response
 from bauer.context_manager import ContextManager
 from bauer.tool_router import ToolRouter
 
@@ -72,213 +70,7 @@ def _make_ctx(system: str = "System") -> ContextManager:
 
 # ─── E2E: Tool Bridge (Ollama path) ──────────────────────────────────────────
 
-class TestE2EToolBridge:
-    def test_simple_text_response(self, tmp_path: Path):
-        """Modelo responde em texto puro — sem tool calls."""
-        client = _mock_ollama_client(["Olá! Como posso ajudar?"])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("oi")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-
-        assert response == "Olá! Como posso ajudar?"
-        assert tool_log == []
-
-    def test_tool_call_then_text(self, tmp_path: Path):
-        """Modelo faz tool call, recebe resultado, responde em texto."""
-        list_response = json.dumps({"action": "list_dir", "args": {"path": "."}})
-        client = _mock_ollama_client([list_response, "Aqui estão os arquivos."])
-
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("liste os arquivos")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-
-        assert response == "Aqui estão os arquivos."
-        assert len(tool_log) == 1
-        assert tool_log[0]["tool"] == "list_dir"
-
-    def test_write_then_read_tool_chain(self, tmp_path: Path):
-        """Encadeia write_file → read_file — exercita múltiplos tool turns."""
-        write_req = json.dumps({"action": "write_file", "args": {
-            "path": "hello.txt", "content": "Hello World"
-        }})
-        read_req = json.dumps({"action": "read_file", "args": {"path": "hello.txt"}})
-        client = _mock_ollama_client([write_req, read_req, "Arquivo criado e lido com sucesso!"])
-
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("crie e leia um arquivo")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-
-        assert "sucesso" in response.lower() or isinstance(response, str)
-        assert len(tool_log) == 2
-        # Arquivo deve ter sido criado
-        assert (tmp_path / "hello.txt").exists()
-
-    def test_tool_error_is_recovered(self, tmp_path: Path):
-        """Tool error não mata o loop — resultado de erro vai ao contexto."""
-        bad_req = json.dumps({"action": "read_file", "args": {"path": "nao_existe.txt"}})
-        client = _mock_ollama_client([bad_req, "Arquivo não encontrado."])
-
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("leia nao_existe.txt")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-
-        # Deve ter executado a tool e obtido erro, então modelo respondeu
-        assert isinstance(response, str)
-        assert len(tool_log) >= 1
-
-    def test_max_tool_turns_limit(self, tmp_path: Path):
-        """Após MAX_TOOL_TURNS, o loop para mesmo sem resposta de texto."""
-        from bauer.agent import MAX_TOOL_TURNS
-        # Gera infinitas tool calls
-        list_req = json.dumps({"action": "list_dir", "args": {"path": "."}})
-        # Responde sempre com tool call
-        client = _mock_ollama_client([list_req] * (MAX_TOOL_TURNS + 5))
-
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("liste infinitamente")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-
-        # Não deve ter mais de MAX_TOOL_TURNS tool calls
-        assert len(tool_log) <= MAX_TOOL_TURNS
-
-    def test_context_accumulates_across_turns(self, tmp_path: Path):
-        """Contexto acumula mensagens entre turns do usuário."""
-        client = _mock_ollama_client(["Primeira resposta.", "Segunda resposta."])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-
-        ctx.add_user("primeira pergunta")
-        run_one_turn(ctx, router, client, "phi4-mini")
-
-        ctx.add_user("segunda pergunta")
-        run_one_turn(ctx, router, client, "phi4-mini")
-
-        # Contexto deve ter acumulado: user + assistant + user + assistant = 4 msgs
-        assert len(ctx.messages) >= 4
-
-    def test_pseudo_json_response_extracted(self, tmp_path: Path):
-        """Modelo responde com JSON de conversa — extrai texto."""
-        pseudo = json.dumps({
-            "action": "resposta",
-            "args": {"conteudo": "Texto extraído do JSON."}
-        })
-        client = _mock_ollama_client([pseudo])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("oi")
-
-        response, tool_log = run_one_turn(ctx, router, client, "phi4-mini")
-        # Pseudo-JSON não deve ser parseado como tool call (action "resposta" não é tool real)
-        assert tool_log == []
-
-
 # ─── E2E: Native Tool Calling (OpenAI path) ──────────────────────────────────
-
-class TestE2ENativeToolCalling:
-    def test_direct_text_response(self, tmp_path: Path):
-        """OpenAI client responde sem tool calls."""
-        client = _mock_openai_client(["Resposta direta sem tools."])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("oi")
-
-        response, tool_log = run_one_turn(ctx, router, client, "gpt-4o")
-
-        assert response == "Resposta direta sem tools."
-        assert tool_log == []
-
-    def test_native_tool_call_executed(self, tmp_path: Path):
-        """OpenAI client faz tool call nativa — executa e continua."""
-        tool_call_resp = {
-            "content": None,
-            "tool_calls": [{
-                "id": "call_001",
-                "function": {
-                    "name": "list_dir",
-                    "arguments": json.dumps({"path": "."})
-                }
-            }]
-        }
-        final_resp = {"content": "Listagem completa!", "tool_calls": None}
-
-        client = _mock_openai_client([tool_call_resp, final_resp])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("liste os arquivos")
-
-        response, tool_log = run_one_turn(ctx, router, client, "gpt-4o")
-
-        assert response == "Listagem completa!"
-        assert len(tool_log) == 1
-        assert tool_log[0]["tool"] == "list_dir"
-
-    def test_native_tool_error_handled(self, tmp_path: Path):
-        """Tool call nativa com erro — é capturado e incluído no contexto."""
-        tool_call_resp = {
-            "content": None,
-            "tool_calls": [{
-                "id": "call_002",
-                "function": {
-                    "name": "read_file",
-                    "arguments": json.dumps({"path": "nao_existe.txt"})
-                }
-            }]
-        }
-        final_resp = {"content": "Arquivo não encontrado.", "tool_calls": None}
-
-        client = _mock_openai_client([tool_call_resp, final_resp])
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("leia arquivo inexistente")
-
-        response, tool_log = run_one_turn(ctx, router, client, "gpt-4o")
-
-        assert isinstance(response, str)
-        assert len(tool_log) == 1
-        # Resultado deve conter o erro
-        assert "Erro" in tool_log[0]["result"] or isinstance(tool_log[0]["result"], str)
-
-    def test_native_multiple_tool_calls(self, tmp_path: Path):
-        """Múltiplos tool calls em sequência."""
-        (tmp_path / "a.txt").write_text("conteudo a")
-
-        calls = [
-            {
-                "content": None,
-                "tool_calls": [{
-                    "id": "c1",
-                    "function": {"name": "list_dir", "arguments": json.dumps({"path": "."})}
-                }]
-            },
-            {
-                "content": None,
-                "tool_calls": [{
-                    "id": "c2",
-                    "function": {"name": "read_file", "arguments": json.dumps({"path": "a.txt"})}
-                }]
-            },
-            {"content": "Feito!", "tool_calls": None},
-        ]
-        client = _mock_openai_client(calls)
-        router = ToolRouter(workspace=tmp_path)
-        ctx = _make_ctx()
-        ctx.add_user("liste e leia")
-
-        response, tool_log = run_one_turn(ctx, router, client, "gpt-4o")
-
-        assert response == "Feito!"
-        assert len(tool_log) == 2
-
 
 # ─── E2E: Orchestrator ───────────────────────────────────────────────────────
 
@@ -459,8 +251,6 @@ class TestE2ESecretsScanning:
         client = MagicMock()
         client.chat_stream.return_value = iter([secret_response])
 
-        from bauer.agent import _collect_response
-        from bauer.context_manager import ContextManager
 
         ctx = _make_ctx()
         result = _collect_response(client, "phi4-mini", ctx.get_payload())

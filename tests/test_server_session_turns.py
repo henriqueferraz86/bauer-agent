@@ -12,6 +12,8 @@ from bauer.server import create_app
 from bauer.session_store import SessionStore
 from bauer.tool_router import ToolRouter
 
+from tests.turnos import como_rodada
+
 # Rede de segurança contra travamento, não asserção de velocidade (ver
 # DEADLINE_ANTI_TRAVAMENTO em conftest.py). O `/loop` governado termina com
 # os gates de qualidade (subprocessos git) antes de liberar a sessão, e no
@@ -24,7 +26,7 @@ ANTI_HANG = 30.0
 
 
 def make_app(tmp_path, monkeypatch, turn, *, governed=False):
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
                         lambda cfg, router, ctx, **kwargs: turn(ctx))
     config = tmp_path / "config.yaml"

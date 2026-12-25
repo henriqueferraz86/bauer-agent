@@ -4,7 +4,6 @@ Prometheus metrics, bauer status/doctor, tool schemas."""
 from __future__ import annotations
 
 import importlib.util
-import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -197,8 +196,6 @@ class TestChatWithTools:
         return OpenAIClient(host="https://api.example.com", api_key="test-key")
 
     def test_chat_with_tools_success(self, tmp_path):
-        import httpx
-        from bauer.openai_client import OpenAIClient
 
         client = self._make_client()
         mock_resp = MagicMock()
@@ -216,7 +213,7 @@ class TestChatWithTools:
         assert result["content"] == "Resposta"
 
     def test_chat_with_tools_http_error(self):
-        from bauer.openai_client import OpenAIClient, OpenAIClientError
+        from bauer.openai_client import OpenAIClientError
 
         client = self._make_client()
         mock_resp = MagicMock()
@@ -233,7 +230,7 @@ class TestChatWithTools:
 
     def test_chat_with_tools_connect_error(self):
         import httpx
-        from bauer.openai_client import OpenAIClient, OpenAIClientError
+        from bauer.openai_client import OpenAIClientError
 
         client = self._make_client()
         with patch("httpx.post", side_effect=httpx.ConnectError("refused")):
@@ -242,7 +239,7 @@ class TestChatWithTools:
 
     def test_chat_with_tools_timeout(self):
         import httpx
-        from bauer.openai_client import OpenAIClient, OpenAIClientError
+        from bauer.openai_client import OpenAIClientError
 
         client = self._make_client()
         with patch("httpx.post", side_effect=httpx.TimeoutException("timeout")):
@@ -350,12 +347,11 @@ class TestServerMetrics:
             pytest.skip("fastapi not installed")
 
         from unittest.mock import patch as _patch
-        from bauer.context_manager import ContextManager
 
         app = self._make_app(tmp_path)
         tc = TestClient(app)
 
-        with _patch("bauer.agent.run_one_turn", return_value=("resposta", [])):
+        with _patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("resposta", [])):
             tc.post("/chat", json={"message": "oi"})
 
         resp = tc.get("/metrics")

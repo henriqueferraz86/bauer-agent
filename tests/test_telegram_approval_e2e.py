@@ -164,7 +164,7 @@ def _agno_turn(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("adapter", ["bauer_native", "agno"])
+@pytest.mark.parametrize("adapter", ["agno"])
 @pytest.mark.parametrize("choice", ["yes", "no"])
 def test_card_decision_resumes_or_stops_the_suspended_worker_exactly_once(
     tmp_path, monkeypatch, adapter, choice,

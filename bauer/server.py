@@ -138,24 +138,12 @@ def create_app(
     enable_access_log: bool = False,
     config_path: Optional[Path] = None,
     fallback_clients: list | None = None,
-    tool_mode: str = "",
     workspace: Optional[Path] = None,
     profile_set: str = "default",
 ):
     """Cria e retorna o app FastAPI configurado.
-
-    ``tool_mode`` vazio (default) resolve a partir do ``client`` — HARNESS-029.
-    O default era o literal ``"bridge"``, então qualquer caller que esquecesse de
-    passar montava prompt de bridge com execução nativa: instrução em conflito
-    direto com o que o runtime faz. O default certo para uma capacidade do
-    runtime é PERGUNTAR, nunca chutar o valor mais conservador — o chute não é
-    seguro, é errado de um jeito silencioso.
     """
     _require_fastapi()
-
-    from .runtime_capability import modo_de_tool_calling
-
-    tool_mode = tool_mode or modo_de_tool_calling(client)
 
     import json
     import logging
@@ -165,7 +153,6 @@ def create_app(
     from fastapi.staticfiles import StaticFiles
     from pydantic import BaseModel as PydanticModel, Field, field_validator
 
-    from .agent import run_one_turn_with_fallback
     from .session_ids import InvalidSessionIdError, optional_session_id
 
     _fallback_clients = fallback_clients or []
@@ -296,8 +283,7 @@ def create_app(
     # ── Bauer Kernel (Fase 12 / Sprint 6b) — ligado por default ─────────────
     #
     # Quando ligado, /chat passa a executar pelo Governance.execute() com um
-    # EXECUTOR que envolve o motor de turno JÁ EXISTENTE (run_one_turn_with_
-    # fallback) — não o adapter genérico bauer_native (que não tem o loop de
+    # EXECUTOR que envolve o motor de turno (run_agno_round), que tem o loop de
     # tool-calling/memória/skills). O Kernel reusa run_manager/event_bus/
     # approval_manager/budget_manager JÁ CONSTRUÍDOS acima — não duplica
     # estado. Quando explicitamente desligado (kernel.enabled=false), /chat
@@ -458,14 +444,7 @@ def create_app(
         try:
             from .agent import _build_system_prompt
 
-            # Do cliente VIVO, não do modo resolvido no boot: o modelo troca em
-            # runtime (`resolver_contexto_aplicado`, roteamento por tier) e pode
-            # trocar de provider junto. Um prompt montado com o modo do boot
-            # sobreviveria à troca e voltaria a contradizer a execução — a
-            # mesma falha do `.runtime_state.json`, só que com um cache em
-            # memória no lugar do arquivo.
-            _modo = modo_de_tool_calling(_state.get("client") or client)
-            prompt = _build_system_prompt(effective_router, tool_mode=_modo)
+            prompt = _build_system_prompt(effective_router)
         except Exception as exc:  # noqa: BLE001 — prompt refresh is best-effort
             _log.debug("system prompt refresh failed: %s", exc)
             prompt = system_prompt
@@ -655,7 +634,7 @@ def create_app(
     class _TurnCostRecorder:
         """Sink do cost_meter para um turno do serve.
 
-        run_one_turn reporta cada LLM call em report_llm_cost; sem um sink
+        o motor reporta cada LLM call em report_llm_cost; sem um sink
         instalado o serve nunca registrava custo/tokens — a Observabilidade e
         o budget do painel ficavam eternamente em zero. Cada call vira uma
         linha no cost_history.jsonl e o total do turno alimenta o ledger de
@@ -748,11 +727,6 @@ def create_app(
         "model": model_name,
         "client": client,
         "provider": _boot_provider(),
-        # O operador escolhe globalmente qual executor atende o chat deste
-        # processo. Bauer nativo preserva o comportamento histórico; Agno é
-        # opt-in e passa pelo mesmo Kernel/políticas.
-        # Sem config não há provider para o Agno; aí só o cliente recebido serve.
-        "runtime_mode": "agno" if config_path is not None else "bauer_native",
         # Contexto MORA no _state, não mais numa closure imutável do boot: ele
         # muda junto com o modelo (ver `resolver_contexto_aplicado`).
         "applied_context": applied_context,
@@ -795,14 +769,7 @@ def create_app(
                              _detect_provider(_fb_client) or "provider desconhecido")
         _fallback_clients = _kept_fallbacks
 
-    _runtime_mode_file = runtime_root / "serve-runtime-mode.json"
     _model_state_file = runtime_root / "serve-model-state.json"
-    try:
-        _saved_runtime_mode = json.loads(_runtime_mode_file.read_text(encoding="utf-8"))
-        if _saved_runtime_mode.get("mode") in {"bauer_native", "agno"}:
-            _state["runtime_mode"] = _saved_runtime_mode["mode"]
-    except (OSError, ValueError, AttributeError):
-        _log.debug("sem escolha de runtime salva; fica o padrão")
     try:
         _saved_model_state = json.loads(_model_state_file.read_text(encoding="utf-8"))
         if (_saved_model_state.get("provider") and _saved_model_state.get("model")
@@ -857,32 +824,6 @@ def create_app(
         event_bus.publish(kind, **{key: event.get(key) for key in
                           ("run_id", "session_id", "agent_id", "tool_name", "status", "data")})
 
-    def _runtime_mode() -> str:
-        return str(_state.get("runtime_mode") or "bauer_native")
-
-    def _set_runtime_mode(mode: str) -> dict[str, str]:
-        normalized = mode.strip().lower().replace("-", "_")
-        if normalized not in {"bauer_native", "agno"}:
-            raise ValueError("runtime_mode deve ser bauer_native ou agno")
-        if normalized == "agno" and config_path is not None:
-            from .config_loader import load_config
-            from .core.runtime.adapters import get_runtime_adapter
-
-            cfg = load_config(config_path)
-            health = get_runtime_adapter("agno", config=cfg).healthcheck()
-            if health.get("status") != "healthy":
-                raise RuntimeError(str(health.get("error") or "Agno indisponível"))
-        _state["runtime_mode"] = normalized
-        try:
-            _runtime_mode_file.parent.mkdir(parents=True, exist_ok=True)
-            _runtime_mode_file.write_text(
-                json.dumps({"mode": normalized}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            _log.warning("runtime mode persistence failed: %s", exc)
-        return {"runtime_mode": normalized}
-
     def _agno_targets(cfg: Any, route: Any, model: str) -> tuple[str, list[tuple[str, str]]]:
         """(provider, fallbacks) do turno; sob ``--local`` só entram os locais."""
         from .core.runtime.agno_turn import fallback_targets
@@ -896,17 +837,15 @@ def create_app(
         ctx: Any, active_router: Any, turn_client: Any, turn_model: str, route: Any,
         *, session_id: str, run_id: str, agent_id: str, on_event: Any | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
-        """Turno do chat pelo Agno, com o contrato de ``run_one_turn_with_fallback``.
+        """Turno do chat pelo Agno: ``(resposta, tool_log)``.
 
         O histórico é o da sessão do Bauer (``ctx``), que volta com a resposta e
         as ferramentas do turno.
         """
-        if config_path is None:
-            raise RuntimeError("Agno requer config_path no Bauer Server")
-        from .config_loader import load_config
+        from .config_loader import config_do_turno
         from .core.runtime.agno_turn import run_agno_round
 
-        cfg = load_config(config_path)
+        cfg = config_do_turno(config_path, _state["provider"], turn_model)
         provider, fallbacks = _agno_targets(cfg, route, turn_model)
         response, tool_log = run_agno_round(
             cfg, active_router, ctx, provider=provider, model=turn_model, fallbacks=fallbacks,
@@ -1382,7 +1321,7 @@ def create_app(
         return {
             "model": _state["model"],
             "provider": _state["provider"],
-            "runtime_mode": _runtime_mode(),
+            "runtime_mode": "agno",
             "context_tokens": _state["applied_context"],
             "tools": router.available_tools(),
             "auth_enabled": bool(api_key),
@@ -1551,8 +1490,6 @@ def create_app(
         record_turn_budget=_record_turn_budget,
         format_response=_format_server_response,
         public_tool_log=_public_tool_log,
-        run_one_turn_with_fallback=run_one_turn_with_fallback,
-        runtime_mode=_runtime_mode,
         run_agno_turn=_run_agno_turn,
         logger=_log,
         shell_approvals=shell_approvals,
@@ -1765,7 +1702,7 @@ def create_app(
             run, _early = _kernel.admit(_KReq(
                 task=message, session_id=sid, agent_id=request_agent_id,
                 input=_run_input(message, "/stream", resolved),
-                runtime_adapter=_runtime_mode(),
+                runtime_adapter="agno",
             ))
             if _early is not None:
                 # Uma aprovação não é um fim de stream. Mantemos o contexto do
@@ -1795,7 +1732,7 @@ def create_app(
             run = run_manager.create_run(
                 session_id=sid,
                 agent_id=request_agent_id,
-                runtime_adapter=_runtime_mode(),
+                runtime_adapter="agno",
                 input=_run_input(message, "/stream", resolved),
                 status="running",
             )
@@ -1815,7 +1752,7 @@ def create_app(
 
         def _event_stream():
             # O turno roda no MESMO motor do CLI e do POST /chat —
-            # run_one_turn_with_fallback: native function calling quando o
+            # run_agno_round: native function calling quando o
             # provider suporta, batch de tool calls, guardrails, dedup, timeout
             # de tool, recovery de resposta vazia, detecção de loop e fallback
             # de provider. Antes o /stream reimplementava um mini-loop próprio
@@ -1829,7 +1766,7 @@ def create_app(
             import queue as _queue
             import threading as _threading
 
-            from .agent import _extract_text_from_pseudo_json, run_one_turn_with_fallback
+            from .agent_response import texto_de_pseudo_json
 
             yield _sse(_json.dumps(project_context, ensure_ascii=False), event="context")
             yield _sse(_json.dumps({"kind": "chat.activity", "payload": _chat_activity_snapshot(sid, run.id)}, ensure_ascii=False), event="internal")
@@ -1915,16 +1852,11 @@ def create_app(
                     if effective_message != message:
                         ctx.add_ephemeral_system(effective_message)
                     with shell_approvals.capture(sid, _effective_ws(active_router), effective_message):
-                        if _runtime_mode() == "agno":
-                            resp, tool_log = _run_agno_turn(
-                                ctx, active_router, _turn_client, _turn_model, _route,
-                                session_id=sid, run_id=run.id, agent_id=request_agent_id,
-                                on_event=_on_agno_event,
-                            )
-                        else:
-                            resp, tool_log = run_one_turn_with_fallback(
-                                ctx, active_router, _turn_client, _turn_model, _fallback_clients,
-                            )
+                        resp, tool_log = _run_agno_turn(
+                            ctx, active_router, _turn_client, _turn_model, _route,
+                            session_id=sid, run_id=run.id, agent_id=request_agent_id,
+                            on_event=_on_agno_event,
+                        )
                     result["response"] = shell_approvals.prompt(sid, _effective_ws(active_router), presented=False) or resp
                     result["tool_log"] = tool_log
                 except BaseException as exc:  # noqa: BLE001 — repassa ao gerador
@@ -2301,13 +2233,13 @@ def create_app(
             # como "[Loop detectado]" e recovery também chegam só no retorno).
             tail = _flush_gate()
             if raw_response.strip() and raw_response.strip() != "".join(round_raw).strip():
-                final_text = _extract_text_from_pseudo_json(raw_response) or raw_response
+                final_text = texto_de_pseudo_json(raw_response) or raw_response
                 final_text = _strip_action_block(final_text, available).strip("\n")
                 tail = f"{tail}\n\n{final_text}" if tail.strip() else final_text
             elif not emitted_any and not tail.strip():
                 # Rodada única toda retida na gate (ex.: pseudo-JSON de conversa
                 # de modelos pequenos) — extrai o texto e manda.
-                clean = _extract_text_from_pseudo_json(raw_response)
+                clean = texto_de_pseudo_json(raw_response)
                 if clean:
                     tail = clean
             frame = _emit_text(tail)
@@ -2795,8 +2727,6 @@ def create_app(
         format_response=_format_server_response,
         turn_cost_recorder=_TurnCostRecorder,
         record_turn_budget=_record_turn_budget,
-        run_one_turn_with_fallback=run_one_turn_with_fallback,
-        runtime_mode=_runtime_mode,
         run_agno_turn=_run_agno_turn,
         logger=_log,
     )))
@@ -2869,9 +2799,7 @@ def create_app(
             resolve_project_workspace=_kanban_project_workspace,
             kernel=_kernel,
             on_openai_auth_connected=_on_openai_auth_connected,
-            get_runtime_mode=_runtime_mode,
-            set_runtime_mode=_set_runtime_mode,
-            start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(
+                    start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(
                 LoopStartRequest(message=message, project_id=project_id), workspace_override,
             )),
         ))

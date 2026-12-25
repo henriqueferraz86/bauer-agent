@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bauer.agent import MAX_TOOL_TURNS, _build_system_prompt, _try_parse_tool
+from bauer.agent import MAX_TOOL_TURNS, _build_system_prompt
 from bauer.tool_router import ToolRouter
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 @pytest.fixture
@@ -27,56 +29,6 @@ def router(ws: Path) -> ToolRouter:
 # --- _try_parse_tool --------------------------------------------------------
 
 
-def test_parse_tool_valid_action(router: ToolRouter):
-    response = '{"action": "list_dir", "args": {"path": "."}}'
-    result = _try_parse_tool(response, router)
-    assert result is not None
-    assert result["action"] == "list_dir"
-
-
-def test_parse_tool_returns_none_for_text(router: ToolRouter):
-    result = _try_parse_tool("Olá! Como posso ajudar?", router)
-    assert result is None
-
-
-def test_parse_tool_returns_none_for_invalid_json(router: ToolRouter):
-    result = _try_parse_tool("isso nao e json", router)
-    assert result is None
-
-
-def test_parse_tool_handles_markdown_block(router: ToolRouter):
-    response = '```json\n{"action": "read_file", "args": {"path": "hello.txt"}}\n```'
-    result = _try_parse_tool(response, router)
-    assert result is not None
-    assert result["action"] == "read_file"
-
-
-def test_parse_tool_returns_none_for_partial_json(router: ToolRouter):
-    result = _try_parse_tool('{"sem_action": true}', router)
-    assert result is None
-
-
-def test_parse_tool_ignores_unknown_action(router: ToolRouter):
-    """Ação inventada pelo modelo ('responda', 'current_time', etc.) é ignorada."""
-    result = _try_parse_tool('{"action": "responda"}', router)
-    assert result is None
-
-
-def test_parse_tool_ignores_unknown_action_with_trailing_text(router: ToolRouter):
-    """JSON com action inválida + texto extra → tudo tratado como texto."""
-    response = '{"action": "current_time"}\n\nSao 14h30.'
-    result = _try_parse_tool(response, router)
-    assert result is None
-
-
-def test_parse_tool_extracts_json_from_mixed_response(router: ToolRouter):
-    """JSON de tool válida + texto extra → extrai só a tool action."""
-    response = '{"action": "list_dir", "args": {"path": "."}}\n\nVou listar os arquivos.'
-    result = _try_parse_tool(response, router)
-    assert result is not None
-    assert result["action"] == "list_dir"
-
-
 # --- _build_system_prompt ---------------------------------------------------
 
 
@@ -86,12 +38,6 @@ def test_system_prompt_lists_tools(router: ToolRouter):
     assert "read_file" in prompt
     assert "write_file" in prompt
     assert "search_text" in prompt
-
-
-def test_system_prompt_has_json_format(router: ToolRouter):
-    prompt = _build_system_prompt(router)
-    assert '"action"' in prompt
-    assert '"args"' in prompt
 
 
 def test_system_prompt_mentions_portugues(router: ToolRouter):
@@ -612,8 +558,8 @@ def test_agent_tool_result_fed_back(ws: Path, router: ToolRouter):
 
     # Segunda chamada deve incluir o resultado da tool no payload
     second_call_payload = client.chat_stream.call_args_list[1][0][1]
-    contents = [m["content"] for m in second_call_payload]
-    assert any("Resultado de list_dir" in c for c in contents)
+    contents = [m["content"] for m in second_call_payload if m["role"] == "tool"]
+    assert any("hello.txt" in c for c in contents)
 
 
 def test_agent_max_tool_turns_protection(ws: Path, router: ToolRouter):

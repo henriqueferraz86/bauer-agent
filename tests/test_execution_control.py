@@ -9,13 +9,11 @@ from contextvars import copy_context
 
 import pytest
 
-from bauer.agent import run_one_turn, run_one_turn_with_fallback
 from bauer.context_manager import ContextManager
 from bauer.execution_control import ExecutionControl, ExecutionControlError, current_control
-from bauer.openai_client import OpenAIClient, OpenAIClientError
+from bauer.openai_client import OpenAIClient
 from bauer.provider_retry import ProviderRetryInterrupted
 from bauer.tool_router import ToolRouter
-from tests._deadlines import ANTI_HANG  # noqa: E402
 
 
 class Native(OpenAIClient):
@@ -88,119 +86,6 @@ def test_stop_reason_never_turns_into_tool_error(reason, tmp_path):
     assert not (tmp_path / "never.txt").exists()
 
 
-def test_native_batch_keeps_completed_log_and_stops_next_tool(tmp_path):
-    control = ExecutionControl()
-    router = ToolRouter(tmp_path)
-    effects = []
-    def first(args):
-        effects.append("first")
-        control.request_cancel()
-        return "first completed"
-    router._tools["first"] = {"fn": first, "args": {}, "description": "first"}
-    router._tools["second"] = {"fn": lambda args: effects.append("second"), "args": {}, "description": "second"}
-    client = Native([native_batch("first", "second")])
-    ctx = context()
-    with control.activate(), pytest.raises(ProviderRetryInterrupted) as raised:
-        run_one_turn(ctx, router, client, "fake")
-    assert effects == ["first"]
-    assert [item["tool"] for item in raised.value.partial_tool_log] == ["first"]
-    assert client.calls == control.tool_calls == 1
-    assert [item["tool_call_id"] for item in ctx.messages if item["role"] == "tool"] == ["call-0", "call-1"]
-    assert "Cancelada" in ctx.messages[-1]["content"]
-    ctx.add_user("show what completed")
-    next_client = Native([{"content": "first completed; second cancelled"}])
-    assert "second cancelled" in run_one_turn(ctx, router, next_client, "fake")[0]
-    assert effects == ["first"]
-
-
-def test_bridge_batch_stops_after_first_effect(tmp_path):
-    control = ExecutionControl()
-    router = ToolRouter(tmp_path)
-    effects = []
-    def first(args):
-        effects.append("first")
-        control.request_cancel()
-        return "first completed"
-    router._tools["first"] = {"fn": first, "args": {}, "description": "first"}
-    router._tools["second"] = {"fn": lambda args: effects.append("second"), "args": {}, "description": "second"}
-    class Bridge:
-        calls = 0
-        def chat_stream(self, *args):
-            self.calls += 1
-            yield json.dumps([{"action": "first", "args": {}}, {"action": "second", "args": {}}])
-    client = Bridge()
-    with control.activate(), pytest.raises(ProviderRetryInterrupted) as raised:
-        run_one_turn(context(), router, client, "fake")
-    assert effects == ["first"]
-    assert len(raised.value.partial_tool_log) == 1
-    assert client.calls == 1
-
-
-def test_cancelled_provider_error_never_retries_or_falls_back(tmp_path):
-    control = ExecutionControl()
-    def fail():
-        control.request_cancel()
-        raise OpenAIClientError("overloaded", status_code=503)
-    client, fallback = Native([fail]), Native([{"content": "wrong"}])
-    with control.activate(), pytest.raises(ProviderRetryInterrupted):
-        run_one_turn_with_fallback(context(), ToolRouter(tmp_path), client, "fake", [(fallback, "fallback")])
-    assert client.calls == 1
-    assert fallback.calls == 0
-
-
-def test_cancel_after_native_response_blocks_its_proposed_tools(tmp_path):
-    control = ExecutionControl()
-    def reply():
-        control.request_cancel()
-        return native_batch("write_file")
-    client = Native([reply])
-    router = ToolRouter(tmp_path)
-    with control.activate(), pytest.raises(ProviderRetryInterrupted):
-        run_one_turn(context(), router, client, "fake")
-    assert control.tool_calls == 0
-
-
-def test_cancel_during_bridge_stream_preserves_cost_and_blocks_recovery(tmp_path):
-    from bauer.channel_governance import TurnMetrics
-
-    control = ExecutionControl()
-    recorder = TurnMetrics()
-    class Bridge:
-        calls = 0
-        last_usage = None
-        def chat_stream(self, *args):
-            self.calls += 1
-            self.last_usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": .1}
-            yield "part"
-            control.request_cancel()
-            yield "never published"
-    client = Bridge()
-    with control.activate(), recorder.context("s", "r"), pytest.raises(ProviderRetryInterrupted):
-        run_one_turn(context(), ToolRouter(tmp_path), client, "fake")
-    assert client.calls == 1
-    assert recorder.result()["llm_calls_count"] == 1
-
-
-def test_cancelled_recovery_and_compression_never_call_provider(monkeypatch):
-    from bauer.agent_response import recover_empty_response
-    from bauer.context_manager import _summarize_llm_structured
-
-    control = ExecutionControl()
-    control.request_cancel()
-    control.close()
-    calls = []
-    class Client:
-        def chat_stream(self, *args):
-            calls.append(1)
-            yield "unexpected"
-    with control.activate():
-        with pytest.raises(ProviderRetryInterrupted):
-            recover_empty_response(Client(), "fake", context())
-        with pytest.raises(ProviderRetryInterrupted):
-            _summarize_llm_structured(Client(), "fake", [{"role": "user", "content": "task"}])
-    assert calls == []
-
-
 def test_cancel_inside_auxiliary_stream_propagates_and_records_cost(monkeypatch):
     from bauer.auxiliary_client import call_aux_text
     from bauer.channel_governance import TurnMetrics
@@ -241,29 +126,6 @@ def test_tool_limit_allows_exactly_the_reserved_number(tmp_path):
             router.execute({"action": "write_file", "args": {"path": "never.txt", "content": "x"}})
     assert control.tool_calls == 1
     assert not (tmp_path / "never.txt").exists()
-
-
-def test_controlled_tool_timeout_keeps_owner_waiting_until_real_exit():
-    from bauer.tool_timeout import call_with_timeout
-    control = ExecutionControl()
-    entered, release, returned = threading.Event(), threading.Event(), threading.Event()
-    outcome = []
-    def tool():
-        entered.set()
-        release.wait(5)
-        return "completed side effect"
-    def owner():
-        with control.activate():
-            outcome.append(call_with_timeout(tool, .02))
-        returned.set()
-    worker = threading.Thread(target=owner)
-    worker.start()
-    assert entered.wait(timeout=ANTI_HANG)
-    assert control.cancel_event.wait(timeout=ANTI_HANG)
-    assert not returned.is_set()
-    release.set()
-    worker.join(2)
-    assert outcome == [("completed side effect", True)]
 
 
 def test_registered_processes_are_terminated_for_cancel_and_late_registration():

@@ -93,23 +93,3 @@ def test_cancelamento_sobe_como_interrupcao(tmp_path, monkeypatch, erro, motivo)
 def test_contexto_que_seria_achatado_e_recusado(payload):
     with pytest.raises(ValueError, match="uma mensagem de usuário"):
         split_context(payload)
-
-
-def test_modo_declarado_do_agno_bate_com_o_que_ele_executa(tmp_path, modelo_agno):
-    """O prompt pede tool calls estruturados. A escrita no texto só vale se for uma
-    chamada inteira de tool conhecida; dentro de uma explicação não executa."""
-    from bauer.runtime_capability import NATIVO, modo_do_motor_agno
-
-    pedido = [{"role": "user", "content": "crie ola.txt"}]
-    args = {"path": "ola.txt", "content": "oi"}
-    modelo_agno.passos = [ModelResponse(role="assistant", content="Use " + json.dumps({"action": "write_file", "args": args}))]
-    try:
-        _turno(tmp_path, pedido)
-    except RuntimeError:
-        pass  # recusar com erro também é não executar
-    assert not (tmp_path / "ola.txt").exists()
-
-    modelo_agno.passos = [_tool("write_file", **args), ModelResponse(role="assistant", content="ok")]
-    _turno(tmp_path, pedido)
-    assert (tmp_path / "ola.txt").exists()
-    assert modo_do_motor_agno() == NATIVO

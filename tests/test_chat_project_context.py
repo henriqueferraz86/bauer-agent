@@ -11,6 +11,8 @@ from bauer.core.runtime.session_manager import SessionManager
 from bauer.server import create_app
 from bauer.tool_router import ToolRouter
 
+from tests.turnos import como_rodada
+
 
 @pytest.fixture
 def chat_projects(tmp_path, monkeypatch):
@@ -92,7 +94,7 @@ def test_context_reports_actual_default_on_fallback(chat_projects, monkeypatch, 
     assert "sensitive internal" not in context["warning"]
 
 
-@pytest.mark.parametrize("mode", ["bauer_native", "agno"])
+@pytest.mark.parametrize("mode", ["agno"])
 @pytest.mark.parametrize("transport", ["chat", "stream"])
 def test_turn_project_prompt_tools_and_sticky_session_agree(chat_projects, tmp_path, monkeypatch, mode, transport):
     build, projects, default = chat_projects
@@ -111,7 +113,7 @@ def test_turn_project_prompt_tools_and_sticky_session_agree(chat_projects, tmp_p
         output = adapter._bauer_tool_callable("list_dir")(".")
         return {"status": "completed", "output": output, "metadata": {"tools": []}}
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", native_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(native_turn))
     monkeypatch.setattr("bauer.core.runtime.adapters.agno_adapter.AgnoRuntimeAdapter.run_agent", agno_turn)
 
     def send(client, sid=None):
@@ -156,7 +158,7 @@ def test_nested_active_project_does_not_redirect_sticky_parent_session(chat_proj
         seen.append("\n".join(str(item["content"]) for item in ctx.get_payload()))
         ctx.add_assistant("ok")
         return "ok", []
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     with TestClient(build()) as client:
         sid = client.post("/chat", json={"message": "hello"}).json()["session_id"]
         nested = Path(projects[0]["path"]) / "child"
@@ -179,7 +181,7 @@ def test_accessory_prompt_failure_keeps_effective_workspace(chat_projects, monke
         return "ok", []
     def broken(*args, **kwargs):
         raise ValueError("accessory unavailable")
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     monkeypatch.setattr(helper, broken)
     with TestClient(build()) as client:
         assert client.post("/chat", json={"message": "hello"}).status_code == 200
@@ -195,7 +197,7 @@ def test_blocked_stream_still_emits_project_context_first(chat_projects, tmp_pat
     RuntimeControl(store=JsonlStateStore(tmp_path / "runtime")).set_kill_switch(True)
     def unexpected_turn(*args, **kwargs):
         pytest.fail("blocked turn called provider")
-    monkeypatch.setattr("bauer.agent.run_one_turn", unexpected_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(unexpected_turn))
     with TestClient(app) as client:
         response = client.get("/stream", params={"message": "oi"})
     context = stream_context(response)

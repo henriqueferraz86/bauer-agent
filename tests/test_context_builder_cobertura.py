@@ -127,9 +127,8 @@ def test_system_prompt_migrou_como_INSTRUCAO(modulo, fonte_instrucao):
 def test_benchmark_trata_o_enunciado_como_conteudo():
     """Num benchmark isso é mais que higiene: uma tarefa que conseguisse virar
     system prompt mediria o próprio enunciado em vez de medir o modelo."""
-    for modulo in ("bauer/benchmark.py", "bauer/commands/benchmark_cmd.py"):
-        txt = (RAIZ / modulo).read_text(encoding="utf-8", errors="replace")
-        assert '.conteudo("tarefa"' in txt, modulo
+    txt = (RAIZ / "bauer/commands/benchmark_cmd.py").read_text(encoding="utf-8", errors="replace")
+    assert '.conteudo("tarefa"' in txt
 
 
 def test_orchestrator_separa_objetivo_de_saida_de_passo_anterior():

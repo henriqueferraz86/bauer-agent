@@ -20,6 +20,8 @@ from rich.console import Console
 
 from bauer import ui
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 DIFF_REAL = """Arquivo 'exemplo.py' atualizado.
 --- a/exemplo.py
 +++ b/exemplo.py
@@ -92,47 +94,6 @@ class TestToolBlock:
 
 
 class TestCronometroReal:
-    def test_native_mede_duracao_da_tool(self):
-        """Antes do F3 nenhum call site passava elapsed_ms — a duração era
-        sempre None e o componente exibia nada."""
-        import json
-        import time as _time
-
-        from bauer.agent import _native_turn_interactive
-        from bauer.tool_dedup import ToolCallDeduper
-
-        client = MagicMock()
-        client.chat_with_tools.return_value = {
-            "content": "",
-            "tool_calls": [{
-                "id": "c1",
-                "function": {"name": "read_file", "arguments": json.dumps({"path": "a.py"})},
-            }],
-        }
-        router = MagicMock()
-        router.get_tool_schemas.return_value = []
-
-        def _lento(*a, **k):
-            _time.sleep(0.05)
-            return "conteudo"
-
-        router.execute_native_call.side_effect = _lento
-
-        con = Console(file=io.StringIO(), force_terminal=False, width=120)
-        ctx = MagicMock()
-        ctx.get_payload.return_value = []
-        ctx.messages = []
-
-        with patch("bauer.ui.tool_block", wraps=ui.tool_block) as mock_block:
-            _native_turn_interactive(
-                ctx, router, client, "m", con,
-                cli_tool_log=[], deduper=ToolCallDeduper(), calls_left=10,
-            )
-
-        elapsed = mock_block.call_args.kwargs["elapsed_ms"]
-        assert elapsed is not None
-        assert elapsed >= 45, f"cronometro nao mediu a espera real: {elapsed}ms"
-
     def test_bridge_mede_duracao(self, ws: Path):
         from bauer.agent import _TurnState, _run_tool_loop_body
         from bauer.context_manager import ContextManager
@@ -154,7 +115,7 @@ class TestCronometroReal:
         ctx = ContextManager(applied_context=4096, system_prompt="S")
         router = ToolRouter(workspace=ws)
         stats = SessionStats(model="m", context_tokens=4096, machine_id="x", provider="")
-        state = _TurnState(client=client, active_model="m", native_session_ok=False,
+        state = _TurnState(client=client, active_model="m",
                            fb_idx=0, mem_turn_idx=0)
 
         with patch("bauer.ui.tool_block", wraps=ui.tool_block) as mock_block:
@@ -196,7 +157,7 @@ class TestCronometroReal:
         ctx = ContextManager(applied_context=4096, system_prompt="S")
         router = ToolRouter(workspace=ws)
         stats = SessionStats(model="m", context_tokens=4096, machine_id="x", provider="")
-        state = _TurnState(client=client, active_model="m", native_session_ok=False,
+        state = _TurnState(client=client, active_model="m",
                            fb_idx=0, mem_turn_idx=0)
 
         with patch("bauer.ui.tool_block", wraps=ui.tool_block) as mock_block:

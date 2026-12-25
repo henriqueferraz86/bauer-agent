@@ -9,6 +9,8 @@ from bauer.core.events import EventBus
 from bauer.core.runtime.autonomy import BudgetExceededError, BudgetManager
 from tests.test_desktop_api import env  # noqa: F401
 
+from tests.turnos import como_rodada
+
 
 @pytest.mark.parametrize("payload", [
     {}, {"weekly_budget_usd": 10}, {"daily_budget_usd": 3, "weekly_budget_usd": 10},
@@ -33,7 +35,7 @@ def test_invalid_budget_updates_are_422_before_any_write(env, payload):
 def test_daily_update_returns_real_status_preserves_other_fields_and_consumption(env, limit, monkeypatch):
     def unexpected_provider(*args, **kwargs):
         pytest.fail("budget settings called a provider")
-    monkeypatch.setattr("bauer.agent.run_one_turn", unexpected_provider)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(unexpected_provider))
     manager = BudgetManager(root=env["runtime_root"])
     manager.set_profile(mode="autonomous", daily_budget_usd=5, weekly_budget_usd=80,
                         monthly_budget_usd=200, max_tool_calls_per_run=35,

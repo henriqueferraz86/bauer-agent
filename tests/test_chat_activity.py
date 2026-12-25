@@ -12,6 +12,8 @@ from bauer.core.runtime.run_manager import RunManager
 from bauer.server_activity import MAX_AGENTS, MAX_EVENTS_PER_RUN, MAX_RUNS, MAX_TASK_TEXT, build_chat_activity
 from bauer.server_observability import register_observability_routes
 
+from tests.turnos import como_rodada
+
 
 @pytest.fixture
 def runtime(tmp_path):
@@ -33,7 +35,7 @@ def test_activity_endpoint_auth_empty_session_readonly_and_no_provider(runtime, 
     new_run(runs)
     def unexpected(*args, **kwargs):
         pytest.fail("activity snapshot called provider")
-    monkeypatch.setattr("bauer.agent.run_one_turn", unexpected)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(unexpected))
     def verify_key(x_api_key: str | None = Header(None)):
         if x_api_key != "test-key":
             raise HTTPException(status_code=401)

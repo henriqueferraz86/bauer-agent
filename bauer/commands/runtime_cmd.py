@@ -671,7 +671,7 @@ def runtime_use_cmd(
     try:
         config = _runtime_config_path(config)
         cfg = load_config(config)
-        previous = str(getattr(cfg.runtime, "default_adapter", "bauer_native"))
+        previous = str(getattr(cfg.runtime, "default_adapter", "agno"))
         adapter = get_runtime_adapter(normalized, config=cfg)
         health = adapter_healthcheck(adapter)
     except ConfigError as exc:

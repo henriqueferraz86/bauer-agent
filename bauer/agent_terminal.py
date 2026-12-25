@@ -38,14 +38,6 @@ def busy_spinner(console, text: str):
                 pass
 
 
-def thinking_status(console, model_name: str):
-    return busy_spinner(console, f"[dim]{model_name} pensando… (Ctrl+C interrompe)[/dim]")
-
-
-def tool_exec_status(console, name: str):
-    return busy_spinner(console, f"[dim]executando {name}… (Ctrl+C interrompe)[/dim]")
-
-
 def prompt_cmd_decision(console, title: str, body: str) -> str:
     """Solicita decisão para os dois gates de shell e retorna a política escolhida."""
     from .ui import approval_card, approval_options

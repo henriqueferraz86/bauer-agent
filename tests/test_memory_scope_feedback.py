@@ -18,6 +18,8 @@ from bauer.memory_scope import (
 )
 from bauer.sqlite_session_store import SqliteSessionStore
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 SECRET = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWX1234567890"
 
 

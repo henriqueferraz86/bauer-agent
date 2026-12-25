@@ -131,7 +131,6 @@ OPERACOES_API = {
     "POST /api/config/profiles/{name}/use",
     "POST /api/gateway/{action}",
     "POST /api/os/command",
-    "POST /api/runtime/mode",
     "POST /api/projects",
     "POST /api/projects/{pid}/activate",
     "POST /api/teams/{team_id}/runs",

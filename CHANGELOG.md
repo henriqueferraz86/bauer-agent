@@ -5,6 +5,22 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### O motor nativo saiu (Sprint 100, plano 069 fase 6)
+
+- **Quebra:** só existe o motor Agno. Saíram `run_one_turn`, `run_one_turn_with_fallback`, o adapter
+  `bauer_native`, a escolha de motor no painel (`POST /api/runtime/mode`) e `bauer runtime use bauer_native`.
+- Config com `bauer_native` continua subindo: roda pelo Agno e avisa uma vez quais chaves apagar. Tarefa
+  agendada e ficha de agente que pedem `bauer_native` também rodam pelo Agno.
+- **Quebra:** modelos sem suporte a tools pela API não usam mais ferramentas por JSON no texto. O `bauer doctor`
+  avisa quando o modelo não declara suporte. Uma resposta que é só a chamada escrita ainda é executada.
+- **Corrigido:** quando a proteção contra repetição encerrava uma rodada, o `/loop` abria outra, sem fim. Agora
+  o da CLI para na hora; o do painel, do Telegram e do `bauer run` para na segunda rodada seguida.
+- **Corrigido:** o `/loop` da CLI pede confirmação também depois de uma rodada com ferramentas. Sem isso, um
+  trabalho pronto podia fechar como "resposta vazia persistente".
+- **Corrigido:** o teto somado de falhas de ferramenta volta a valer entre as rodadas do `/loop` da CLI.
+- A CLI volta a avisar quando comprime a conversa para caber na janela do modelo.
+
+
 ### Ninguém mais usa o Kernel (Sprint 99, plano 069 fase 5)
 
 - CLI, serve, `/v1`, canais, Telegram, agendador, equipes, workflows e painel usam `bauer.agno_runtime`.

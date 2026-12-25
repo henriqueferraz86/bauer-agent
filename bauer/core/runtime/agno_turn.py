@@ -1,4 +1,4 @@
-"""Turnos pelo Agno para quem hoje chama ``agent.run_one_turn`` (plano 069, fase 2).
+"""Turnos pelo Agno (plano 069).
 
 Quem chama continua dono do run: nada aqui abre nem fecha ``Run``. O contexto e
 o ``ToolRouter`` são os do caller, então política, workspace e eventos de tool
@@ -152,7 +152,7 @@ def run_agno_turn(
     chatgpt_client: Any | None = None,
     model: str = "",
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Executa o turno e devolve ``(resposta, tool_log)``, como ``run_one_turn``.
+    """Executa o turno e devolve ``(resposta, tool_log)``.
 
     Cancelamento sobe como ``ProviderRetryInterrupted`` e qualquer outro fim
     que não seja ``completed`` sobe como ``AgnoTurnError`` com o motivo.
@@ -216,9 +216,10 @@ def run_agno_round(
     session_id: str = "",
     adapter_extra: dict[str, Any] | None = None,
     on_fallback: Callable[[int, Exception], None] | None = None,
+    on_compress: Callable[[], None] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Um turno de conversa ou uma rodada de laço, com o contrato de
-    ``run_one_turn_with_fallback``: o histórico é o do ``context``.
+    ``(resposta, tool_log)``: o histórico é o do ``context``.
 
     ``adapter_extra`` vai para o ``AgnoRuntimeAdapter`` (eventos do painel e
     modo de política). ``on_fallback`` recebe a posição do reserva que assumiu,
@@ -261,6 +262,8 @@ def run_agno_round(
                 if janela:
                     context.shrink_budget(janela)
                 if context.force_compress():
+                    if on_compress is not None:
+                        on_compress()
                     continue
             # Falha de conexão só chega aqui depois das novas tentativas: o
             # provider está fora do ar.

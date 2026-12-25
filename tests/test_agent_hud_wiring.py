@@ -68,7 +68,7 @@ class TestSpinnerViraTrilho:
         """Rich admite UM display ao vivo por vez: abrir console.status() com
         o quadro ativo falharia em silêncio e o usuário ficaria sem indicador
         nenhum. Com quadro, a atividade vira linha do trilho."""
-        from bauer.agent import _busy_spinner
+        from bauer.agent_terminal import busy_spinner as _busy_spinner
 
         con = MagicMock()
         frame = MagicMock()
@@ -85,7 +85,7 @@ class TestSpinnerViraTrilho:
         assert frame.set_atividade.call_args_list[1].args[0] == ""
 
     def test_sem_quadro_mantem_spinner_classico(self):
-        from bauer.agent import _busy_spinner
+        from bauer.agent_terminal import busy_spinner as _busy_spinner
 
         con = _console()
         with patch("bauer.ui_frame.current_frame", return_value=None):
@@ -96,7 +96,7 @@ class TestSpinnerViraTrilho:
         """O rótulo vem com markup Rich ([dim]…[/dim]); o trilho recebe Text
         já estilizado, então o markup cru precisa ser removido — senão o
         usuário lê '[dim]executando…' literalmente."""
-        from bauer.agent import _busy_spinner
+        from bauer.agent_terminal import busy_spinner as _busy_spinner
 
         frame = MagicMock()
         frame.is_live = True

@@ -12,7 +12,7 @@ def _cfg(workspace="."):
     )
 
 
-def test_agentic_notes_report_effective_allowlist_bridge_and_factory(monkeypatch, tmp_path):
+def test_agentic_notes_report_effective_allowlist_and_factory(monkeypatch, tmp_path):
     from bauer import app_factory
     from bauer.cli import _agentic_doctor_notes
 
@@ -28,10 +28,9 @@ def test_agentic_notes_report_effective_allowlist_bridge_and_factory(monkeypatch
     )
     monkeypatch.setattr(app_factory, "missing_planning_docs", lambda candidate: ["SPEC.md"])
 
-    notes = _agentic_doctor_notes(_cfg(tmp_path), SimpleNamespace(tool_mode="bridge"))
+    notes = _agentic_doctor_notes(_cfg(tmp_path), SimpleNamespace(tool_mode="native"))
 
     assert any("app_factory_init/status" in note for note in notes)
-    assert any("Tool mode = bridge" in note for note in notes)
     assert "App Factory ativo: acme | gate planning | docs pendentes: SPEC.md" in notes
 
 

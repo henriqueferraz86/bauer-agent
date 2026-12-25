@@ -59,21 +59,6 @@ class TestSmokeOpencode:
         r2 = "".join(client.chat_stream(OPENCODE_MODEL, messages))
         assert r2.strip(), "segundo turno retornou vazio (bug classe gemma4)"
 
-    def test_run_one_turn_com_tool_bridge(self, tmp_path):
-        """Caminho completo: ContextManager + ToolRouter + bridge JSON."""
-        from bauer.agent import run_one_turn
-        from bauer.context_manager import ContextManager
-        from bauer.tool_router import ToolRouter
-
-        client = _make_client()
-        ctx = ContextManager(applied_context=65536, provider="opencode")
-        ctx.add_user("Quanto é 6 x 7? Responda só o número.")
-        router = ToolRouter(workspace=tmp_path)
-
-        response, tool_log = run_one_turn(ctx, router, client, OPENCODE_MODEL)
-        assert response.strip()
-        assert "42" in response
-
     def test_compressao_forcada_e_retry(self):
         """force_compress num histórico real seguido de chamada real."""
         from bauer.context_manager import ContextManager

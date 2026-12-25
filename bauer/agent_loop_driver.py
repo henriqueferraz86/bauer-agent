@@ -46,6 +46,7 @@ def run_loop_mode(
         return
 
     from .autonomous_budget import describe_limit, limit_or_none, loop_budget
+    from .serve_loop import NO_TOOLS_NOTE, loop_verdict, strip_verdict
     from .headless_approval import HeadlessApprovalConfig, HeadlessApprovalEngine
     from .tool_guardrails import ToolCallGuardrailController
     from .usage_pricing import format_cost
@@ -80,7 +81,7 @@ def run_loop_mode(
     ctx.add_user(task_description)
 
     round_num = 0
-    confirm_pending = False
+    confirm_pending = asked_verdict = False
     warned_80 = False
     stop_reason = "completed"
     all_tool_log: list[dict] = []
@@ -123,15 +124,16 @@ def run_loop_mode(
                 warned_80 = True
 
             if outcome.kind == "final":
-                print_assistant_response(console, outcome.display, outcome.turn_cost_line)
-                if not outcome.tool_log:
-                    if confirm_pending:
-                        stop_reason = "completed"
-                        break
-                    confirm_pending = True
-                    ctx.add_user(confirm_nudge)
-                else:
-                    confirm_pending = False
+                veredito = loop_verdict(outcome.display)
+                print_assistant_response(
+                    console, strip_verdict(outcome.display) or outcome.display, outcome.turn_cost_line)
+                if not outcome.tool_log and (confirm_pending or (asked_verdict and veredito == "done")):
+                    stop_reason = "objetivo_pendente" if veredito == "pending" else "completed"
+                    break
+                # Também depois de rodada com tools: chamar o modelo de novo sem
+                # mensagem nossa faz modelos reais responderem vazio (sprint 91).
+                confirm_pending, asked_verdict = not outcome.tool_log, True
+                ctx.add_user(confirm_nudge if all_tool_log else confirm_nudge + NO_TOOLS_NOTE)
                 continue
 
             confirm_pending = False

@@ -96,7 +96,7 @@ def route_event_data(decision: RouteDecision) -> dict[str, Any]:
                     else dict(item)
                     for item in (getattr(decision, "alternatives", []) or [])
                 ],
-                "runtime": getattr(decision, "runtime", "bauer_native"),
+                "runtime": getattr(decision, "runtime", "agno"),
                 "team_id": getattr(decision, "team_id", ""),
                 "agent_id": getattr(decision, "agent_id", ""),
                 "tools": list(getattr(decision, "tools", []) or []),

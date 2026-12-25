@@ -100,12 +100,12 @@ def test_runtime_use_defaults_to_canonical_and_preserves_local_shadow(tmp_path: 
     monkeypatch.setenv("BAUER_HOME", str(home))
     monkeypatch.chdir(project)
 
-    result = runner.invoke(app, ["runtime", "use", "bauer_native"])
+    result = runner.invoke(app, ["runtime", "use", "agno"])
 
     assert result.exit_code == 0, result.output
     saved = yaml.safe_load(canonical.read_text(encoding="utf-8"))
     assert saved["model"]["name"] == "qwen3:1b"
-    assert saved["runtime"]["default_adapter"] == "bauer_native"
+    assert saved["runtime"]["default_adapter"] == "agno"
     assert local.read_text(encoding="utf-8") == "model:\n  provider: invalid\n"
     assert "Healthcheck" in result.output
 

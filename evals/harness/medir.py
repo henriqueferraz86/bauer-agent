@@ -22,7 +22,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 RAIZ = Path(__file__).resolve().parent.parent.parent
 BAUER = RAIZ / "bauer"
@@ -326,14 +326,14 @@ def cap_progresso() -> Capacidade:
     fontes = "\n".join(
         (BAUER / n).read_text(encoding="utf-8", errors="replace")
         for n in ("agent.py", "tool_guardrails.py", "tool_dedup.py",
-                  "iteration_budget.py", "progress_signals.py",
+                  "autonomous_budget.py", "progress_signals.py",
                   "agno_runtime/governance.py")
         if (BAUER / n).exists())
     sinais = {
         "mesma tool com mesmos args": r"fingerprint|args_sig",
         "mesmo erro repetido": r"failure loop|failure_count|falha_repetida",
         "leitura repetida sem mudanca": r"idempotent|no-progress|no_progress",
-        "teto de chamadas de LLM": r"IterationBudget|max_total",
+        "teto de chamadas de LLM": r"max_llm_calls",
         "replay de call bem-sucedida": r"dedup",
         "plano sem mudanca entre replans": r"plano_sem_mudanca|plan_unchanged",
         "alternancia A-B-A-B": r"alternan|oscilla|ping_pong",
@@ -355,42 +355,32 @@ def cap_capacidade_do_runtime() -> Capacidade:
     dissesse "invariante: true" porque existe um arquivo de teste seria o mesmo
     erro que fez `tool.denied` dar 17/17 estando no sink errado.
     """
-    from bauer.agent import _client_supports_native_tools
-    from bauer.ollama_client import OllamaClient
-    from bauer.openai_client import OpenAIClient
-    from bauer.runtime_capability import (
-        BRIDGE, NATIVO, modo_de_tool_calling, modo_por_provider,
-    )
+    import inspect
 
-    clientes = [OllamaClient("http://127.0.0.1:11434", 5),
-                object.__new__(OpenAIClient)]
+    from bauer.agent import _build_system_prompt
+    from bauer.runtime_capability import MODO_DE_TOOLS, aviso_de_capacidade
+
+    class _Router:
+        workspace = "."
+
+        def available_tools(self):
+            return ["read_file"]
+
+    prompt = _build_system_prompt(_Router())
     checagens = {
-        "modo reportado == modo executado": all(
-            modo_de_tool_calling(c) == (NATIVO if _client_supports_native_tools(c)
-                                        else BRIDGE) for c in clientes),
-        "previsao por provider == cliente real": all(
-            modo_por_provider(n) == modo_de_tool_calling(c)
-            for n, c in zip(("ollama", "openai"), clientes)),
-        "sem cliente cai em bridge": modo_de_tool_calling(None) == BRIDGE,
+        "modo unico: tools pela API": MODO_DE_TOOLS == "native",
+        "prompt sem protocolo de texto": '{"action"' not in prompt,
+        "prompt nao recebe modo de quem chama": list(
+            inspect.signature(_build_system_prompt).parameters) == ["router"],
         "serve nao le o modo do disco": 'state.get("tool_mode"' not in
             (BAUER / "commands" / "serve_cmd.py").read_text(encoding="utf-8"),
-        "preflight nao deriva do catalogo": "modo_de_tool_calling" in
-            (BAUER / "preflight.py").read_text(encoding="utf-8"),
-        "create_app sem default 'bridge'": _default_tool_mode() == "",
+        "avisa modelo fora do catalogo": bool(aviso_de_capacidade(None)),
     }
     tem = [n for n, ok in checagens.items() if ok]
     c = Capacidade("Capacidade do runtime", tem,
                    [n for n, ok in checagens.items() if not ok], meta=100)
     c.nota = "invariante HARNESS-029, executada — nao inferida de arquivo"
     return c
-
-
-def _default_tool_mode() -> Any:
-    import inspect
-
-    from bauer.server import create_app
-
-    return inspect.signature(create_app).parameters["tool_mode"].default
 
 
 def cap_observabilidade() -> Capacidade:

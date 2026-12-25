@@ -11,6 +11,8 @@ from bauer.chat import run_chat_session
 from bauer.ollama_client import OllamaError
 from bauer.openai_client import OpenAIClient, OpenAIClientError
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # chat.py — run_chat_session

@@ -53,7 +53,7 @@ def models_test(
         )
         table.add_row("Contexto solicitado:", str(cfg.model.requested_context))
         table.add_row("Contexto seguro:", str(safe_ctx) if safe_ctx > 0 else "[red]0 — nao cabe na RAM[/red]")
-        table.add_row("Tool mode:", "native" if info.supports_tools is True else "bridge")
+        table.add_row("Aceita tools:", "sim" if info.supports_tools is True else "nao declarado")
         table.add_row("Profile:", info.ram_profile)
     else:
         table.add_row("[yellow]Aviso:[/yellow]", f"'{model_name}' nao esta em models.yaml — adicione para calculo de RAM.")

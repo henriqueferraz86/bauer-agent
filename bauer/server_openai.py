@@ -65,8 +65,6 @@ class OpenAIRouteDependencies:
     format_response: Callable[[str], str]
     turn_cost_recorder: Callable[[str], Any]
     record_turn_budget: Callable[[Any, str, str], None]
-    run_one_turn_with_fallback: Callable[..., tuple[str, list[Any]]]
-    runtime_mode: Callable[[], str]
     run_agno_turn: Callable[..., tuple[str, list[dict[str, Any]]]]
     logger: logging.Logger
 
@@ -135,7 +133,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
                 session_id=sid,
                 agent_id=request_agent_id,
                 input=request_input,
-                runtime_adapter=deps.runtime_mode(),
+                runtime_adapter="agno",
             ))
             if early is not None:
                 if early.status == "waiting_approval":
@@ -157,7 +155,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
             run = deps.run_manager.create_run(
                 session_id=sid,
                 agent_id=request_agent_id,
-                runtime_adapter=deps.runtime_mode(),
+                runtime_adapter="agno",
                 input=request_input,
                 status="running",
             )
@@ -212,15 +210,10 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
                 tool_log: list[dict[str, Any]] = []
                 outcome: dict[str, Any] = {}
                 try:
-                    if deps.runtime_mode() == "agno":
-                        answer, tool_log = deps.run_agno_turn(
-                            ctx, deps.router, turn_client, active_model, route,
-                            session_id=sid, run_id=run.id, agent_id=request_agent_id,
-                        )
-                    else:
-                        answer, tool_log = deps.run_one_turn_with_fallback(
-                            ctx, deps.router, turn_client, active_model, deps.fallback_clients,
-                        )
+                    answer, tool_log = deps.run_agno_turn(
+                        ctx, deps.router, turn_client, active_model, route,
+                        session_id=sid, run_id=run.id, agent_id=request_agent_id,
+                    )
                     turn["response"] = deps.format_response(answer)
                     outcome["output"] = turn["response"]
                 except Exception as exc:  # noqa: BLE001 - Kernel settles partial usage

@@ -320,8 +320,6 @@ def build_desktop_router(
     kernel: Any | None = None,
     openai_auth_broker: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
-    get_runtime_mode: Optional[Callable[[], str]] = None,
-    set_runtime_mode: Optional[Callable[[str], dict[str, str]]] = None,
 ):
     """Monta o APIRouter ``/api`` do desktop. Tudo opcional/injetável p/ testes.
 
@@ -1346,7 +1344,7 @@ def build_desktop_router(
             run = RunManager(root=_runtime_root, event_bus=event_bus).create_run(
                 session_id=session.id,
                 agent_id=agent_id,
-                runtime_adapter=str(body.get("runtime_adapter") or "bauer_native"),
+                runtime_adapter="agno",
                 input={"message": text, "source": "bauer_os_lite"},
                 status="queued",
             )
@@ -1543,7 +1541,7 @@ def build_desktop_router(
             adapters.append({
                 "name": name,
                 "registered": name in registered,
-                "enabled": bool(cfg.get("enabled", name == "bauer_native")) if isinstance(cfg, dict) else name == "bauer_native",
+                "enabled": bool(cfg.get("enabled", name == "agno")) if isinstance(cfg, dict) else name == "agno",
                 "default": name == default_adapter,
                 "mode": cfg.get("mode", "sdk" if name == "agno" else "local") if isinstance(cfg, dict) else "-",
                 "base_url": cfg.get("base_url", "") if isinstance(cfg, dict) else "",
@@ -1551,7 +1549,7 @@ def build_desktop_router(
 
         return {
             "default_adapter": default_adapter,
-            "runtime_mode": get_runtime_mode() if get_runtime_mode else "bauer_native",
+            "runtime_mode": "agno",
             "adapters": adapters,
             "workers": WorkerRegistry(root=_runtime_root).list(),
             "kill_switch": RuntimeControl(root=_runtime_root).kill_switch_enabled(),
@@ -1559,18 +1557,7 @@ def build_desktop_router(
 
     @router.get("/runtime/mode")
     def runtime_mode_get():
-        return {"runtime_mode": get_runtime_mode() if get_runtime_mode else "bauer_native"}
-
-    @router.post("/runtime/mode")
-    def runtime_mode_set(body: dict = Body(...)):
-        if set_runtime_mode is None:
-            raise HTTPException(status_code=503, detail="Seleção de runtime não disponível.")
-        try:
-            return set_runtime_mode(str(body.get("runtime_mode") or ""))
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"runtime_mode": "agno"}
 
     @router.get("/agents")
     def agents_dashboard():

@@ -38,6 +38,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
+import logging
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -698,6 +699,11 @@ class KernelSection(_StrictSection):
     tests_gate_mode: str = "regressao"
 
 
+#: motor que existiu até a sprint 100; configs antigas ainda o citam
+MOTOR_REMOVIDO = "bauer_native"
+_AVISADAS: set[str] = set()
+
+
 def _adapters_padrao() -> dict[str, dict[str, Any]]:
     """Adapters default do runtime.
 
@@ -708,7 +714,6 @@ def _adapters_padrao() -> dict[str, dict[str, Any]]:
     afrouxar o tipo do campo.
     """
     return {
-        "bauer_native": {"enabled": True},
         "agno": {
             "enabled": True,
             "mode": "sdk",
@@ -722,15 +727,35 @@ class RuntimeSection(_StrictSection):
     profile: Literal["low", "medium", "high"] = "low"
     ram_limit_mb: int = Field(ge=512, default=4096)
     safety_margin_mb: int = Field(ge=0, default=1024)
-    # Agno é o padrão (plano 069, fase 3). `bauer_native` continua disponível em
-    # cada chave só para reversão, até ser removido.
     default_adapter: str = "agno"
-    # Só o chat interativo da CLI.
+    # Sem efeito desde a remoção do motor nativo; aceita para não recusar configs antigas.
     cli_default_adapter: str = "agno"
-    # Só o canal Telegram, que roda em processo próprio e não enxerga a escolha
-    # feita no painel (`/api/runtime/mode`).
-    telegram_default_adapter: Literal["bauer_native", "agno", "agentos_http"] = "agno"
+    # Só o canal Telegram: `agno` ou, experimental, `agentos_http`.
+    telegram_default_adapter: Literal["agno", "agentos_http"] = "agno"
     adapters: dict[str, dict[str, Any]] = Field(default_factory=_adapters_padrao)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _troca_motor_removido(cls, dados: Any) -> Any:
+        """Config de antes da remoção do motor nativo continua subindo, pelo Agno."""
+        if not isinstance(dados, dict):
+            return dados
+        dados, trocadas = dict(dados), []
+        for chave in ("default_adapter", "cli_default_adapter", "telegram_default_adapter"):
+            valor = dados.get(chave)
+            if isinstance(valor, str) and valor.strip().lower().replace("-", "_") == MOTOR_REMOVIDO:
+                dados[chave] = "agno"
+                trocadas.append(f"runtime.{chave}")
+        adapters = dados.get("adapters")
+        if isinstance(adapters, dict) and MOTOR_REMOVIDO in adapters:
+            dados["adapters"] = {k: v for k, v in adapters.items() if k != MOTOR_REMOVIDO}
+            trocadas.append(f"runtime.adapters.{MOTOR_REMOVIDO}")
+        novas = [c for c in trocadas if c not in _AVISADAS]
+        if novas:
+            _AVISADAS.update(novas)
+            logging.getLogger("bauer.config").warning(
+                "Motor nativo removido: usando Agno. Apague do config: %s", ", ".join(novas))
+        return dados
 
     @field_validator("telegram_default_adapter", mode="before")
     @classmethod
@@ -1285,6 +1310,10 @@ def _valid_fields_for(section_name: str) -> str:
     return ""
 
 
+class ConfigNotFoundError(ConfigError):
+    """Não existe config em nenhum dos lugares procurados."""
+
+
 def resolve_config_path(path: str | Path = "config.yaml") -> Path:
     """Resolve QUAL config.yaml será realmente lido.
 
@@ -1310,7 +1339,7 @@ def resolve_config_path(path: str | Path = "config.yaml") -> Path:
     fallback = _config_path()
     if fallback.exists():
         return fallback
-    raise ConfigError(
+    raise ConfigNotFoundError(
         f"Arquivo de config não encontrado: {p}\n"
         f"Também tentei: {fallback}\n"
         f"Execute 'bauer init' para criar a configuração inicial."
@@ -1359,6 +1388,18 @@ def load_config(path: str | Path = "config.yaml") -> BauerConfig:
     apply_env_to_config(cfg)
 
     return cfg
+
+
+def config_do_turno(path: str | Path | None, provider: str, model: str) -> BauerConfig:
+    """Config para executar um turno.
+
+    Sem arquivo (servidor embutido, sessão aberta por código), vale o provider e
+    o modelo que a sessão já tem. Arquivo que existe e não valida continua erro.
+    """
+    try:
+        return load_config(path or "config.yaml")
+    except ConfigNotFoundError:
+        return BauerConfig.model_validate({"model": {"provider": provider or "ollama", "name": model}})
 
 
 def validate_config_file(path: str | Path = "config.yaml") -> tuple[bool, str]:

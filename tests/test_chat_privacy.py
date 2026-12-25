@@ -7,8 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from bauer.config_loader import UiSection
-from bauer.privacy import public_messages, redact_data, redact_text
+from bauer.privacy import redact_data, redact_text
 from bauer.session_store import SessionStore
+
+from tests.turnos import como_rodada
 
 
 def test_ui_defaults_are_safe():
@@ -75,7 +77,7 @@ def test_eventual_chat_contract_hides_tool_log_and_keeps_final(tmp_path: Path):
         seen_internal_result = "stdout bruto: 42" in ctx.messages[-1]["content"]
         return "A resposta final é 42.", [{"tool": "run_command", "result": "stdout bruto: 42"}]
 
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_turn):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_turn)):
         app = create_app(
             model_name="test",
             applied_context=4096,
@@ -114,7 +116,7 @@ def test_sse_marks_tool_progress_internal_and_only_streams_safe_answer(tmp_path:
         "list_models": lambda self: ["test"],
         "has_model": lambda self, _name: True,
     })()
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_turn):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_turn)):
         app = create_app(
             model_name="test",
             applied_context=4096,

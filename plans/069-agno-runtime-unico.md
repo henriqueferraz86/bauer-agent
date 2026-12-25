@@ -295,7 +295,29 @@ Apagar `adapters/bauer_native.py`, `agent_native_turn.py`,
 config, painel e `decision_router`. Antes de apagar clientes de provider,
 conferir quem mais usa: o adapter Agno, por exemplo, depende do `chatgpt_backend.py`.
 
+**Resultado (sprint 100).** Motor removido, com `bauer_native` aceito só na leitura do config e no
+nome do adapter. O protocolo de tools por texto ("bridge") saiu do prompt junto.
+
+O que deu errado e foi corrigido:
+
+- O `/loop` não parava quando a proteção contra repetição encerrava a rodada (vinha da fase 3).
+- O teto somado de falhas não valia entre rodadas da CLI.
+- O `/loop` da CLI fechava trabalho pronto como "resposta vazia": a correção da sprint 91 só tinha ido para o
+  laço do painel. Apareceu no teste com modelo real.
+- `/stream` ficou importando um nome apagado, e o mypy não acusa corpo de função sem anotação. Há um teste
+  que resolve todos os imports internos.
+
 ### Fase 7 — Remover o Kernel (M)
+
+**Herdado da fase 6**
+
+| Tarefa | Tipo | Aceite |
+|---|---|---|
+| `bauer daemon` importa `kanban_db.get_next_ready_task`, que não existe: nunca pega tarefa do quadro | bug antigo | operador decide: ligar faz o daemon executar tarefas sozinho |
+| `create_app(fallback_clients=)` e `_fallback_clients` dos canais não têm mais efeito: os reservas vêm do config | limpeza | parâmetro removido |
+| `runtime.cli_default_adapter` não tem mais efeito | limpeza | sai junto com `kernel:` |
+| Modelo pequeno que mistura prosa e chamada escrita não executa a chamada | limitação | documentada |
+| Mensagem real pelo Telegram, voz com microfone e modelos do Ollama local | cobertura | operador testa |
 
 - Apagar `core/kernel/` e `bauer kernel`; atualizar `AGENTS.md`, README e o harness.
 - **Config:** as seções são estritas, então apagar `kernel:` ou
