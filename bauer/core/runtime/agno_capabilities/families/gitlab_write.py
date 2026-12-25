@@ -29,6 +29,7 @@ from urllib.parse import quote, urlsplit
 from pydantic import Field, field_validator
 
 from .....tools.base import ToolError
+from .....url_safety import unwrap_ip
 from ..bridge import ActionImpl, register_factory
 from ..catalog import enable_approval_flow
 from ..credentials import credential_available, resolve_credential, valid_credential_name
@@ -48,7 +49,7 @@ def _blocked_literal(host: str) -> bool:
     if host in _METADATA_HOSTS:
         return True
     try:
-        addr = ipaddress.ip_address(host)
+        addr = unwrap_ip(ipaddress.ip_address(host))
     except ValueError:
         return False
     return addr.is_link_local or addr.is_multicast or addr.is_unspecified or addr.is_reserved

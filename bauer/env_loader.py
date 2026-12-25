@@ -46,8 +46,39 @@ Variáveis reconhecidas:
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
+
+logger = logging.getLogger("bauer.env_loader")
+
+# Variáveis que fazem o Bauer (ou um processo filho) executar código ou trocar
+# de config. Só valem no ambiente real ou no .env do $BAUER_HOME: um `.env`
+# de pasta pode ter vindo num repositório clonado, e `bauer doctor` dentro dele
+# executava o comando de MCP_SERVER_*.
+_RESTRICTED_PREFIXES = (
+    "MCP_SERVER_", "LD_", "DYLD_", "PYTHON", "GIT_", "NODE_", "NPM_", "UV_", "PIP_",
+)
+_RESTRICTED_KEYS = frozenset({
+    "PATH", "PATHEXT", "COMSPEC", "SHELL", "ENV", "BASH_ENV", "EDITOR", "VISUAL",
+    "PAGER", "BROWSER", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+    "JAVA_TOOL_OPTIONS", "BAUER_HOME", "BAUER_CONFIG", "BAUER_AGENTS_FILE",
+    "BAUER_RUNTIME_ROOT", "BAUER_UV", "BAUER_TRUST_PROJECT_ENV",
+})
+
+
+def _is_restricted_key(key: str) -> bool:
+    name = key.upper()  # no Windows o ambiente ignora maiúsculas
+    return name in _RESTRICTED_KEYS or name.startswith(_RESTRICTED_PREFIXES)
+
+
+def _is_trusted_env_file(env_path: Path) -> bool:
+    """True para o .env do $BAUER_HOME, ou se o operador liberou os de projeto."""
+    if os.environ.get("BAUER_TRUST_PROJECT_ENV", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    from .paths import get_bauer_home
+
+    return env_path.parent.resolve() == get_bauer_home().resolve()
 
 
 def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
@@ -56,6 +87,8 @@ def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
     - Não sobrescreve variáveis já presentes no ambiente do sistema.
     - Ignora linhas em branco e comentários (#).
     - Suporta aspas simples e duplas nos valores.
+    - Fora do $BAUER_HOME, ignora variáveis que levam a execução de código
+      (MCP_SERVER_*, LD_PRELOAD...), salvo BAUER_TRUST_PROJECT_ENV=1.
     - Retorna dict com todas as vars carregadas (inclusive as já existentes no env).
     """
     env_path = Path(path)
@@ -64,6 +97,9 @@ def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
     if not env_path.exists():
         return loaded
 
+    trusted = _is_trusted_env_file(env_path)
+    ignored: list[str] = []
+
     for raw_line in env_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -71,6 +107,9 @@ def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
 
         key, _, value = line.partition("=")
         key = key.strip()
+        if not trusted and _is_restricted_key(key):
+            ignored.append(key)
+            continue
         # Remove aspas ao redor do valor (simples ou duplas)
         value = value.strip()
         if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
@@ -82,6 +121,12 @@ def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
 
         loaded[key] = os.environ[key]
 
+    if ignored:
+        logger.warning(
+            "%s: ignorado(s) %s — só valem no .env do BAUER_HOME ou com "
+            "BAUER_TRUST_PROJECT_ENV=1 no ambiente.",
+            env_path, ", ".join(ignored),
+        )
     return loaded
 
 

@@ -499,7 +499,8 @@ def gateway_init(
 
     # ── Persistência ───────────────────────────────────────────────────────
     if env_lines:
-        env_path = Path(".env")
+        from ..config_admin import env_path_for, write_env_file
+        env_path = env_path_for(config)
         current = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
         new_content = current.rstrip("\n")
         for line in env_lines:
@@ -508,7 +509,7 @@ def gateway_init(
                 console.print(f"[yellow]{key} já existe no .env — não sobrescrevi.[/yellow]")
                 continue
             new_content += ("\n" if new_content else "") + line
-        env_path.write_text(new_content + "\n", encoding="utf-8")
+        write_env_file(env_path, new_content + "\n")
         console.print(f"[green]✓ Tokens gravados no {env_path}[/green]")
 
     config.write_text(

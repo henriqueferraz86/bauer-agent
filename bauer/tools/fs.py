@@ -8,10 +8,14 @@ _syntax_check vem de .base (compartilhado com _patch_file no tool_router).
 from __future__ import annotations
 
 import difflib
+import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
+from . import _regex_worker
 from .base import (
     ToolError,
     _DEFAULT_READ_LINES,
@@ -20,6 +24,36 @@ from .base import (
     _MAX_SEARCH_RESULTS,
     _syntax_check,
 )
+
+
+# Prazo total de um regex_search. O padrão vem do modelo e pode ter
+# backtracking exponencial; ver bauer/tools/_regex_worker.py.
+_REGEX_TIMEOUT_S = 10.0
+
+
+def _scan_isolated(files: list[str], pattern: str, flags: int, limit: int) -> list:
+    """Roda a varredura num processo separado, morto ao estourar o prazo."""
+    request = json.dumps({"files": files, "pattern": pattern, "flags": flags, "limit": limit})
+    try:
+        # subprocess.run mata e colhe o filho no TimeoutExpired.
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", _regex_worker.__file__],
+            input=request.encode("ascii"),
+            capture_output=True,
+            timeout=_REGEX_TIMEOUT_S,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(
+            f"regex_search excedeu {_REGEX_TIMEOUT_S:g}s e foi interrompida. "
+            "Evite quantificadores aninhados como '(a+)+' ou restrinja 'path'."
+        ) from exc
+    except OSError as exc:
+        raise ToolError(f"regex_search não conseguiu iniciar a busca: {exc}") from exc
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise ToolError(f"regex_search falhou: {detail[-1] if detail else done.returncode}")
+    return json.loads(done.stdout)
 
 
 class FsToolsMixin:
@@ -241,7 +275,9 @@ class FsToolsMixin:
             raise ToolError("search_text requer 'pattern'.")
         path = args.get("path", ".")
 
-        result = self._regex_search({"pattern": re.escape(str(pattern)), "path": path, "flags": "i"})
+        result = self._regex_search(
+            {"pattern": re.escape(str(pattern)), "path": path, "flags": "i"}, literal=True,
+        )
         if result.startswith("Nenhum resultado para regex"):
             return f"Nenhum resultado para '{pattern}' em '{path}'"
         return result
@@ -377,7 +413,7 @@ class FsToolsMixin:
             result += f"\n... (mostrando 200 de {len(matches)})"
         return result
 
-    def _regex_search(self, args: dict) -> str:
+    def _regex_search(self, args: dict, *, literal: bool = False) -> str:
         pattern = args.get("pattern")
         base = args.get("path", ".")
         flags_str = str(args.get("flags", "")).lower()
@@ -398,26 +434,23 @@ class FsToolsMixin:
         p = self._sandbox(str(base))
         if not p.exists():
             raise ToolError(f"Nao encontrado: '{base}'")
-        files = [p] if p.is_file() else sorted(p.rglob("*"))
-        results: list[str] = []
+        files = [f for f in ([p] if p.is_file() else sorted(p.rglob("*"))) if f.is_file()]
+        names = [str(f) for f in files]
+        if literal:
+            # Literal escapado não tem backtracking: dispensa o subprocesso.
+            hits = _regex_worker.scan(names, compiled.pattern, re_flags, _MAX_SEARCH_RESULTS)
+        else:
+            hits = _scan_isolated(names, compiled.pattern, re_flags, _MAX_SEARCH_RESULTS)
 
-        for f in files:
-            if not f.is_file():
-                continue
+        results: list[str] = []
+        for index, number, line in hits:
             try:
-                text = f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for i, line in enumerate(text.splitlines(), 1):
-                if compiled.search(line):
-                    try:
-                        rel = f.relative_to(self.workspace)
-                    except ValueError:
-                        rel = f
-                    results.append(f"{rel}:{i}: {line.strip()}")
-                    if len(results) >= _MAX_SEARCH_RESULTS:
-                        results.append(f"... (limite de {_MAX_SEARCH_RESULTS} resultados atingido)")
-                        return "\n".join(results)
+                rel = files[index].relative_to(self.workspace)
+            except ValueError:
+                rel = files[index]
+            results.append(f"{rel}:{number}: {line}")
+        if len(results) >= _MAX_SEARCH_RESULTS:
+            results.append(f"... (limite de {_MAX_SEARCH_RESULTS} resultados atingido)")
 
         if not results:
             return f"Nenhum resultado para regex '{pattern}' em '{base}'"

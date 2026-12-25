@@ -14,6 +14,7 @@ Roteamento de chave (``is_env_key``):
 
 from __future__ import annotations
 
+import logging
 import re
 import os
 import shutil
@@ -25,6 +26,8 @@ from typing import Any
 import yaml
 
 from .config_loader import ConfigError, load_config
+
+logger = logging.getLogger("bauer.config_admin")
 
 # Env vars que são segredos/host mesmo sem sufixo óbvio
 _KNOWN_ENV_KEYS = {
@@ -272,6 +275,29 @@ def set_nested(data: dict, dotted_key: str, value: Any) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def env_path_for(config_path: str | Path = "config.yaml") -> Path:
+    """O .env que o ``load_config`` lê junto com ``config_path``."""
+    return Path(config_path).parent / ".env"
+
+
+def write_env_file(path: Path, content: str) -> None:
+    """Grava um .env legível só pelo dono (0600; no Windows vale a ACL da pasta).
+
+    Escreve no próprio arquivo, sem ``os.replace``: no Docker o .env é um
+    bind-mount de arquivo único, que não pode ser substituído.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        try:
+            # Antes de escrever: um .env antigo pode estar 0644.
+            os.chmod(path, 0o600)
+        except OSError:
+            logger.debug("Não foi possível restringir as permissões de %s", path)
+        handle.truncate(0)
+        handle.write(content)
+
+
 def save_env_value(key: str, value: str, env_path: str | Path = ".env") -> Path:
     """Cria/atualiza ``KEY=value`` no .env. Preserva comentários e demais linhas."""
     path = Path(env_path)
@@ -289,8 +315,7 @@ def save_env_value(key: str, value: str, env_path: str | Path = ".env") -> Path:
             break
     if not replaced:
         lines.append(new_line)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_env_file(path, "\n".join(lines) + "\n")
     # load_dotenv() só injeta no os.environ se a chave ainda não existir —
     # sem isto, uma chave trocada pela UI fica "presa" no valor antigo até
     # o processo reiniciar, mesmo com load_config() recarregando a cada turno.
@@ -309,7 +334,7 @@ def remove_env_value(key: str, env_path: str | Path = ".env") -> bool:
     kept = [ln for ln in lines if not pattern.match(ln)]
     if len(kept) == len(lines):
         return False
-    path.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+    write_env_file(path, ("\n".join(kept) + "\n") if kept else "")
     os.environ.pop(key, None)
     return True
 
@@ -348,14 +373,16 @@ def _read_raw_yaml(config_path: str | Path) -> dict:
 def set_config_value(
     key: str, value: str,
     config_path: str | Path = "config.yaml",
-    env_path: str | Path = ".env",
+    env_path: str | Path | None = None,
 ) -> tuple[str, Path]:
     """Define um valor. Roteia para .env (segredos) ou config.yaml (resto).
 
     Retorna ``(destino, caminho)`` onde destino ∈ {"env", "config"}.
+    Sem ``env_path``, usa o .env ao lado do config — o que o load_config lê.
     Levanta KeyError se a chave pontilhada for inválida.
     """
     if is_env_key(key):
+        env_path = env_path_for(config_path) if env_path is None else env_path
         path = save_env_value(key.upper(), value, env_path)
         return "env", path
 
@@ -373,10 +400,11 @@ def set_config_value(
 def get_config_value(
     key: str,
     config_path: str | Path = "config.yaml",
-    env_path: str | Path = ".env",
+    env_path: str | Path | None = None,
 ) -> Any:
     """Lê um valor de config.yaml (chave pontilhada) ou .env (chave de env)."""
     if is_env_key(key):
+        env_path = env_path_for(config_path) if env_path is None else env_path
         import os
         return os.environ.get(key.upper()) or read_env_value(key.upper(), env_path)
     return get_nested(_read_raw_yaml(config_path), key)
@@ -385,10 +413,11 @@ def get_config_value(
 def unset_config_value(
     key: str,
     config_path: str | Path = "config.yaml",
-    env_path: str | Path = ".env",
+    env_path: str | Path | None = None,
 ) -> tuple[str, bool]:
     """Remove um valor. Retorna ``(destino, removeu?)``."""
     if is_env_key(key):
+        env_path = env_path_for(config_path) if env_path is None else env_path
         return "env", remove_env_value(key.upper(), env_path)
     raw = _read_raw_yaml(config_path)
     segs = key.split(".")

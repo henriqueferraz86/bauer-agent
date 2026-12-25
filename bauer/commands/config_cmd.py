@@ -86,15 +86,16 @@ def config_show(
         console.print(cfg.model_dump())
         return
 
-    from bauer.config_admin import get_config_path, get_env_path
+    from bauer.config_admin import env_path_for, get_config_path
     from bauer.provider_profile import env_var_status, get_profile
 
     console.print(Panel.fit("⚙  Configuração do Bauer", style="cyan"))
 
     # ── Paths ──
     paths = Table(show_header=False, box=None, padding=(0, 1))
+    config = _config_para_escrita(config)  # mostra o arquivo realmente lido
     paths.add_row("config.yaml:", f"[dim]{get_config_path(config)}[/dim]")
-    paths.add_row(".env:", f"[dim]{get_env_path()}[/dim]")
+    paths.add_row(".env:", f"[dim]{env_path_for(get_config_path(config))}[/dim]")
     paths.add_row("workspace:", f"[dim]{Path(cfg.agent.workspace).resolve()}[/dim]")
     console.print(Panel(paths, title="◆ Paths", border_style="cyan", title_align="left"))
 
@@ -168,8 +169,8 @@ def config_path_cmd(
 
 @config_app.command("env-path", help="Mostra o caminho absoluto do .env")
 def config_env_path_cmd():
-    from bauer.config_admin import get_env_path
-    console.print(str(get_env_path()))
+    from bauer.config_admin import env_path_for
+    console.print(str(env_path_for(_config_para_escrita(Path("config.yaml")).resolve())))
 
 
 @config_app.command("get", help="Lê um valor (chave pontilhada ou env var)")
@@ -179,6 +180,7 @@ def config_get_cmd(
 ):
     from bauer.config_admin import get_config_value, is_env_key, redact_secret
 
+    config = _config_para_escrita(config)  # o mesmo arquivo que `set` grava
     value = get_config_value(key, config)
     if value is None:
         console.print(f"[dim](não definido: {key})[/dim]")
@@ -258,8 +260,9 @@ def config_check_cmd(
     # Carrega o .env primeiro para o status refletir o arquivo (não só o
     # ambiente do shell) — uma invocação fresca da CLI não tem o .env no env.
     try:
+        from bauer.config_admin import env_path_for
         from bauer.env_loader import load_dotenv
-        load_dotenv()
+        load_dotenv(env_path_for(_config_para_escrita(config)))
     except Exception:  # noqa: BLE001
         pass
 
