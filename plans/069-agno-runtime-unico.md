@@ -143,6 +143,9 @@ Telegram. O Kernel ainda envolve tudo nesta fase.
 `bauer run` na 90. `tools/media.py` não usa o laço
 nativo (só chamadas avulsas ao provider) e sai desta lista.
 
+A proteção contra repetição foi construída como `tool_hook` do Agno na sprint 91,
+por decisão do operador, em vez de portar o laço antigo. Vale para todos os caminhos.
+
 **Aceite:** os loops preservam limites de tempo, custo e rodadas, o veredito
 `RESULTADO:` e o cancelamento.
 

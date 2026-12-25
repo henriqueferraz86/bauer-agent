@@ -1,0 +1,187 @@
+"""Sprint 91: proteção contra repetição no Agno, com o SDK real e modelo roteirizado."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("agno")
+
+from agno.exceptions import RunCancelledException, StopAgentRun  # noqa: E402
+from agno.models.response import ModelResponse  # noqa: E402
+
+from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter  # noqa: E402
+from bauer.core.runtime.agno_repetition import LOOP_STOPPED, RepetitionGuard  # noqa: E402
+from bauer.tool_router import ToolError, ToolRouter  # noqa: E402
+
+
+@pytest.fixture
+def turno(tmp_path, monkeypatch, modelo_agno):
+    """Roda um turno; ``turno.reais`` são as chamadas que chegaram ao ToolRouter."""
+    (tmp_path / "a.txt").write_text("primeiro", encoding="utf-8")
+    router = ToolRouter(workspace=tmp_path)
+    reais: list[str] = []
+    original = router.execute_native_call
+
+    def conta(nome, args):
+        reais.append(nome)
+        return original(nome, args)
+
+    monkeypatch.setattr(router, "execute_native_call", conta)
+
+    def roda(*chamadas, tools=("read_file", "write_file", "list_dir"), run_id="r1"):
+        passos = []
+        for n, lote in enumerate(chamadas):
+            lote = lote if isinstance(lote, list) else [lote]
+            passos.append(ModelResponse(role="assistant", tool_calls=[
+                {"id": f"c{n}_{k}", "type": "function",
+                 "function": {"name": nome, "arguments": json.dumps(args)}}
+                for k, (nome, args) in enumerate(lote)]))
+        modelo_agno.passos = [*passos, ModelResponse(role="assistant", content="fim")]
+        adapter = AgnoRuntimeAdapter(
+            adapter_config={"workspace": str(tmp_path), "db_file": str(tmp_path / "s.db")}, tool_router=router)
+        return adapter.run_agent({"run_id": run_id, "session_id": "s", "task": "x", "agent_spec": {
+            "id": "a", "provider": "openrouter", "model": "m", "tools": list(tools)}})
+
+    roda.reais, roda.modelo, roda.pasta = reais, modelo_agno, tmp_path
+    return roda
+
+
+def _resultados(turno) -> list[str]:
+    return [str(m.content) for m in turno.modelo.mensagens[-1] if m.role == "tool"]
+
+
+LER = ("read_file", {"path": "a.txt"})
+
+
+def test_leitura_identica_nao_executa_de_novo(turno):
+    result = turno(LER, LER)
+    assert result["output"] == "fim"
+    assert turno.reais == ["read_file"]
+    primeira, segunda = _resultados(turno)
+    assert "primeiro" in primeira and "[dedup]" not in primeira
+    assert segunda.startswith("[dedup]") and "primeiro" in segunda
+
+
+def test_gravar_faz_a_leitura_executar_de_novo(turno):
+    gravar = ("write_file", {"path": "a.txt", "content": "segundo", "overwrite": True})
+    turno(LER, gravar, LER)
+    assert turno.reais == ["read_file", "write_file", "read_file"]
+    assert "segundo" in _resultados(turno)[-1]
+
+
+def test_acao_repetida_sempre_executa(turno):
+    gravar = ("write_file", {"path": "b.txt", "content": "x", "overwrite": True})
+    turno(gravar, gravar)
+    assert turno.reais == ["write_file", "write_file"]
+
+
+def test_ciclo_encerra_o_turno_com_o_motivo(turno):
+    result = turno(*[LER] * 9)
+    assert result["status"] == "completed"
+    assert result["output"] == LOOP_STOPPED
+    assert turno.reais == ["read_file"]
+    assert len(turno.modelo.mensagens) == 5  # o modelo não é chamado de novo
+
+
+def test_ciclo_encerra_as_demais_chamadas_do_lote(turno):
+    gravar = ("write_file", {"path": "tarde.txt", "content": "x"})
+    result = turno([*[LER] * 5, gravar])
+    assert result["output"] == LOOP_STOPPED
+    assert not (turno.pasta / "tarde.txt").exists()
+
+
+def test_falha_repetida_avisa_o_modelo(turno):
+    falha = ("read_file", {"path": "nao-existe.txt"})
+    turno(falha, falha)
+    primeira, segunda = _resultados(turno)
+    assert "[WARN]" not in primeira
+    assert "[WARN]" in segunda
+
+
+def test_alternancia_sem_progresso_avisa(turno):
+    listar = ("list_dir", {"path": "."})
+    turno(LER, listar, LER, listar, LER, listar)
+    assert "OSCILAÇÃO" in _resultados(turno)[-1]
+
+
+# ─── O hook isolado: o que o roteiro acima não alcança ───
+
+
+def _ctx(run_id="r"):
+    return SimpleNamespace(run_id=run_id)
+
+
+def test_falha_que_varia_os_argumentos_tambem_encerra():
+    guard, tentativas = RepetitionGuard(), []
+
+    def falha(**kwargs):
+        tentativas.append(kwargs)
+        raise ToolError("requer 'command'")
+
+    for n in range(4):
+        with pytest.raises(ToolError):
+            guard("run_command", falha, {"x": n}, _ctx())
+    with pytest.raises(StopAgentRun):
+        guard("run_command", falha, {"x": 4}, _ctx())
+    assert len(tentativas) == 5
+    assert guard.stop_reason("r") == LOOP_STOPPED
+
+
+def test_mesma_falha_intercalada_e_bloqueada():
+    guard = RepetitionGuard()
+
+    def falha(**_):
+        raise ToolError("não")
+
+    for n in range(5):
+        with pytest.raises(ToolError):
+            guard("run_command", falha, {"command": "x"}, _ctx())
+        guard("read_file", lambda n=n, **_: f"r{n}", {"path": f"{n}"}, _ctx())
+    assert guard("run_command", falha, {"command": "x"}, _ctx()).startswith("[BLOCKED]")
+
+
+@pytest.mark.parametrize("tool", ["agno_github_create_issue", "send_message", "datetime_now", "browser_snapshot"])
+def test_desconhecida_com_efeito_ou_volatil_nunca_vem_da_memoria(tool):
+    guard, n = RepetitionGuard(), []
+    for _ in range(3):
+        assert "[dedup]" not in guard(tool, lambda **_: n.append(1) or f"ok {len(n)}", {}, _ctx())
+    assert len(n) == 3
+
+
+def test_um_run_nao_enxerga_as_chamadas_de_outro():
+    guard = RepetitionGuard()
+    guard("read_file", lambda **_: "antigo", {"path": "a"}, _ctx("r1"))
+    assert guard("read_file", lambda **_: "novo", {"path": "a"}, _ctx("r2")) == "novo"
+
+
+def test_cancelamento_passa_intacto_e_nao_conta_como_falha():
+    guard = RepetitionGuard()
+
+    def cancela(**_):
+        raise RunCancelledException("parar")
+
+    for _ in range(6):
+        with pytest.raises(RunCancelledException):
+            guard("run_command", cancela, {}, _ctx())
+    assert guard.stop_reason("r") == ""
+
+
+def test_execucao_assincrona_e_copia_do_agente():
+    guard, n = RepetitionGuard(), []
+
+    async def ler(**_):
+        n.append(1)
+        return "conteudo"
+
+    async def duas():
+        await guard("read_file", ler, {"path": "a"}, _ctx())
+        repetida = copy.deepcopy(guard)("read_file", ler, {"path": "a"}, _ctx())
+        assert repetida.startswith("[dedup]")
+
+    asyncio.run(duas())
+    assert n == [1]

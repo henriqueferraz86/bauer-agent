@@ -538,6 +538,20 @@ class AgnoRuntimeAdapter:
             yield failed
             return
 
+        from ..agno_repetition import guard_of
+
+        guard = guard_of(agent)
+        interrupted = guard.stop_reason(run_id) if guard is not None else ""
+        if interrupted:
+            # O Agno encerra o turno sem texto: o motivo é a resposta.
+            notice = f"\n\n{interrupted}" if final_content else interrupted
+            final_content += notice
+            emit_delta(notice)
+            yield {
+                "event": "message.delta", "status": "running", "run_id": run_id,
+                "session_id": session_id, "runtime_adapter": self.name, "content": notice,
+            }
+
         completed = {
             "event": "run.completed",
             "status": "completed",
@@ -944,6 +958,7 @@ class AgnoRuntimeAdapter:
         model = self._build_model(spec)
         tools = [] if getattr(model, "supports_native_tools", True) is False else self._map_tools(spec.get("tools"))
         from ..agno_models import reject_textual_tool_call, observe_model
+        from ..agno_repetition import RepetitionGuard
 
         # stateless: o caller entrega o histórico inteiro a cada turno. Gravar
         # também na sessão do Agno repetiria a conversa toda a cada rodada.
@@ -955,6 +970,7 @@ class AgnoRuntimeAdapter:
             db=None if stateless else self._build_db(),
             tools=tools,
             tool_call_limit=spec.get("tool_call_limit"),
+            tool_hooks=[RepetitionGuard(self.runtime_event_bus)] if tools else None,
             post_hooks=[reject_textual_tool_call] if tools else None,
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
