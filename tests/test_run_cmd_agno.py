@@ -154,6 +154,15 @@ def test_chamada_que_falhou_entra_na_conta_como_uso_desconhecido(rodada):
     assert len(vistas) == 2
 
 
+def test_provider_inalcancavel_troca_depois_das_novas_tentativas(rodada):
+    """Conexão recusada não traz status HTTP; o classificador só manda repetir."""
+    import httpx
+
+    rodada.ctx.add_user("oi")
+    recusada = [httpx.ConnectError("[Errno 111] Connection refused")] * 3
+    assert rodada(*recusada, _texto("ok"), fallbacks=RESERVA) == ("ok", [])
+
+
 def test_erro_definitivo_nao_gasta_o_fallback_e_leva_o_status(rodada):
     rodada.ctx.add_user("oi")
     with pytest.raises(AgnoTurnError, match="falhou aqui") as exc:

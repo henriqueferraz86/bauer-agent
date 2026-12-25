@@ -268,21 +268,31 @@ def modelo_do_cliente(monkeypatch):
 
     Aceita ``chat_stream`` (texto) e, em clientes de verdade, ``chat_with_tools``.
     """
+    from bauer.chatgpt_backend import ChatGPTBackendClient
     from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter, OfflineAgnoModel
+    from tests.turnos import RESERVAS
+
+    original = AgnoRuntimeAdapter._build_model
+    RESERVAS.clear()
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda tentativa: 0.0)
 
     def constroi(self, spec):
+        if isinstance(self.chatgpt_client, ChatGPTBackendClient):
+            return original(self, spec)  # tem modelo próprio no Agno
         from agno.metrics import MessageMetrics
         from agno.models.response import ModelResponse
 
-        cliente = self.chatgpt_client
+        cliente = self.chatgpt_client or RESERVAS[spec["provider"]]
         modelo = OfflineAgnoModel(id="cliente")
 
         def responde(*args, **kwargs):
             mensagens = [{"role": m.role, "content": m.content} for m in kwargs.get("messages") or args[0]]
             if not callable(getattr(type(cliente), "chat_with_tools", None)):
-                return ModelResponse(role="assistant", content="".join(cliente.chat_stream(spec["model"], mensagens)))
-            r = cliente.chat_with_tools(spec["model"], mensagens)
-            uso = getattr(cliente, "last_usage", None) or {}
+                r = {"content": "".join(cliente.chat_stream(spec["model"], mensagens))}
+            else:
+                r = cliente.chat_with_tools(spec["model"], mensagens, tools=kwargs.get("tools") or [])
+            uso = getattr(cliente, "last_usage", None)
+            uso = uso if isinstance(uso, dict) else {}
             return ModelResponse(
                 role="assistant", content=r.get("content") or None, tool_calls=r.get("tool_calls") or [],
                 response_usage=MessageMetrics(

@@ -26,6 +26,9 @@ from bauer.server import create_app  # noqa: E402
 from bauer.tool_router import ToolRouter  # noqa: E402
 
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 def _cfg(tmp_path: Path, *, kernel_enabled: bool) -> Path:
     p = tmp_path / "config.yaml"
     p.write_text(textwrap.dedent(f"""
@@ -96,7 +99,9 @@ def test_stream_chatgpt_uses_responses_through_real_native_agent(tmp_path: Path,
     from bauer.chatgpt_backend import ChatGPTBackendClient, DEFAULT_CHATGPT_BASE
 
     client = ChatGPTBackendClient(access_token="fake", model="gpt-5.6-luna")
-    app = _app(tmp_path, _cfg(tmp_path, kernel_enabled=True), client)
+    cfg = _cfg(tmp_path, kernel_enabled=True)
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace("provider: openrouter", "provider: openai"), encoding="utf-8")
+    app = _app(tmp_path, cfg, client)
     requests = []
 
     @contextmanager
@@ -142,7 +147,7 @@ def test_stream_failure_logs_sanitized_cause_without_exposing_it(tmp_path: Path)
 
     app = _app(tmp_path, _cfg(tmp_path, kernel_enabled=True), _make_client("unused"))
     failure = OpenAIClientError("HTTP 403 Authorization: Bearer secret-token")
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=failure), \
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=failure), \
          patch.object(logging.getLogger("bauer.server"), "error") as log_error:
         response = TestClient(app).get("/stream", params={"message": "oi"})
 

@@ -15,6 +15,7 @@ import threading
 import uuid
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer import channel_execution
 from bauer.channel_base import AgentBackend, ChannelMessage
@@ -285,7 +286,7 @@ def test_end_to_end_background_task_delivers_without_asking_again(tmp_path, monk
         ctx.add_assistant(out)
         return out, [{"tool": "run_command"}]
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
 
     reply = backend.process(message("roda isso em background"))
     assert "PID" in reply

@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer import projects_registry as registry
 from bauer.channel_base import AgentBackend, ChannelMessage
@@ -80,7 +81,7 @@ def test_removed_binding_blocks_instead_of_using_default(setup_projects, monkeyp
     backend.select_channel_project(message(), entries[0]["id"])
     registry.remove_project(entries[0]["id"])
     called = []
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", lambda *a, **kw: called.append(1))
+    troca_turno(monkeypatch, lambda *a, **kw: called.append(1))
     assert "Projeto removido" in backend.process(message("write file"))
     assert called == []
 
@@ -136,7 +137,7 @@ def test_parallel_workers_propagate_context_and_use_separate_workspaces(setup_pr
         ctx.add_assistant(value)
         return value, []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", fake_turn)
+    troca_turno(monkeypatch, fake_turn)
     messages = []
     for entry in entries:
         backend.select_channel_project(message(), entry["id"])
@@ -207,7 +208,7 @@ def test_captured_removed_project_blocks_before_any_execution(setup_projects, mo
     backend.capture_project_context(queued)
     registry.remove_project(entries[0]["id"])
     calls = []
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", lambda *a, **kw: calls.append(1))
+    troca_turno(monkeypatch, lambda *a, **kw: calls.append(1))
     assert "Projeto removido" in backend.process(queued)
     assert calls == []
 

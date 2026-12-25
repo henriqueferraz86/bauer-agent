@@ -20,6 +20,9 @@ from bauer.server import create_app  # noqa: E402
 from bauer.tool_router import ToolRouter  # noqa: E402
 
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 def _cfg(tmp_path: Path, *, kernel_enabled: bool, evaluator_enabled: bool = False) -> Path:
     p = tmp_path / "config.yaml"
     p.write_text(textwrap.dedent(f"""
@@ -123,7 +126,6 @@ def test_chat_policy_deny_via_budget_exceeded(tmp_path: Path):
     O gate compara USO JA REGISTRADO contra o limite (o custo do turno atual
     so e conhecido DEPOIS que ele roda) — por isso simula uso previo."""
     from bauer.core.runtime.autonomy import BudgetManager
-    from bauer.core.runtime.state_store import JsonlStateStore
 
     cfg = _cfg(tmp_path, kernel_enabled=True)
     client = _make_client("nao deveria chegar aqui")

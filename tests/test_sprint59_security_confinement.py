@@ -24,6 +24,9 @@ from bauer.sqlite_session_store import SqliteSessionStore  # noqa: E402
 from bauer.tool_router import SandboxError, ToolError, ToolRouter  # noqa: E402
 
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 def _symlink(link: Path, target: Path) -> None:
     try:
         link.symlink_to(target)

@@ -73,7 +73,9 @@ def test_web_chat_asks_then_learns_only_explicit_session_approval(tmp_path, monk
     def agno_turn(adapter, request):
         assert request['agent_spec']['tools'] == router.available_tools()
         assert 'calculate' in request['agent_spec']['tools']
-        result = invoke(adapter._build_tool_router(), request['task'])
+        mensagem = '\n'.join([request['agent_spec']['instructions'],
+                              *(str(m.get('content') or '') for m in request['history'])])
+        result = invoke(adapter._build_tool_router(), mensagem)
         return {'status': 'completed', 'output': 'Resposta vaga do modelo',
                 'metadata': {'tools': [{'tool_name': 'run_command', 'result': result}]}}
 

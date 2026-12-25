@@ -75,24 +75,21 @@ def observe_model(model: Any, on_failed_call: Any = None, on_call: Any = None) -
       entre trocar de provider e desistir.
     - ``on_failed_call``: chamado a cada chamada ao provider que falhou; ela não
       vira evento nem tem uso informado.
-    - ``on_call``: recebe as métricas de cada chamada concluída. Num time é o
-      único ponto que vê o custo de cada membro, com o modelo de cada um.
-    - ``bauer_messages``: a lista viva da conversa. A última mensagem tem o custo
-      da chamada, que ``ModelRequestCompleted`` omite.
+    - ``on_call``: recebe as métricas de cada chamada concluída, com o custo, que
+      os eventos do Agno omitem, e com o modelo de quem a fez.
     """
     original = getattr(model, "response_stream", None)
     if not callable(original):
         return model
 
     def response_stream(*args: Any, **kwargs: Any) -> Any:
-        model.bauer_messages = kwargs.get("messages")
         try:
             yield from original(*args, **kwargs)
         except Exception as exc:
             model.bauer_last_error = exc
             raise
 
-    model.bauer_last_error = model.bauer_messages = None
+    model.bauer_last_error = None
     model.response_stream = response_stream
     model.bauer_reports_calls = False
     _retry_transient_calls(model, on_failed_call, on_call)
@@ -143,6 +140,13 @@ def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None)
             model.bauer_reports_calls = True
             on_call(getattr(kwargs.get("assistant_message"), "metrics", None))
 
+    def abandoned(kwargs: dict[str, Any]) -> None:
+        """Parada no meio do fluxo: conta o uso, se o provider já o informou."""
+        metrics = getattr(kwargs.get("stream_data"), "response_metrics", None)
+        if on_call is not None and getattr(metrics, "total_tokens", None):
+            model.bauer_reports_calls = True
+            on_call(metrics)
+
     def visible(delta: Any) -> bool:
         return any(getattr(delta, field, None) for field in ("content", "tool_calls", "reasoning_content"))
 
@@ -156,6 +160,9 @@ def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None)
                         yield delta
                     done(kwargs)
                     return
+                except GeneratorExit:
+                    abandoned(kwargs)
+                    raise
                 except interrupted:
                     raise
                 except Exception as exc:
@@ -175,6 +182,9 @@ def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None)
                         yield delta
                     done(kwargs)
                     return
+                except GeneratorExit:
+                    abandoned(kwargs)
+                    raise
                 except interrupted:
                     raise
                 except Exception as exc:

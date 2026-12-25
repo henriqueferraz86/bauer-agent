@@ -67,7 +67,7 @@ class OpenAIRouteDependencies:
     record_turn_budget: Callable[[Any, str, str], None]
     run_one_turn_with_fallback: Callable[..., tuple[str, list[Any]]]
     runtime_mode: Callable[[], str]
-    run_agno_turn: Callable[..., dict[str, Any]]
+    run_agno_turn: Callable[..., tuple[str, list[dict[str, Any]]]]
     logger: logging.Logger
 
 
@@ -135,6 +135,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
                 session_id=sid,
                 agent_id=request_agent_id,
                 input=request_input,
+                runtime_adapter=deps.runtime_mode(),
             ))
             if early is not None:
                 if early.status == "waiting_approval":
@@ -156,7 +157,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
             run = deps.run_manager.create_run(
                 session_id=sid,
                 agent_id=request_agent_id,
-                runtime_adapter="bauer_native",
+                runtime_adapter=deps.runtime_mode(),
                 input=request_input,
                 status="running",
             )
@@ -212,19 +213,10 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
                 outcome: dict[str, Any] = {}
                 try:
                     if deps.runtime_mode() == "agno":
-                        result = deps.run_agno_turn(
-                            last_user_message, sid, run.id, request_agent_id,
-                            deps.router, active_model, resolved,
+                        answer, tool_log = deps.run_agno_turn(
+                            ctx, deps.router, turn_client, active_model, route,
+                            session_id=sid, run_id=run.id, agent_id=request_agent_id,
                         )
-                        answer, tool_log = result["response"], result["tool_log"]
-                        # O adapter Agno mantém seu próprio contexto interno e
-                        # nunca escreve em `ctx` — diferente do caminho nativo,
-                        # cujo `run_one_turn` já grava a resposta em
-                        # `ctx.messages` como parte do laço de tools. Sem isto,
-                        # `/v1/chat/completions` com Agno nunca persistia a
-                        # resposta do assistente na sessão (mesmo raciocínio
-                        # do fix do sprint 38 em `/chat`).
-                        ctx.add_assistant(deps.format_response(answer))
                     else:
                         answer, tool_log = deps.run_one_turn_with_fallback(
                             ctx, deps.router, turn_client, active_model, deps.fallback_clients,

@@ -5,6 +5,19 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 96 — painel, `/v1` e canais no turno comum do Agno, agora padrão
+
+- Agno passa a ser o padrão do painel, do `/v1/chat/completions` e do Telegram. Para
+  voltar: `runtime.telegram_default_adapter: bauer_native`, ou a chave no painel.
+- Esses caminhos usam o mesmo turno de `bauer run` e `/loop`: o histórico é o da sessão
+  do Bauer, e o provider reserva (`model.fallback_models`) entra quando o principal falha.
+- Correção: no Telegram pelo Agno, pedir um time por texto não funcionava, e o modelo
+  escolhido na conversa ia para o provider errado.
+- Correção: no `/v1` pelo Agno, o histórico enviado pelo cliente era descartado.
+- Correção: provider principal inalcançável (conexão recusada ou sem resposta) agora aciona o
+  reserva depois das novas tentativas; antes o turno falhava.
+- Correção: parar por orçamento perdia o custo da chamada que tinha acabado de terminar.
+
 ### Sprint 95 — times do Agno: repetição, custo e motivo da parada
 
 - Líder de time que delega a mesma tarefa em ciclo é avisado na terceira vez e parado
