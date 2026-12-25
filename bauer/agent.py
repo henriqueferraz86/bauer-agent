@@ -2829,7 +2829,7 @@ def run_agent_session(
                 from .ui import notice as _notice
                 _hint = ""
                 if _kout.status == "waiting_approval" and _kout.approval_id:
-                    _hint = f"Aprove com: bauer kernel approve {_kout.approval_id}"
+                    _hint = f"Aprove com: bauer runs approve {_kout.approval_id}"
                 console.print(_notice(
                     "Turno bloqueado pela governança",
                     str(_blocked),

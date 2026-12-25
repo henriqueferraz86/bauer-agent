@@ -1,7 +1,7 @@
 # Plano 069 — Agno como runtime único: remover o motor nativo e o Bauer Kernel
 
-**Status:** EM ANDAMENTO (aprovado em 2026-12-25; fase 0 concluída, ver
-[ADR 002](adr/002-agno-runtime-unico.md))
+**Status:** CONCLUÍDO no código (sprints 94–101; ver [ADR 002](adr/002-agno-runtime-unico.md)).
+Falta a atualização da produção.
 
 **Prioridade:** P1
 
@@ -328,6 +328,26 @@ O que deu errado e foi corrigido:
 
 **Aceite:** `grep -rE "core\.kernel|bauer_native" bauer/` só encontra o aviso de
 config obsoleta; suíte completa verde em Linux e Windows.
+
+**Resultado (sprint 101).** `core/kernel/` e `bauer kernel` não existem mais. Aprovar, negar e cancelar ficaram em
+`bauer runs`. Os desfechos do Kernel nos cenários de governança foram gravados antes da remoção, e a suíte ainda os
+confere.
+
+Mudou em relação ao planejado: a seção `kernel:` **não** é ignorada. Ela guarda ajustes que a governança usa
+(`enabled`, gates, retries), e trocar o nome quebraria configs sem ganho. Só a chave sem efeito,
+`kernel.fallback_adapters`, é aceita com aviso.
+
+Defeito achado e corrigido: em `--local`, o Agno ignorava `model.fallback_models_local`.
+
+Fica para o operador:
+
+| Tarefa | Por quê |
+|---|---|
+| Atualizar a produção | troca de motor com quebra de comandos |
+| Publicar a versão | a quebra pede número novo e tag |
+| Mensagem real pelo Telegram | o token do bot está recusado |
+| Voz com microfone e modelos do Ollama local | exigem o equipamento |
+| `bauer daemon` nunca pega tarefa do quadro | corrigir faz o daemon executar tarefas sozinho |
 
 ## Riscos
 

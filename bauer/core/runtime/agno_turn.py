@@ -167,12 +167,21 @@ def run_agno_turn(
     return texto, _tool_log(tools)
 
 
-def fallback_targets(config: Any, primary: tuple[str, str]) -> list[tuple[str, str]]:
-    """(provider, modelo) de ``model.fallback_models``, sem repetir o principal."""
+def fallback_targets(config: Any, primary: tuple[str, str], *, local: bool = False) -> list[tuple[str, str]]:
+    """(provider, modelo) dos reservas do config, sem repetir o principal.
+
+    Em modo local (``local`` ou processo marcado por ``--local``) a lista é
+    ``fallback_models_local``, e provider fora da máquina não entra.
+    """
+    from ...model_router import local_only_active, provider_e_local
+
+    local = local or local_only_active()
     alvos: list[tuple[str, str]] = []
-    for item in getattr(config.model, "fallback_models", None) or []:
+    for item in getattr(config.model, "fallback_models_local" if local else "fallback_models", None) or []:
         ler = item.get if isinstance(item, dict) else lambda campo, item=item: getattr(item, campo, "")
         alvo = (str(ler("provider") or ""), str(ler("name") or ""))
+        if local and not provider_e_local(alvo[0], config):
+            continue
         if all(alvo) and alvo != primary and alvo not in alvos:
             alvos.append(alvo)
     return alvos

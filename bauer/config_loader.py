@@ -648,7 +648,7 @@ class ServeSection(_StrictSection):
 
 
 class KernelSection(_StrictSection):
-    """Bauer Kernel (core/kernel) — fachada de orquestração do ciclo de vida.
+    """Governança dos runs (``bauer.agno_runtime``). O nome da seção é o histórico.
 
     **Ligado por default (HARNESS-020).** Toda execução passa por
     ``Governance``: estados persistidos, ``policy_check`` antes do LLM,
@@ -671,7 +671,6 @@ class KernelSection(_StrictSection):
     enabled: bool = True
     max_retries: int = Field(ge=0, default=0)          # re-tentativas por executor
     retry_backoff_s: float = Field(ge=0.0, default=1.0)  # espera linear entre tentativas
-    fallback_adapters: list[str] = []                  # executores alternativos, em ordem
     # Quality gates antes de concluir. LIGADO por default: sem isto nenhum gate
     # roda, e "o agente nao pode declarar sucesso sem validacao" (criterio 4 do
     # plano) fica sendo aspiracao. Os gates default sao baratos — checagens de
@@ -697,6 +696,18 @@ class KernelSection(_StrictSection):
     # projeto herdado vermelho nao trava todo run autonomo. "estrito":
     # qualquer falha reprova; correto so onde a suite ja e verde.
     tests_gate_mode: str = "regressao"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignora_executores_reserva(cls, dados: Any) -> Any:
+        """``fallback_adapters`` valia para o Kernel; hoje só há um executor."""
+        if not isinstance(dados, dict) or "fallback_adapters" not in dados:
+            return dados
+        if "kernel.fallback_adapters" not in _AVISADAS:
+            _AVISADAS.add("kernel.fallback_adapters")
+            logging.getLogger("bauer.config").warning(
+                "kernel.fallback_adapters não tem mais efeito: use model.fallback_models. Apague do config.")
+        return {k: v for k, v in dados.items() if k != "fallback_adapters"}
 
 
 #: motor que existiu até a sprint 100; configs antigas ainda o citam
@@ -728,8 +739,6 @@ class RuntimeSection(_StrictSection):
     ram_limit_mb: int = Field(ge=512, default=4096)
     safety_margin_mb: int = Field(ge=0, default=1024)
     default_adapter: str = "agno"
-    # Sem efeito desde a remoção do motor nativo; aceita para não recusar configs antigas.
-    cli_default_adapter: str = "agno"
     # Só o canal Telegram: `agno` ou, experimental, `agentos_http`.
     telegram_default_adapter: Literal["agno", "agentos_http"] = "agno"
     adapters: dict[str, dict[str, Any]] = Field(default_factory=_adapters_padrao)
@@ -746,6 +755,8 @@ class RuntimeSection(_StrictSection):
             if isinstance(valor, str) and valor.strip().lower().replace("-", "_") == MOTOR_REMOVIDO:
                 dados[chave] = "agno"
                 trocadas.append(f"runtime.{chave}")
+        if "cli_default_adapter" in dados and "runtime.cli_default_adapter" not in trocadas:
+            trocadas.append("runtime.cli_default_adapter")
         adapters = dados.get("adapters")
         if isinstance(adapters, dict) and MOTOR_REMOVIDO in adapters:
             dados["adapters"] = {k: v for k, v in adapters.items() if k != MOTOR_REMOVIDO}
@@ -755,6 +766,7 @@ class RuntimeSection(_StrictSection):
             _AVISADAS.update(novas)
             logging.getLogger("bauer.config").warning(
                 "Motor nativo removido: usando Agno. Apague do config: %s", ", ".join(novas))
+        dados.pop("cli_default_adapter", None)
         return dados
 
     @field_validator("telegram_default_adapter", mode="before")

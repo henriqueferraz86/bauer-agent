@@ -15,7 +15,7 @@ from ._common import (
     _loaded_config_path,
     console,
 )
-from ._runtime import _apply_ollama_runtime, _build_client, _build_router, _get_or_run_state, _load_or_die, _resolve_model_with_ram_check, _start_gateway_thread_cli, build_fallback_clients
+from ._runtime import _apply_ollama_runtime, _build_client, _build_router, _get_or_run_state, _load_or_die, _resolve_model_with_ram_check, _start_gateway_thread_cli
 
 serve_app = typer.Typer(
     invoke_without_command=True,
@@ -145,12 +145,6 @@ def serve(
     from ..agent import _build_system_prompt
     system_prompt = _build_system_prompt(router)
 
-    # Fallback de provider (429/5xx) — paridade com o CLI `bauer agent`.
-    try:
-        _fallback_clients = build_fallback_clients(cfg, conjunto="local" if local else "default")
-    except Exception:  # noqa: BLE001 — best-effort, nunca impede o serve de subir
-        _fallback_clients = []
-
     fastapi_app = create_app(
         model_name=model_name,
         applied_context=applied_context,
@@ -172,7 +166,6 @@ def serve(
         enable_access_log=cfg.serve.enable_access_log,
         config_path=config,
         profile_set="local" if local else "default",
-        fallback_clients=_fallback_clients,
         workspace=workspace,
     )
 

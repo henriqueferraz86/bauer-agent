@@ -31,7 +31,7 @@ def make_app(tmp_path, client, *, governed=False, fallback_clients=None):
         model_name="gpt-4o", applied_context=4096,
         router=ToolRouter(workspace=tmp_path), client=client,
         system_prompt="SERVER_INSTRUCTION", sessions_dir=tmp_path / "sessions",
-        config_path=config, rate_limit_requests=0, fallback_clients=fallback_clients,
+        config_path=config, rate_limit_requests=0,
     )
 
 

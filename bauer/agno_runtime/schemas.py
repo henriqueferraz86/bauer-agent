@@ -29,7 +29,6 @@ class RunRequest:
     # resiliência (Sprint 4)
     max_retries: int = 0               # re-tentativas no MESMO executor (estado retrying)
     retry_backoff_s: float = 0.0       # espera entre tentativas (linear: n * backoff)
-    fallback_adapters: list[str] = field(default_factory=list)  # executores alternativos, em ordem
     #: True quando NINGUEM está entre os turnos — laço que roda até acabar
     #: sozinho (`bauer run`, `/loop`, scheduler, dispatcher). É o eixo que
     #: separa "o usuário vê cada passo" de "o agente decide sozinho por uma
@@ -45,7 +44,7 @@ class RunRequest:
 
 @dataclass
 class RunOutcome:
-    """Resultado de ``BauerKernel.execute`` — espelho do Run persistido, mais a
+    """Resultado de ``Governance.execute`` — espelho do Run persistido, mais a
     trajetória de estados percorrida e a decisão de policy (auditabilidade)."""
 
     run_id: str

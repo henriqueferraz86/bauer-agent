@@ -55,7 +55,6 @@ A tabela da §2 é a **baseline** medida antes da migração. Depois do S8:
 | `bauer run` / `/loop` CLI | `admit_only` | **`full`** — laço como executor de `execute()` |
 | `bauer agent` interativo | `full` | `full` |
 | `bauer agent run-one` | **`none`** | **`full`** |
-| `bauer kernel run` | `full` | `full` |
 | serve `/chat` | `full` | `full` |
 | serve `/loop` (web) | `admit_only` | **`full`** — `admit()` p/ o id + `continue_run()` p/ custódia |
 | `core/runtime/scheduler` | **`none`** | **`full`, sem flag** — ver §4.1 |
@@ -80,7 +79,7 @@ estrutural, não por falta de trabalho: `/stream` e `/v1` streaming (o gerador S
 `orchestrate run` (§4.4). Forçar custódia neles produziria falso sucesso — que é
 o defeito que o harness existe para impedir.
 
-A garantia contra regressão é `tests/test_arquitetura_custodia_kernel.py`, que
+A garantia contra regressão é `tests/test_arquitetura_custodia.py`, que
 trava **por arquivo** quem pode fechar run por fora, com contagem fixa e
 justificativa escrita. Caminho novo não entra em silêncio; e quando uma dívida é
 paga, o teste falha pedindo para travar o ganho.
@@ -138,7 +137,7 @@ governar a entrada — `orchestrate run` —, que é a dívida registrada acima.
 |---|---|---|---|---|---|
 | 1 | `bauer run` / `/loop` | flag | **`admit_only`** | `commands/run_cmd.py:155` | ❌ |
 | 2 | `bauer agent` interativo | flag | `full` | `agent.py:5186` | ✅ |
-| 3 | `bauer kernel run` | sempre | `full` | `commands/kernel_cmd.py:68` | ✅ |
+| 3 | `bauer runs approve` | sempre | `full` | `commands/runs_cmd.py` | ✅ |
 | 4 | serve `/chat` | flag | `full` | `server.py:1558` | ✅ |
 | 5 | serve `/stream` (SSE) | flag | **`admit_only`** | `server.py:1756` | ❌ |
 | 6 | serve (2º endpoint) | flag | **`admit_only`** | `server.py:2148` | ❌ |

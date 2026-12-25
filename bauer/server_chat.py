@@ -50,7 +50,6 @@ class ChatRouteDependencies:
     run_manager: Any
     kernel: Any
     router: Any
-    fallback_clients: list[Any]
     state: dict[str, Any]
     resolve_project_router: Callable[[str | None, str | None], tuple[Any, str | None]]
     resolve_request_context: Callable[[str, Any], dict[str, Any]]

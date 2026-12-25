@@ -20,7 +20,7 @@ def test_maturity_report_has_explicit_gates(monkeypatch, tmp_path: Path):
         "bauer/memory_facade.py",
         "bauer/routing_runtime.py",
         "bauer/decision_router.py",
-        "tests/test_arquitetura_custodia_kernel.py",
+        "tests/test_arquitetura_custodia.py",
         "tests/conftest.py",
     ):
         path = tmp_path / relative

@@ -52,7 +52,6 @@ class OpenAIRouteDependencies:
     run_manager: Any
     kernel: Any
     router: Any
-    fallback_clients: list[Any]
     metrics: Any
     state: dict[str, Any]
     new_context: Callable[[], Any]
