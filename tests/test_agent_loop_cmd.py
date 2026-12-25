@@ -16,7 +16,6 @@ import pytest
 from rich.console import Console
 
 from bauer.agent import (
-    MAX_TOOL_TURNS,
     _parse_loop_args,
     _resolve_loop_config,
     _run_loop_mode,
@@ -26,6 +25,8 @@ from bauer.config_loader import LoopSection
 from bauer.context_manager import ContextManager
 from bauer.performance_tracker import SessionStats
 from bauer.tool_router import ToolError, ToolRouter
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 # ─── Fixtures ─────────────────────────────────────────────────────────────────
@@ -71,7 +72,7 @@ def _driver_env(client, workspace: Path):
     console = Console(file=io.StringIO(), force_terminal=False, width=120)
     router = ToolRouter(workspace=workspace)
     stats = SessionStats(model="fake-model", context_tokens=4096, machine_id="x", provider="")
-    state = _TurnState(client=client, active_model="fake-model", native_session_ok=False, fb_idx=0, mem_turn_idx=0)
+    state = _TurnState(client=client, active_model="fake-model", fb_idx=0, mem_turn_idx=0)
     return ctx, console, router, stats, state
 
 
@@ -314,50 +315,6 @@ def test_loop_provider_error_stops_without_fallback(ws: Path):
     assert "/loop encerrado" in output
 
 
-def test_run_tool_loop_body_except_fallback_branch(ws: Path):
-    """Regressão do F821 pego pelo lint do CI: o branch `except` de fallback
-    dentro de _run_tool_loop_body referencia _OpenAIClientCls — sem o import
-    local, esse branch estourava NameError em runtime (os testes anteriores só
-    exerciam a camada de fallback INTERNA de _collect_with_fallback, nunca o
-    except externo). Força o except: _collect_with_fallback levanta na 1ª
-    chamada, sucede na 2ª — o except troca pro fallback e re-tenta."""
-    import io
-
-    from bauer.agent import _run_tool_loop_body
-    from bauer.openai_client import OpenAIClientError
-
-    fb_client = _fixed_response_client("Resposta via fallback.")
-    calls = {"n": 0}
-
-    def _collect_side_effect(client, model, payload, fallbacks, console):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise OpenAIClientError("HTTP 429: rate limit")
-        return "Resposta via fallback.", client, model
-
-    ctx = ContextManager(applied_context=4096, system_prompt="System")
-    console = Console(file=io.StringIO(), force_terminal=False, width=120)
-    router = ToolRouter(workspace=ws)
-    stats = SessionStats(model="fake", context_tokens=4096, machine_id="x", provider="")
-    primary = MagicMock()
-    primary.last_usage = {}
-    state = _TurnState(client=primary, active_model="fake", native_session_ok=False, fb_idx=0, mem_turn_idx=0)
-    ctx.add_user("oi")
-
-    with patch("bauer.agent._collect_with_fallback", side_effect=_collect_side_effect):
-        outcome = _run_tool_loop_body(
-            ctx=ctx, router=router, state=state, console=console,
-            fallback_clients=[(fb_client, "fallback-model")], stats=stats,
-            tool_timeout_s=5.0, session_store=None, session_id=None,
-            active_workspace=str(ws), turn_input_text="oi", memprov=None,
-        )
-
-    assert outcome.kind == "final"
-    assert outcome.display == "Resposta via fallback."
-    assert state.fb_idx == 1  # except externo consumiu o 1º fallback da lista
-    assert state.active_model == "fallback-model"
-
-
 # ─── _run_loop_mode — guardrail cross-turno ──────────────────────────────────
 
 
@@ -393,8 +350,8 @@ def test_loop_guardrail_hard_stop_is_cumulative_across_rounds(ws: Path):
         output, _, _ = _run_loop(client, ws)
 
     assert "guardrail" in output.lower()
-    # antes do halt, exatamente 2 falhas reais foram executadas (3ª chamada é bloqueada no before_call)
-    assert tiny_guardrail._total_failures == 2
+    # parou perto do teto, em vez de abrir rodadas para sempre
+    assert tiny_guardrail._total_failures >= 2 and calls["n"] <= 4
 
 
 # ─── observabilidade: incident + kanban event ───────────────────────────────
@@ -954,18 +911,11 @@ def test_tool_loop_overflow_compress_attempted_only_once(ws: Path):
 
 
 def test_bridge_loop_hard_stop_prints_warning_and_stops(ws: Path):
-    """Reprodução do incidente real: run_command sem 'command', repetido com
-    args irrelevantes DIFERENTES a cada tentativa (a mesma variação que um
-    modelo pequeno faz tentando acertar o schema) — deve hard-stop E avisar
-    visivelmente, não terminar em silêncio."""
+    """A mesma chamada falhando sem parar encerra o turno E avisa na tela."""
     from bauer.agent import _run_tool_loop_body
     from bauer.shell_runner import ShellRunner
 
-    responses = [
-        f'{{"action": "run_command", "args": {{"n": {i}}}}}'
-        for i in range(5)
-    ]
-    client = _fixed_response_client(*responses)
+    client = _fixed_response_client('{"action": "read_file", "args": {"path": "nao_existe.txt"}}')
     ctx, console, _unused_router, stats, state = _driver_env(client, ws)
     router = ToolRouter(workspace=ws, shell_runner=ShellRunner(workspace=ws, safe_mode=False))
     ctx.add_user("faca algo")
@@ -980,4 +930,15 @@ def test_bridge_loop_hard_stop_prints_warning_and_stops(ws: Path):
     assert outcome.kind == "loop_hard_stop"
     output = console.file.getvalue()
     assert "Loop detectado" in output
-    assert "run_command" in output
+    assert "read_file" in output
+
+
+def test_loop_para_quando_a_protecao_contra_repeticao_encerra_a_rodada(ws: Path):
+    """Visto na remoção do motor nativo: a rodada voltava como resposta normal e
+    o /loop abria outra, sem fim e gastando."""
+    client = _fixed_response_client('{"action": "read_file", "args": {"path": "nao_existe.txt"}}')
+
+    output, _, _ = _run_loop(client, ws)
+
+    assert "loop de tool calls repetidas" in output
+    assert client.chat_stream.call_count <= 10

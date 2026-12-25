@@ -6,9 +6,8 @@ Cobre:
   - OllamaClient.is_alive: probe com timeout curto (não o timeout de chat)
   - _print_assistant_response: render Markdown + fallback texto puro
   - _thinking_status/_busy_spinner: nunca quebram o turno (best-effort);
-    spinner cobre tanto a chamada ao LLM quanto a execução de tools (nativo
-    e bridge) — sem isso um run_command demorado ficava sem nenhum
-    indicador visível.
+    a tela mostra a ferramenta em uso — sem isso um run_command demorado
+    ficava sem nenhum indicador visível.
 """
 
 from __future__ import annotations
@@ -19,6 +18,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from rich.console import Console
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 @pytest.fixture
@@ -118,28 +119,6 @@ def test_print_assistant_response_falls_back_to_plain_text():
 # ─── _thinking_status ─────────────────────────────────────────────────────────
 
 
-def test_thinking_status_yields_even_if_console_status_fails():
-    from bauer.agent import _thinking_status
-
-    console = MagicMock()
-    console.status.side_effect = RuntimeError("live display já ativo")
-    ran = False
-    with _thinking_status(console, "modelo-x"):
-        ran = True
-    assert ran
-
-
-def test_thinking_status_enters_and_exits_console_status():
-    from bauer.agent import _thinking_status
-
-    console = _capture_console()
-    with _thinking_status(console, "modelo-x"):
-        pass  # não deve levantar nem deixar live display pendurado
-    # segundo uso confirma que o primeiro liberou o live display
-    with _thinking_status(console, "modelo-x"):
-        pass
-
-
 # ─── _busy_spinner (genérico) + cobertura de execução de tools ──────────────
 # Regressão: "enquanto esta rodando um comando some da parte debaixo o
 # terminal ◆ BAUER..." — a bottom_toolbar do prompt_toolkit só existe
@@ -150,7 +129,7 @@ def test_thinking_status_enters_and_exits_console_status():
 
 
 def test_busy_spinner_yields_even_if_console_status_fails():
-    from bauer.agent import _busy_spinner
+    from bauer.agent_terminal import busy_spinner as _busy_spinner
 
     console = MagicMock()
     console.status.side_effect = RuntimeError("live display já ativo")
@@ -161,7 +140,7 @@ def test_busy_spinner_yields_even_if_console_status_fails():
 
 
 def test_busy_spinner_enters_and_exits_cleanly():
-    from bauer.agent import _busy_spinner
+    from bauer.agent_terminal import busy_spinner as _busy_spinner
 
     console = _capture_console()
     with _busy_spinner(console, "[dim]executando algo…[/dim]"):
@@ -170,43 +149,8 @@ def test_busy_spinner_enters_and_exits_cleanly():
         pass
 
 
-def test_native_tool_execution_shows_spinner_with_tool_name():
-    """_native_turn_interactive envolve router.execute_native_call com
-    _busy_spinner — antes só a chamada ao LLM tinha spinner, a execução da
-    tool em si (o run_command demorado) ficava muda."""
-    import json
-    from bauer.agent import _native_turn_interactive
-    from bauer.tool_dedup import ToolCallDeduper
-
-    client = MagicMock()
-    client.chat_with_tools.return_value = {
-        "content": "",
-        "tool_calls": [{
-            "id": "call_1",
-            "function": {"name": "run_command", "arguments": json.dumps({"command": "docker ps"})},
-        }],
-    }
-    router = MagicMock()
-    router.get_tool_schemas.return_value = []
-    router.execute_native_call.return_value = "CONTAINER ID   IMAGE"
-
-    console = MagicMock()
-    ctx = MagicMock()
-    ctx.get_payload.return_value = []
-    ctx.messages = []
-
-    kind, text = _native_turn_interactive(
-        ctx, router, client, "test-model", console,
-        cli_tool_log=[], deduper=ToolCallDeduper(), calls_left=10,
-    )
-
-    assert kind == "continue"
-    status_texts = [c.args[0] for c in console.status.call_args_list]
-    assert any("run_command" in t for t in status_texts)
-
-
-def test_bridge_tool_execution_spinner_shows_single_action_name(ws: Path):
-    """Um único tool call — o rótulo do spinner mostra o nome da action."""
+def test_ferramenta_em_uso_aparece_na_tela(ws: Path):
+    """Enquanto a ferramenta roda, a tela ao vivo recebe o nome dela."""
     from bauer.agent import _run_tool_loop_body, _TurnState
     from bauer.context_manager import ContextManager
     from bauer.performance_tracker import SessionStats
@@ -232,18 +176,35 @@ def test_bridge_tool_execution_spinner_shows_single_action_name(ws: Path):
     real_console = Console(file=__import__("io").StringIO(), force_terminal=False, width=120)
     router = ToolRouter(workspace=ws)
     stats = SessionStats(model="fake-model", context_tokens=4096, machine_id="x", provider="")
-    state = _TurnState(client=client, active_model="fake-model", native_session_ok=False, fb_idx=0, mem_turn_idx=0)
+    state = _TurnState(client=client, active_model="fake-model", fb_idx=0, mem_turn_idx=0)
 
-    with patch.object(real_console, "status", wraps=real_console.status) as mock_status:
-        _run_tool_loop_body(
-            ctx=ctx, router=router, state=state, console=real_console,
-            fallback_clients=None, stats=stats, tool_timeout_s=5.0,
-            session_store=None, session_id=None, active_workspace=str(ws),
-            turn_input_text="liste os arquivos", memprov=None,
-        )
+    vistas: list[str] = []
 
-    status_texts = [c.args[0] for c in mock_status.call_args_list]
-    assert any("list_dir" in t for t in status_texts)
+    class _Tela:
+        cancelled = False
+
+        def on_delta(self, _texto: str) -> None: ...
+
+        def on_round(self) -> None: ...
+
+        def on_tool(self, nome: str) -> None:
+            vistas.append(nome)
+
+        def discard(self) -> None: ...
+
+        def stop(self) -> None: ...
+
+        def finalize(self, *_a, **_k) -> bool:
+            return False
+
+    _run_tool_loop_body(
+        ctx=ctx, router=router, state=state, console=real_console,
+        fallback_clients=None, stats=stats, tool_timeout_s=5.0,
+        session_store=None, session_id=None, active_workspace=str(ws),
+        turn_input_text="liste os arquivos", memprov=None, streamer=_Tela(),
+    )
+
+    assert vistas == ["list_dir"]
 
 
 # ─── _tool_exec_status: clarify (input() bloqueante) sob suspend() ─────────
@@ -265,64 +226,7 @@ def test_bridge_tool_execution_spinner_shows_single_action_name(ws: Path):
 # suspendendo juntos) vive em tests/test_ui_frame.py::TestRegressaoTotodo.
 
 
-def test_tool_exec_status_abre_spinner_tambem_para_clarify():
-    """Não existe mais exceção por nome de tool — `_tool_exec_status` não
-    sabe (nem precisa saber) que 'clarify' é especial."""
-    from bauer.agent import _tool_exec_status
-
-    console = _capture_console()
-    with _tool_exec_status(console, "clarify"):
-        pass  # não deve levantar — e não é mais um nullcontext disfarçado
-
-
-def test_tool_exec_status_uses_spinner_for_normal_tools():
-    from bauer.agent import _tool_exec_status
-
-    console = _capture_console()
-    with _tool_exec_status(console, "run_command"):
-        pass  # não deve levantar
-
-
-def test_native_tool_execution_abre_spinner_para_clarify():
-    """O spinner de execução de tool agora abre também para clarify — a
-    proteção contra colisão com input() é do lado de dentro (suspend()), não
-    de uma lista de exclusão aqui."""
-    import json
-    from bauer.agent import _native_turn_interactive
-    from bauer.tool_dedup import ToolCallDeduper
-
-    client = MagicMock()
-    client.chat_with_tools.return_value = {
-        "content": "",
-        "tool_calls": [{
-            "id": "call_1",
-            "function": {"name": "clarify", "arguments": json.dumps({"question": "Qual o publico-alvo?"})},
-        }],
-    }
-    router = MagicMock()
-    router.get_tool_schemas.return_value = []
-    router.execute_native_call.return_value = "usuarios finais"
-
-    console = MagicMock()
-    ctx = MagicMock()
-    ctx.get_payload.return_value = []
-    ctx.messages = []
-
-    kind, text = _native_turn_interactive(
-        ctx, router, client, "test-model", console,
-        cli_tool_log=[], deduper=ToolCallDeduper(), calls_left=10,
-    )
-
-    assert kind == "continue"
-    # console.status agora é chamado 2x: a chamada do LLM (_thinking_status)
-    # E a execução da tool (_tool_exec_status) — o router aqui é um MOCK, então
-    # o _clarify real (com o suspend()) não roda; a suspensão de verdade está
-    # coberta por test_bridge_clarify_de_verdade_nao_corrompe_input abaixo.
-    status_texts = [c.args[0] for c in console.status.call_args_list]
-    assert any("clarify" in t for t in status_texts)
-
-
-def test_bridge_clarify_de_verdade_nao_corrompe_input(ws: Path):
+def test_clarify_de_verdade_nao_corrompe_input(ws: Path):
     """O teste que importa: roda o `_clarify` REAL (não mock) sob um spinner
     de verdade e confirma que o turno completa com a resposta do usuário
     intacta — a prova de que suspend() protegeu o input() de ponta a ponta."""
@@ -349,7 +253,7 @@ def test_bridge_clarify_de_verdade_nao_corrompe_input(ws: Path):
     ctx = ContextManager(applied_context=4096, system_prompt="System")
     router = ToolRouter(workspace=ws)
     stats = SessionStats(model="fake-model", context_tokens=4096, machine_id="x", provider="")
-    state = _TurnState(client=client, active_model="fake-model", native_session_ok=False, fb_idx=0, mem_turn_idx=0)
+    state = _TurnState(client=client, active_model="fake-model", fb_idx=0, mem_turn_idx=0)
 
     with patch("sys.stdin") as mock_stdin, patch("builtins.input", return_value="publico geral") as mock_input:
         mock_stdin.isatty.return_value = True
@@ -365,19 +269,12 @@ def test_bridge_clarify_de_verdade_nao_corrompe_input(ws: Path):
     assert outcome.display == "Obrigado, entendido."
 
 
-def test_bridge_batch_paralelo_propaga_contexto_para_suspend(ws: Path):
-    """O cenário que motivou o fix de contextvars, medido no que IMPORTA: o
-    display registrado na thread principal é de fato PAUSADO por um
-    suspend() que roda dentro da ThreadPoolExecutor.
+def test_lote_de_tools_propaga_contexto_para_suspend(ws: Path):
+    """Duas tools na mesma resposta: o display registrado na thread principal é
+    de fato PAUSADO pelo suspend() da clarify, em qualquer thread que ela rode.
 
-    Duas tools no mesmo lote forçam o caminho `len(_to_execute) > 1`, que
-    despacha em pool. ThreadPoolExecutor não herda o Context da thread
-    chamadora — sem `copy_context()` por submit (plano 028 F2), a pilha de
-    ui_frame fica invisível na worker e suspend() vira no-op silencioso.
-
-    Verificar só "o input() saiu limpo" NÃO detecta isso (com input mockado
-    nada colide de verdade) — por isso o assert é sobre o stop/start terem
-    acontecido.
+    Verificar só "o input() saiu limpo" não detecta isso: com input mockado nada
+    colide de verdade.
     """
     from bauer.agent import _run_tool_loop_body, _TurnState
     from bauer.context_manager import ContextManager
@@ -394,26 +291,27 @@ def test_bridge_batch_paralelo_propaga_contexto_para_suspend(ws: Path):
         def start(self) -> None:
             eventos.append("start")
 
-    lote = (
-        '{"action": "list_dir", "args": {"path": "."}}\n'
-        '{"action": "clarify", "args": {"question": "Qual o publico-alvo?"}}'
-    )
-    responses = [lote, "Obrigado, entendido."]
-    calls = {"n": 0}
+    def chamada(nome: str, args: str) -> dict:
+        return {"id": f"c-{nome}", "type": "function", "function": {"name": nome, "arguments": args}}
 
-    def _side_effect(*args, **kwargs):
-        idx = min(calls["n"], len(responses) - 1)
-        calls["n"] += 1
-        return iter([responses[idx]])
+    respostas = [
+        {"content": "", "tool_calls": [chamada("list_dir", '{"path": "."}'),
+                                       chamada("clarify", '{"question": "Qual o publico-alvo?"}')]},
+        {"content": "Obrigado, entendido."},
+    ]
 
-    client = MagicMock()
-    client.chat_stream.side_effect = _side_effect
-    client.last_usage = {}
+    class _Cliente:
+        last_usage: dict = {}
+
+        def chat_with_tools(self, *_a, **_k):
+            return respostas.pop(0)
+
+    client = _Cliente()
 
     ctx = ContextManager(applied_context=4096, system_prompt="System")
     router = ToolRouter(workspace=ws)
     stats = SessionStats(model="fake-model", context_tokens=4096, machine_id="x", provider="")
-    state = _TurnState(client=client, active_model="fake-model", native_session_ok=False, fb_idx=0, mem_turn_idx=0)
+    state = _TurnState(client=client, active_model="fake-model", fb_idx=0, mem_turn_idx=0)
 
     with patch("sys.stdin") as mock_stdin, patch("builtins.input", return_value="publico geral") as mock_input:
         mock_stdin.isatty.return_value = True
@@ -431,8 +329,4 @@ def test_bridge_batch_paralelo_propaga_contexto_para_suspend(ws: Path):
     assert outcome.display == "Obrigado, entendido."
     # as DUAS tools do lote correram — não só a clarify
     assert {t["tool"] for t in outcome.tool_log} == {"list_dir", "clarify"}
-    # e o suspend() da clarify (rodando no POOL) enxergou o registro da main
-    assert eventos == ["stop", "start"], (
-        "suspend() dentro da ThreadPoolExecutor não pausou o display "
-        "registrado na thread principal — copy_context() por submit sumiu?"
-    )
+    assert eventos == ["stop", "start"], "suspend() não pausou o display da thread principal"

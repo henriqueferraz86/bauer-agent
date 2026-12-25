@@ -8,74 +8,9 @@
 
 from __future__ import annotations
 
-import pytest
 
 
 # ─── 2.1 Downgrade native → bridge ─────────────────────────────────────────────
-
-class TestNativeDowngrade:
-    def test_http_400_e_unsupported(self):
-        from bauer.agent import _is_native_unsupported_error
-        from bauer.openai_client import OpenAIClientError
-        exc = OpenAIClientError("[Provedor] HTTP 400 em tool calling. Detalhe: tools not supported")
-        assert _is_native_unsupported_error(exc) is True
-
-    def test_http_404_e_422_sao_unsupported(self):
-        from bauer.agent import _is_native_unsupported_error
-        from bauer.openai_client import OpenAIClientError
-        assert _is_native_unsupported_error(OpenAIClientError("HTTP 404 em tool calling")) is True
-        assert _is_native_unsupported_error(OpenAIClientError("HTTP 422 em tool calling")) is True
-
-    def test_http_429_NAO_e_unsupported(self):
-        """429 é rate-limit — downgrade seria errado (provider suporta tools)."""
-        from bauer.agent import _is_native_unsupported_error
-        from bauer.openai_client import OpenAIClientError
-        assert _is_native_unsupported_error(OpenAIClientError("HTTP 429 em tool calling")) is False
-
-    def test_http_500_NAO_e_unsupported(self):
-        from bauer.agent import _is_native_unsupported_error
-        from bauer.openai_client import OpenAIClientError
-        assert _is_native_unsupported_error(OpenAIClientError("HTTP 500 em tool calling")) is False
-
-    def test_erro_sem_http_NAO_e_unsupported(self):
-        from bauer.agent import _is_native_unsupported_error
-        from bauer.openai_client import OpenAIClientError
-        assert _is_native_unsupported_error(OpenAIClientError("Timeout (30s)")) is False
-
-    def test_run_one_turn_faz_downgrade_para_bridge(self, tmp_path):
-        """Provider OpenAI-compat que rejeita tools= deve cair no bridge e
-        completar via JSON — não queimar o budget em retries native."""
-        from bauer.agent import run_one_turn
-        from bauer.context_manager import ContextManager
-        from bauer.openai_client import OpenAIClient, OpenAIClientError
-        from bauer.tool_router import ToolRouter
-
-        class FakeNativeBroken(OpenAIClient):
-            """chat_with_tools sempre 400; chat_stream responde texto simples."""
-            def __init__(self):
-                super().__init__(host="http://fake")
-                self.native_calls = 0
-                self.bridge_calls = 0
-
-            def chat_with_tools(self, model, messages, tools, tool_choice="auto"):
-                self.native_calls += 1
-                raise OpenAIClientError("[Provedor] HTTP 400 em tool calling. Detalhe: no tools")
-
-            def chat_stream(self, model, messages):
-                self.bridge_calls += 1
-                yield "Resposta final via bridge"
-
-        client = FakeNativeBroken()
-        ctx = ContextManager(applied_context=32768, provider="custom")
-        ctx.add_user("oi")
-        router = ToolRouter(workspace=tmp_path)
-
-        response, tool_log = run_one_turn(ctx, router, client, "fake-model")
-
-        assert "Resposta final via bridge" in response
-        assert client.native_calls == 1, "deveria tentar native só 1 vez antes do downgrade"
-        assert client.bridge_calls >= 1
-
 
 # ─── 2.3 Syntax check pós-write ────────────────────────────────────────────────
 
@@ -126,41 +61,6 @@ class TestPostWriteSyntaxCheck:
 
 
 # ─── 2.4 Reflection forçada ────────────────────────────────────────────────────
-
-class TestReflectionNudge:
-    def test_nudge_apos_n_tool_calls(self, tmp_path):
-        """Após _REFLECT_EVERY tool calls sem resposta final, o contexto deve
-        receber um nudge de reflexão."""
-        from bauer.agent import _REFLECT_EVERY, run_one_turn
-        from bauer.context_manager import ContextManager
-        from bauer.tool_router import ToolRouter
-
-        class LoopyClient:
-            """Pede calculate com expressões diferentes — resultados distintos
-            a cada call (não dispara loop-detection nem dedup; isola o teste
-            no mecanismo de reflexão)."""
-            def __init__(self):
-                self.calls = 0
-
-            def chat_stream(self, model, messages):
-                self.calls += 1
-                yield (
-                    '{"action": "calculate", "args": {"expression": "1+%d"}}'
-                    % self.calls
-                )
-
-        ctx = ContextManager(applied_context=32768)
-        ctx.add_user("calcule várias coisas")
-        router = ToolRouter(workspace=tmp_path)
-
-        run_one_turn(ctx, router, LoopyClient(), "fake")
-
-        nudges = [
-            m for m in ctx.messages
-            if m["role"] == "user" and "reflexão" in str(m.get("content", "")).lower()
-        ]
-        assert nudges, f"esperava nudge de reflexão após {_REFLECT_EVERY} tool calls"
-
 
 # ─── 2.5 Compressão aux-first ──────────────────────────────────────────────────
 

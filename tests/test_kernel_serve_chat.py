@@ -51,8 +51,7 @@ def _make_client(*responses: str) -> MagicMock:
 def _app_and_store(tmp_path: Path, cfg: Path, client: MagicMock):
     ws = tmp_path / "ws"
     ws.mkdir(exist_ok=True)
-    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"):
         app = create_app(
             model_name="deepseek/deepseek-v4-flash", applied_context=4096,
             router=ToolRouter(workspace=ws), client=client, system_prompt="s",

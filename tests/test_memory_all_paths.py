@@ -39,6 +39,8 @@ from bauer.server import create_app
 from bauer.sqlite_session_store import SqliteSessionStore
 from bauer.tool_router import ToolRouter
 
+from tests.turnos import como_rodada
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -209,7 +211,7 @@ def web(tmp_path, monkeypatch):
         ctx.add_assistant("ok")
         return "ok", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(turn))
     app = create_app(
         model_name="controlled", applied_context=4096, client=object(),
         router=ToolRouter(workspace=default), system_prompt="boot",
@@ -322,8 +324,7 @@ def test_loop_records_provenance_and_injects_only_its_workspace(tmp_path, modelo
     client = MagicMock()
     client.chat_stream.side_effect = chat_stream
     client._provider = "openrouter"
-    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"):
         app = create_app(
             model_name="deepseek/deepseek-v4-flash", applied_context=4096,
             router=ToolRouter(workspace=ws), client=client, system_prompt="s",

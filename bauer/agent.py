@@ -14,29 +14,26 @@ Nenhum tool call é silencioso — cada execução é exibida ao usuário.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import platform
 import re
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from rich.console import Console
 
 from . import theme as _theme_mod
-from .context_manager import ContextManager
 from .machine_id import machine_id as get_machine_id
 from .model_router import ModelRouter
-from .ollama_client import OllamaClient, OllamaError
-from .openai_client import OpenAIClientError
+from .ollama_client import OllamaClient
 from .performance_tracker import SessionStats
 from .skill_registry import SkillRegistry
-from .tool_router import SandboxError, ToolError, ToolRouter
+from .tool_router import ToolRouter
 from .agent_slash_commands import (
     _handle_agent_cmd,
     _handle_autopilot_cmd,
@@ -65,9 +62,7 @@ from .agent_loop_config import (
 from .agent_loop_driver import run_loop_mode as _run_loop_mode_impl
 from .agent_response import (
     collect_response as _collect_response_impl,
-    collect_with_fallback as _collect_with_fallback_impl,
     parse_provider_context_cap as _parse_provider_context_cap_impl,
-    recover_empty_response as _recover_empty_response_impl,
     stream_to_sink as _stream_to_sink_impl,
 )
 from .agent_loop_support import (
@@ -80,36 +75,14 @@ from .agent_tool_results import (
     format_tool_display as _format_tool_display_impl,
     head_tail as _head_tail_impl,
 )
-from .agent_tool_protocol import (
-    extract_text_from_pseudo_json as _extract_text_from_pseudo_json,
-    try_parse_tool as _try_parse_tool_impl,
-    try_parse_tools_batch as _try_parse_tools_batch_impl,
-)
 from .agent_terminal import (
-    busy_spinner as _busy_spinner,
     prompt_cmd_decision as _prompt_cmd_decision,
-    thinking_status as _thinking_status,
-    tool_exec_status as _tool_exec_status,
 )
 from .agent_prompt_support import (
     minimal_code_mode_enabled as _minimal_code_mode_enabled_impl,
     SPEC_FORMAT_HINT as _SPEC_FORMAT_HINT,
     specs_section as _specs_section_impl,
     specialists_block as _specialists_block_impl,
-)
-from .agent_native_protocol import (
-    NativeToolsUnsupported as _NativeToolsUnsupported,
-    client_supports_native_tools as _client_supports_native_tools,
-    is_native_unsupported_error as _is_native_unsupported_error,
-)
-from .agent_native_execution import (
-    report_native_cost as _report_native_cost,
-)
-from .agent_native_turn import run_native_turn as _run_native_turn_impl
-from .agent_native_interactive import run_native_interactive as _run_native_interactive_impl
-from .agent_turn_policy import (
-    REFLECT_EVERY as _REFLECT_EVERY,  # noqa: F401 — compatibilidade de teste/extensão
-    maybe_reflect as _maybe_reflect,
 )
 from .provider_identity import (
     HOST_MARKERS as _MARCAS_DE_HOST,  # noqa: F401 — compatibilidade de teste/extensão
@@ -529,33 +502,12 @@ KANBAN_WORKER_GUIDANCE = (
 )
 
 
-def _build_system_prompt(
-    router: ToolRouter,
-    tool_mode: str | None = None,
-    *,
-    client=None,
-) -> str:
+def _build_system_prompt(router: ToolRouter) -> str:
     """Monta o system prompt com a lista de tools disponíveis.
 
-    tool_mode="native" omite as instruções de emitir tool call como JSON de
-    texto (function calling nativo executa as tools pela API). tool_mode="bridge"
-    mantém o protocolo JSON histórico. Ver plans/023.
-
-    Passe ``client`` e deixe ``tool_mode=None`` para DERIVAR o modo do mesmo
-    gate que o runtime usa (`_client_supports_native_tools`). Isso existe porque
-    o default antigo era o literal "bridge", e 5 dos 7 call sites simplesmente
-    não passavam nada — mandavam "responda SOMENTE com o JSON {...}" enquanto o
-    cliente executava tool calling NATIVO. Instrução em conflito direto: o
-    modelo ora chamava a tool, ora devolvia o JSON como texto, ora prosa. Para
-    provider cloud (sempre native) isso valia desde sempre; medido no Beelink,
-    o `bauer run` dava 0 tools por causa disso.
-
-    Sem `client` e sem `tool_mode`, mantém "bridge" — comportamento antigo.
+    As tools chegam ao modelo pela API (function calling nativo): o prompt só
+    cita os nomes e nunca ensina a escrever a chamada como texto.
     """
-    if tool_mode is None:
-        tool_mode = "native" if (
-            client is not None and _client_supports_native_tools(client)
-        ) else "bridge"
     from datetime import datetime, timezone
     now = datetime.now()
     now_utc = datetime.now(timezone.utc)
@@ -564,13 +516,6 @@ def _build_system_prompt(
         f"{now.strftime('%H:%M')} (local) / "
         f"{now_utc.strftime('%H:%M')} UTC"
     )
-
-    tool_infos = []
-    for name in router.available_tools():
-        info = router.tool_info(name)
-        args_str = ", ".join(f"{k}" for k in info["args"])
-        tool_infos.append(f'  {name}({args_str}) — {info["description"]}')
-    tools_section = "\n".join(tool_infos)
 
     available_tools = router.available_tools()
     tool_names = ", ".join(available_tools)
@@ -591,70 +536,38 @@ def _build_system_prompt(
         "Nao prometa execucao e nao contorne a restricao por outra ferramenta.\n\n"
     )
 
-    if tool_mode == "native":
-        # Function calling nativo: as tools são invocadas pela API. NÃO ensinar
-        # o formato JSON-de-texto (isso fazia modelos fracos emitir a tool call
-        # como texto, que o caminho nativo não executa — "0 tools"). Ver plans/023.
-        #
-        # E NÃO repetir a assinatura das tools aqui: o `tools=` da requisição já
-        # carrega nome, descrição e JSON Schema de cada uma. Inlinar o
-        # `tools_section` duplicava tudo — medido no Beelink com 83 tools, o
-        # prompt ia a ~19.9k tokens contra ~13.6k só dos schemas, ~6k a mais
-        # (19% de uma janela de 32k) gastos dizendo duas vezes a mesma coisa.
-        # Só os NOMES ficam, como índice barato para o modelo se orientar.
-        tool_protocol_block = (
-            "# FERRAMENTAS DISPONIVEIS\n"
-            f"Voce tem estas ferramentas via function calling nativo: {tool_names}\n"
-            "A assinatura completa de cada uma chega pela API — nao peca ao usuario.\n\n"
-            "# COMO USAR FERRAMENTAS\n"
-            "Quando a tarefa exigir ler/escrever arquivos, rodar comandos ou buscar na web,\n"
-            "CHAME a ferramenta apropriada de verdade (tool call nativo). NAO escreva o comando\n"
-            "em texto nem em JSON no corpo da resposta — invoque a tool.\n"
-            "# REGRA DE PRECEDENCIA — ACAO VENCE EXPLICACAO\n"
-            "Se o pedido contem um VERBO DE ACAO (crie, escreva, salve, edite, rode, execute,\n"
-            "instale, apague), a PRIMEIRA coisa da sua resposta e a tool call. Nada antes dela.\n"
-            "Entregar o codigo em bloco markdown em vez de chamar write_file NAO cumpre o\n"
-            "pedido — o arquivo nao existe no disco, e a tarefa FALHOU.\n"
-            "  'crie fib.py com uma funcao fib(n)'  -> tool call write_file(path, content)\n"
-            "  'como se escreve um fibonacci?'      -> texto puro com o codigo em bloco\n"
-            "So responda em TEXTO PURO quando o pedido for saudacao, pergunta, explicacao ou\n"
-            "conversa — ou seja, quando NAO houver nada para mudar no disco nem executar.\n\n"
-            f"{shell_protocol_block}"
-            "Depois de executar uma ferramenta, resuma o resultado em texto normal.\n"
-            "NUNCA responda 'O que prefere?' / 'Deseja que eu...' / 'sou apenas seu assistente' — AGE.\n"
-            "Responda sempre em portugues.\n\n"
-        )
-    else:
-        tool_protocol_block = (
-            "# FERRAMENTAS DISPONIVEIS\n"
-            f"Voce pode usar estas ferramentas: {tool_names}\n"
-            f"{tools_section}\n\n"
-            "# QUANDO USAR FERRAMENTA\n"
-            "Use UMA ferramenta quando a pergunta exigir ler/escrever arquivos, listar diretorios,\n"
-            "ou consultar informacao atual na internet (clima, noticias, precos, cotacoes,\n"
-            "documentacao e fatos recentes). Para informacao atual, prefira `web_search`;\n"
-            "para ler uma URL especifica, use `web_fetch`.\n"
-            "Nesse caso, responda SOMENTE com o JSON abaixo (sem texto antes ou depois):\n"
-            '{"action": "NOME_DA_TOOL", "args": {"parametro": "valor"}}\n\n'
-            "# QUANDO NAO USAR FERRAMENTA (maioria dos casos)\n"
-            "Para saudacoes, perguntas, explicacoes, codigo, matematica, conversas — responda em TEXTO PURO.\n\n"
-            f"{shell_protocol_block}"
-            "EXEMPLOS CORRETOS:\n"
-            "  Pergunta: 'oi'                  -> resposta: 'Ola! Como posso ajudar?'\n"
-            "  Pergunta: 'que horas sao?'       -> resposta: 'Sao X horas.'\n"
-            "  Pergunta: 'explique docker'      -> resposta em texto explicando docker\n"
-            "  Pergunta: 'liste os arquivos'    -> {\"action\": \"list_dir\", \"args\": {\"path\": \".\"}}\n"
-            "  Pergunta: 'leia o config.yaml'   -> {\"action\": \"read_file\", \"args\": {\"path\": \"config.yaml\"}}\n"
-            "  Pergunta: 'qual o clima em Guarulhos?' -> {\"action\": \"web_search\", \"args\": {\"query\": \"clima atual em Guarulhos\"}}\n"
-            "  Pergunta: 'rode os testes'       -> {\"action\": \"run_command\", \"args\": {\"command\": \"pytest tests/ -v\"}}\n"
-            "  Pergunta: 'git status'           -> {\"action\": \"run_command\", \"args\": {\"command\": \"git status\"}}\n"
-            "  Pergunta: 'bauer doctor'         -> {\"action\": \"run_command\", \"args\": {\"command\": \"bauer doctor\"}}\n\n"
-            "ERRADO (nunca faca isso):\n"
-            "  Pergunta: 'oi' -> {\"action\": \"resposta\", ...}  <- ERRADO, use texto puro\n"
-            "  Qualquer resposta: 'O que prefere?' / 'Se quiser posso...' / 'Deseja que eu...' <- ERRADO\n"
-            "Depois de executar uma ferramenta, resuma o resultado em texto normal.\n"
-            "Responda sempre em portugues.\n\n"
-        )
+    # Function calling nativo: as tools são invocadas pela API. NÃO ensinar
+    # o formato JSON-de-texto (isso fazia modelos fracos emitir a tool call
+    # como texto, que o caminho nativo não executa — "0 tools"). Ver plans/023.
+    #
+    # E NÃO repetir a assinatura das tools aqui: o `tools=` da requisição já
+    # carrega nome, descrição e JSON Schema de cada uma. Inlinar o
+    # `tools_section` duplicava tudo — medido no Beelink com 83 tools, o
+    # prompt ia a ~19.9k tokens contra ~13.6k só dos schemas, ~6k a mais
+    # (19% de uma janela de 32k) gastos dizendo duas vezes a mesma coisa.
+    # Só os NOMES ficam, como índice barato para o modelo se orientar.
+    tool_protocol_block = (
+        "# FERRAMENTAS DISPONIVEIS\n"
+        f"Voce tem estas ferramentas via function calling nativo: {tool_names}\n"
+        "A assinatura completa de cada uma chega pela API — nao peca ao usuario.\n\n"
+        "# COMO USAR FERRAMENTAS\n"
+        "Quando a tarefa exigir ler/escrever arquivos, rodar comandos ou buscar na web,\n"
+        "CHAME a ferramenta apropriada de verdade (tool call nativo). NAO escreva o comando\n"
+        "em texto nem em JSON no corpo da resposta — invoque a tool.\n"
+        "# REGRA DE PRECEDENCIA — ACAO VENCE EXPLICACAO\n"
+        "Se o pedido contem um VERBO DE ACAO (crie, escreva, salve, edite, rode, execute,\n"
+        "instale, apague), a PRIMEIRA coisa da sua resposta e a tool call. Nada antes dela.\n"
+        "Entregar o codigo em bloco markdown em vez de chamar write_file NAO cumpre o\n"
+        "pedido — o arquivo nao existe no disco, e a tarefa FALHOU.\n"
+        "  'crie fib.py com uma funcao fib(n)'  -> tool call write_file(path, content)\n"
+        "  'como se escreve um fibonacci?'      -> texto puro com o codigo em bloco\n"
+        "So responda em TEXTO PURO quando o pedido for saudacao, pergunta, explicacao ou\n"
+        "conversa — ou seja, quando NAO houver nada para mudar no disco nem executar.\n\n"
+        f"{shell_protocol_block}"
+        "Depois de executar uma ferramenta, resuma o resultado em texto normal.\n"
+        "NUNCA responda 'O que prefere?' / 'Deseja que eu...' / 'sou apenas seu assistente' — AGE.\n"
+        "Responda sempre em portugues.\n\n"
+    )
 
     _platform_name = platform.system()
     if _platform_name == "Windows":
@@ -729,67 +642,6 @@ def _minimal_code_mode_enabled() -> bool:
 def _specialists_block() -> str:
     """Compatibilidade para o contexto opcional de especialistas extraído."""
     return _specialists_block_impl()
-
-
-def _e_resposta_degenerada(texto: str) -> bool:
-    """A resposta e um loop de repeticao do modelo, nao um conteudo real?
-
-    Caso real (qwen3.6:27b em modo bridge, contexto apertado): o modelo tentou
-    emitir um tool call e degenerou em `{"{"{"{"{"...` por dezenas de repeticoes.
-    Como nao e JSON valido, `_try_parse_tool` devolvia None e o agente tratava a
-    string inteira como RESPOSTA FINAL — imprimindo o lixo para o usuario como
-    se fosse a answer do modelo.
-
-    Heuristica deliberadamente conservadora (falso positivo aqui censura uma
-    resposta legitima, o que e pior que deixar passar um lixo):
-
-      - texto minimamente longo (respostas curtas repetitivas sao normais:
-        "ok ok", tabelas, listas);
-      - poucos caracteres distintos, indicando alfabeto colapsado;
-      - um fragmento curto que, repetido, cobre quase todo o texto.
-    """
-    t = (texto or "").strip()
-    if len(t) < 40:
-        return False
-
-    # Alfabeto colapsado: `{"{"{"...` usa 3 caracteres distintos em 100+ chars.
-    if len(set(t)) <= 4:
-        return True
-
-    # Fragmento curto que se repete cobrindo a maior parte do texto.
-    for tam in range(1, 13):
-        if len(t) < tam * 6:          # precisa de repeticao suficiente p/ concluir
-            break
-        frag = t[:tam]
-        repeticoes = t.count(frag)
-        if repeticoes >= 6 and repeticoes * tam >= len(t) * 0.85:
-            return True
-    return False
-
-
-def _try_parse_tool(response: str, router: ToolRouter) -> dict | None:
-    """Tenta parsear a resposta como tool action. Retorna dict ou None.
-
-    Estratégias (em ordem):
-    1. JSON puro ou bloco markdown — resposta inteira é a action
-    2. JSON no início da resposta (modelo misturou JSON + texto) — extrai só o JSON
-    3. JSON embutido em qualquer posição (modelo narrou antes de chamar) — ver
-       _extract_embedded_json_action
-    Em todos os casos, só retorna se a action for uma tool conhecida.
-    """
-    return _try_parse_tool_impl(response, set(router.available_tools()), router._parse)
-
-
-def _try_parse_tools_batch(response: str, router: ToolRouter) -> list[dict] | None:
-    """Extrai TODOS os tool calls de uma resposta (pode conter múltiplos JSONs por linha).
-
-    Quando o modelo emite vários JSONs em linhas separadas, retorna todos de uma vez
-    para evitar que o contexto cresça a cada round-trip individual.
-    Retorna lista com ao menos 1 item, ou None se não houver tool call válido.
-    """
-    return _try_parse_tools_batch_impl(
-        response, set(router.available_tools()), getattr(router, "_parse", json.loads)
-    )
 
 
 # ─── Compressão imediata de tool results grandes ───────────────────────────────
@@ -924,18 +776,6 @@ def _collect_response(
     """Adaptador compatível para a coleta de resposta extraída."""
     return _collect_response_impl(
         client, model_name, payload, stream_to_sink_fn=_stream_to_sink,
-    )
-
-
-def _recover_empty_response(
-    client: OllamaClient,
-    model_name: str,
-    ctx: ContextManager,
-    console: Console | None = None,
-) -> tuple[str, str]:
-    """Adaptador compatível para a recuperação de resposta vazia."""
-    return _recover_empty_response_impl(
-        client, model_name, ctx, console, collect_response_fn=_collect_response,
     )
 
 
@@ -1168,488 +1008,6 @@ def _voice_streaming_enabled() -> bool:
     falável. ``BAUER_VOICE_BARGE_IN`` continua controlando apenas interrupção.
     """
     return True
-
-
-def _collect_with_fallback(
-    client: OllamaClient,
-    model_name: str,
-    payload: list[dict],
-    fallback_clients: "list | None",
-    console: Console,
-    streamer=None,
-) -> "tuple[str, Any, str]":
-    """Adaptador compatível para a coleta com fallback extraída."""
-    return _collect_with_fallback_impl(
-        client, model_name, payload, fallback_clients, console, streamer,
-        collect_response_fn=_collect_response,
-        thinking_status=_thinking_status,
-    )
-
-
-# Reflexão forçada: a cada N tool calls sem resposta final, injeta um nudge
-# pedindo ao modelo para resumir progresso e decidir o próximo passo. Evita
-# que o modelo "vagueie" por dezenas de calls sem convergir.
-def _run_native_tool_turn(
-    ctx, router, client, model_name, tool_log, _guardrail=None, _deduper=None,
-    *, tool_timeout_s: float = 0.0, _trace=None,
-) -> str | None:
-    """Fachada compatível para o executor nativo extraído."""
-    from .tool_timeout import call_with_timeout
-    return _run_native_turn_impl(
-        ctx, router, client, model_name, tool_log,
-        guardrail=_guardrail, deduper=_deduper, tool_timeout_s=tool_timeout_s,
-        trace=_trace, max_tool_turns=MAX_TOOL_TURNS,
-        args_signature=_args_sig, context_result=_ctx_result_for_context,
-        report_cost=_report_native_cost, call_with_timeout=call_with_timeout,
-        unsupported_error=_NativeToolsUnsupported,
-        is_unsupported_error=_is_native_unsupported_error,
-    )
-
-def _native_turn_interactive(
-    ctx, router, client, model_name, console, cli_tool_log, deduper, calls_left,
-    guardrail=None, streamer=None, budget=None,
-) -> tuple[str, str | None]:
-    return _run_native_interactive_impl(
-        ctx, router, client, model_name, console, cli_tool_log, deduper, calls_left,
-        guardrail=guardrail, streamer=streamer, budget=budget,
-        parse_tool=_try_parse_tool, thinking_status=_thinking_status,
-        tool_status=_tool_exec_status, format_display=_format_tool_display,
-        context_result=_ctx_result_for_context, args_signature=_args_sig,
-    )
-
-def _attach_partial_tool_log(exc: BaseException, tool_log: list[dict]) -> None:
-    """Preserve completed executions without changing the transport exception."""
-    try:
-        exc.partial_tool_log = [dict(entry) for entry in tool_log]  # type: ignore[attr-defined]
-    except Exception:
-        logging.getLogger("bauer.agent").debug("Partial tool log unavailable", exc_info=True)
-
-
-def run_one_turn(
-    ctx,
-    router: ToolRouter,
-    client: OllamaClient,
-    model_name: str,
-    *,
-    budget: "IterationBudget | None" = None,  # noqa: F821
-    tool_timeout_s: float = 30.0,
-    tracer: "Any | None" = None,
-    session_id: str | None = None,
-    memory_provider: "Any | None" = None,
-    interrupt_check: "Callable[[], str | None] | None" = None,
-) -> tuple[str, list[dict]]:
-    """Run a complete turn; failures carry completed tools in partial_tool_log."""
-    tool_log: list[dict] = []
-    try:
-        from .execution_control import checkpoint_execution
-        checkpoint_execution()
-        return _run_one_turn(
-            ctx, router, client, model_name, tool_log=tool_log, budget=budget,
-            tool_timeout_s=tool_timeout_s, tracer=tracer, session_id=session_id,
-            memory_provider=memory_provider,
-            interrupt_check=interrupt_check,
-        )
-    except BaseException as exc:
-        _attach_partial_tool_log(exc, tool_log)
-        raise
-
-
-def _run_one_turn(
-    ctx,
-    router: ToolRouter,
-    client: OllamaClient,
-    model_name: str,
-    *,
-    tool_log: list[dict],
-    budget: "IterationBudget | None" = None,  # noqa: F821
-    tool_timeout_s: float = 30.0,
-    tracer: "Any | None" = None,
-    session_id: str | None = None,
-    memory_provider: "Any | None" = None,
-    interrupt_check: "Callable[[], str | None] | None" = None,
-) -> tuple[str, list[dict]]:
-    """Executa um turno completo do agente, incluindo tool calls encadeados.
-
-    Se o cliente suporta native tool calling (OpenAI function calling), usa esse modo.
-    Caso contrário, usa o Tool Bridge (JSON parsing da resposta do modelo).
-
-    Args:
-        ctx: ContextManager com histórico e payload do prompt.
-        router: ToolRouter para dispatch de tools.
-        client: cliente LLM (OllamaClient / OpenAIClient / AnthropicClient).
-        model_name: nome do modelo a usar nesta chamada.
-        budget: IterationBudget opcional. Se None, constrói um com
-            `MAX_TOOL_TURNS + 1` como cap. Subagents (delegate_task) podem
-            passar um budget próprio para isolar seu cap do parent.
-
-    Pode levantar OllamaError se o modelo falhar.
-    Retorna (resposta_final_em_texto, log_de_tool_calls).
-    Usado tanto pelo CLI quanto pelo bauer serve.
-    """
-    from .iteration_budget import IterationBudget as _IterBudget
-    from .tracing import _NoopTrace as _TraceNoop
-
-    _memprov = memory_provider  # G25: lifecycle hooks
-    if budget is None:
-        # `MAX_TOOL_TURNS + 1`: até MAX rodadas de tool call, +1 turno final para
-        # o modelo emitir resposta de texto após a última tool.
-        budget = _IterBudget(max_total=MAX_TOOL_TURNS + 1)
-
-    # ``run_one_turn`` predates AutonomousBudget and used IterationBudget's
-    # ``consume/exhausted`` names. /loop shares its hard budget with this
-    # engine, so accept both interfaces without creating a shadow counter.
-    def _budget_exhausted() -> bool:
-        return bool(getattr(budget, "is_exhausted", getattr(budget, "exhausted", False)))
-
-    def _consume_llm() -> None:
-        if hasattr(budget, "consume_llm_call"):
-            budget.consume_llm_call()
-        else:
-            budget.consume()
-
-    _trace: Any = _TraceNoop()
-    if tracer is not None:
-        try:
-            _trace = tracer.trace(
-                "run_one_turn",
-                session_id=session_id,
-                metadata={"model": model_name},
-            )
-        except Exception:
-            _trace = _TraceNoop()
-
-    # Wave 4.5: per-turn guardrail controller (tracks cumulative failures /
-    # no-progress across all tool calls in this turn).
-    _guardrail = None
-    try:
-        from .tool_guardrails import ToolCallGuardrailController as _GuardrailCtrl
-        _guardrail = _GuardrailCtrl()
-    except ImportError:
-        pass
-
-    # Dedup de chamadas idênticas bem-sucedidas (replay em vez de re-executar)
-    from .tool_dedup import ToolCallDeduper as _Deduper
-    _deduper = _Deduper()
-
-    use_native = _client_supports_native_tools(client)
-    from .execution_control import checkpoint_execution, current_control
-
-    def _combined_interrupt_check() -> str | None:
-        control = current_control()
-        reason = control.check() if control is not None else None
-        return reason or (interrupt_check() if interrupt_check is not None else None)
-
-    if use_native:
-        from .provider_retry import (
-            MAX_CONSECUTIVE_RETRIES, check_provider_retry_interrupt,
-            is_retryable_provider_error, retry_delay_s, wait_provider_retry,
-        )
-        from .delta_stream import emit_provider_retry, emit_round_start
-
-        _native_empty_recovered = False
-        _provider_retries = 0
-        while not _budget_exhausted():
-            check_provider_retry_interrupt(interrupt_check=_combined_interrupt_check, budget_exhausted=_budget_exhausted)
-            _consume_llm()
-            if _provider_retries:
-                emit_round_start()
-            try:
-                result = _run_native_tool_turn(ctx, router, client, model_name, tool_log,
-                                               _guardrail=_guardrail, _deduper=_deduper,
-                                               tool_timeout_s=tool_timeout_s, _trace=_trace)
-            except _NativeToolsUnsupported:
-                # Provider não aceita tools= — downgrade definitivo para o
-                # bridge (abaixo) sem queimar o restante do budget.
-                use_native = False
-                if hasattr(budget, "refund"):
-                    budget.refund()
-                break
-            except Exception as exc:
-                request_failed = getattr(exc, "_bauer_native_request_failed", False) is True
-                if request_failed:
-                    try:
-                        del exc._bauer_native_request_failed  # type: ignore[attr-defined]
-                    except Exception:
-                        logging.getLogger("bauer.agent").debug("Provider error marker cleanup unavailable", exc_info=True)
-                if (not request_failed or _provider_retries >= MAX_CONSECUTIVE_RETRIES
-                        or not is_retryable_provider_error(exc)):
-                    raise
-                check_provider_retry_interrupt(interrupt_check=_combined_interrupt_check, budget_exhausted=_budget_exhausted)
-                _provider_retries += 1
-                _retry_delay = retry_delay_s(_provider_retries)
-                emit_provider_retry(_provider_retries, _retry_delay)
-                wait_provider_retry(_retry_delay, interrupt_check=_combined_interrupt_check, budget_exhausted=_budget_exhausted)
-                continue
-
-            _provider_retries = 0
-
-            # Resposta vazia sem tool call: o bridge já recuperava disso desde
-            # sempre (retry → force_compress → retry); o caminho native devolvia
-            # a string vazia como se fosse a resposta final e o turno morria com
-            # "Resposta vazia — parei". Nunca doeu porque só provider cloud caía
-            # aqui; com o Ollama usando native, dói.
-            #
-            # A camada de compressão é o tratamento certo: medido no Beelink,
-            # o qwen3-coder:30b devolve vazio (eval_count=1) a partir de ~13k
-            # tokens de prompt mesmo com num_ctx=32768 — encolher o payload é
-            # literalmente a saída.
-            if result is not None and not str(result).strip():
-                if not _native_empty_recovered:
-                    _native_empty_recovered = True
-                    # A recuperação chama o provider de novo; se ELA falhar, o
-                    # turno vira "Erro de provider" e o usuário perde tudo que
-                    # as tools já fizeram nas rodadas anteriores. Falha de
-                    # recuperação é diagnóstico, não erro de transporte.
-                    try:
-                        recovered, diagnostico = _recover_empty_response(client, model_name, ctx)
-                    except Exception as _rec_exc:  # noqa: BLE001
-                        from .provider_retry import ProviderRetryInterrupted
-                        from .execution_control import ExecutionControlError
-                        if isinstance(_rec_exc, (ProviderRetryInterrupted, ExecutionControlError)):
-                            raise
-                        recovered, diagnostico = "", (
-                            f"[Modelo retornou resposta vazia e a recuperação também "
-                            f"falhou: {_rec_exc}]"
-                        )
-                    if recovered.strip():
-                        ctx.add_assistant(recovered)
-                        return recovered, tool_log
-                    return diagnostico or (
-                        "[Modelo retornou resposta vazia e não se recuperou. Causa "
-                        "provável: prompt grande demais para este modelo — reduza "
-                        "tools.tool_allowlist ou use /clear.]"
-                    ), tool_log
-                return (
-                    "[Modelo retornou resposta vazia repetidamente — sessão instável]"
-                ), tool_log
-
-            if result is not None:
-                return result, tool_log
-            _maybe_reflect(ctx, len(tool_log), budget)
-            # Detecção de loop após cada rodada de tool calls (native path)
-            loop_warn, hard_stop = _detect_loop(tool_log)
-            if loop_warn:
-                ctx.add_user(loop_warn)
-            if hard_stop:
-                return "[Loop detectado — tarefa interrompida automaticamente]", tool_log
-        if use_native:
-            if _provider_retries:
-                check_provider_retry_interrupt(interrupt_check=_combined_interrupt_check, budget_exhausted=_budget_exhausted)
-            # Budget esgotado sem resposta final (ainda em native)
-            return "[Limite de iterações atingido]", tool_log
-
-    # Tool Bridge (fallback para Ollama e modelos sem native tool calling)
-    _empty_recovered = False
-    response = "[Limite de iterações atingido]"
-    while not _budget_exhausted():
-        checkpoint_execution()
-        _consume_llm()
-        response = _collect_response(client, model_name, ctx.get_payload())
-        checkpoint_execution()
-
-        # Resposta vazia: recovery em camadas (retry → compress+retry).
-        # Só tenta o recovery completo uma vez por run para não mascarar
-        # um provider genuinamente fora do ar.
-        # Resposta DEGENERADA conta como vazia para efeito de recuperação: um
-        # `{"{"{"{"...` não é conteúdo, é o modelo em loop de repetição. Sem
-        # isto o texto caía direto no caminho de "resposta final" e era impresso
-        # cru para o usuário — o pior desfecho possível, porque parece resposta.
-        # A causa mais comum é a mesma da resposta vazia (contexto sobrecarregado
-        # / prompt truncado), então o recovery em camadas — que inclui
-        # force_compress — é exatamente o tratamento certo.
-        _degenerada = _e_resposta_degenerada(response)
-        if not response.strip() or _degenerada:
-            if _degenerada:
-                import logging as _lg
-                _lg.getLogger("bauer.agent").warning(
-                    "resposta degenerada do modelo (%d chars, %d distintos) — acionando recovery",
-                    len(response), len(set(response)),
-                )
-            if not _empty_recovered:
-                _empty_recovered = True
-                response, diagnostico = _recover_empty_response(client, model_name, ctx)
-                if not response or _e_resposta_degenerada(response):
-                    return diagnostico or (
-                        "[Modelo entrou em loop de repetição e não se recuperou. "
-                        "Causa provável: contexto pequeno demais para o prompt — "
-                        "aumente model.requested_context ou use /clear.]"
-                    ), tool_log
-            else:
-                return "[Modelo retornou resposta vazia ou degenerada repetidamente — sessão instável]", tool_log
-
-        ctx.add_assistant(response)
-
-        # Suporte a batch: modelo pode emitir múltiplos tool calls por resposta
-        actions = _try_parse_tools_batch(response, router)
-
-        if actions is not None and len(tool_log) < MAX_TOOL_TURNS:
-            combined_parts: list[str] = []
-            for action_dict in actions:
-                checkpoint_execution()
-                if len(tool_log) >= MAX_TOOL_TURNS:
-                    break
-                if hasattr(budget, "remaining_tool_calls"):
-                    if budget.remaining_tool_calls() <= 0:
-                        return "[Limite de ferramentas atingido]", tool_log
-                    # Reserve before router.execute: a large batch cannot
-                    # side-step max_tool_calls while waiting for post-accounting.
-                    budget.consume_tool_call()
-                action_name = action_dict.get("action", "?")
-                action_args = action_dict.get("args", {}) or {}
-
-                # Wave 4.5: pre-call guardrail check
-                if _guardrail is not None:
-                    _pre = _guardrail.before_call(action_name, action_args)
-                    if _pre.should_halt:
-                        ctx.add_user(_pre.message)
-                        if _pre.action == "halt":
-                            return _pre.message, tool_log
-                        tool_result = f"[BLOCKED] {_pre.message}"
-                        tool_log.append({"tool": action_name, "args_sig": _args_sig(action_args), "result": tool_result[:300],
-                                         "budget_accounted": hasattr(budget, "remaining_tool_calls")})
-                        combined_parts.append(f"[Resultado de {action_name}]\n{tool_result}")
-                        continue
-
-                # Dedup: chamada idêntica bem-sucedida → replay sem re-executar
-                _replayed = _deduper.check(action_name, action_args)
-                _tool_failed = False
-                if _replayed is not None:
-                    tool_result = _replayed
-                else:
-                    try:
-                        from .delta_stream import emit_tool as _emit_tool
-                        _emit_tool(action_name)
-                    except Exception:
-                        pass
-                    _bridge_span = _trace.span(f"tool:{action_name}", input={"args": action_args})
-                    try:
-                        from .tool_timeout import call_with_timeout as _call_to
-                        tool_result, _timed_out = _call_to(
-                            lambda: router.execute(action_dict),
-                            tool_timeout_s,
-                            action_name,
-                        )
-                        if _timed_out:
-                            _tool_failed = True
-                        _bridge_span.end(
-                            output=str(tool_result)[:500],
-                            level="WARNING" if _timed_out else "DEFAULT",
-                        )
-                    except (ToolError, SandboxError) as exc:
-                        tool_result = f"[Erro: {exc}]"
-                        _tool_failed = True
-                        _bridge_span.end(output=tool_result, level="ERROR")
-                    _deduper.record(action_name, action_args, tool_result, failed=_tool_failed)
-
-                # G25: memory lifecycle — handle_tool_call + on_delegation
-                if _memprov is not None and not _tool_failed:
-                    try:
-                        _memprov.handle_tool_call(action_name, action_args, str(tool_result))
-                        if action_name == "delegate_task":
-                            sub = action_args.get("task", "") or action_args.get("context", "")
-                            _memprov.on_delegation(str(sub), str(tool_result))
-                    except Exception:
-                        pass
-
-                # Wave 4.5: post-call guardrail update
-                if _guardrail is not None:
-                    _post = _guardrail.after_call(
-                        action_name, action_args, tool_result, failed=_tool_failed
-                    )
-                    if _post.action == "warn":
-                        ctx.add_user(_post.message)
-                    elif _post.should_halt:
-                        ctx.add_user(_post.message)
-                        tool_log.append({"tool": action_name, "args_sig": _args_sig(action_args), "result": tool_result[:300],
-                                         "budget_accounted": hasattr(budget, "remaining_tool_calls")})
-                        return _post.message, tool_log
-
-                tool_log.append({"tool": action_name, "args_sig": _args_sig(action_args), "result": tool_result[:300],
-                                 "budget_accounted": hasattr(budget, "remaining_tool_calls")})
-
-                ctx_result, _ = _ctx_result_for_context(action_name, tool_result)
-                combined_parts.append(f"[Resultado de {action_name}]\n{ctx_result}")
-
-            if combined_parts:
-                ctx.add_user("\n\n".join(combined_parts))
-            _maybe_reflect(ctx, len(tool_log), budget)
-            # Detecção de loop após cada batch de tool calls (Tool Bridge path)
-            loop_warn, hard_stop = _detect_loop(tool_log)
-            if loop_warn:
-                ctx.add_user(loop_warn)
-            if hard_stop:
-                return "[Loop detectado — tarefa interrompida automaticamente]", tool_log
-        else:
-            return response, tool_log
-
-    return response, tool_log
-
-
-def run_one_turn_with_fallback(
-    ctx,
-    router: ToolRouter,
-    client: OllamaClient,
-    model_name: str,
-    fallback_clients: "list | None" = None,
-    **kwargs,
-) -> tuple[str, list[dict]]:
-    """run_one_turn + cascata de fallback de provider em erro retryável (429/5xx).
-
-    Sem isto, o gateway e o ``bauer serve`` (que chamam run_one_turn direto)
-    devolvem o 429/5xx cru quando o provider primário está rate-limited — ao
-    contrário do CLI ``bauer agent``, que já cascateia. Aqui replicamos essa
-    resiliência para os dois.
-
-    ``fallback_clients``: lista de ``(client, model_name)`` (o formato de
-    ``_build_fallback_clients``). Em falha classificada como ``should_fallback``
-    no primário, tenta o próximo; restaura ``ctx.messages`` ao estado pré-turno
-    entre tentativas para não acumular lixo (um 429 estoura na 1ª chamada LLM,
-    antes de qualquer tool rodar, então a restauração costuma ser no-op).
-
-    Levanta a exceção do último provider quando todos falham.
-    """
-    attempts: list[tuple[Any, str]] = [(client, model_name)]
-    for fb in (fallback_clients or []):
-        if isinstance(fb, (list, tuple)) and len(fb) >= 2:
-            attempts.append((fb[0], fb[1]))
-        else:
-            attempts.append((fb, model_name))
-
-    _snapshot = list(ctx.messages)
-    last_exc: Exception | None = None
-    partial_tool_log: list[dict] = []
-    for idx, (_client, _model) in enumerate(attempts):
-        from .execution_control import checkpoint_execution
-        checkpoint_execution()
-        if idx > 0:
-            # Desfaz mutações parciais do turno que falhou antes de re-tentar.
-            ctx.messages = list(_snapshot)
-        try:
-            answer, tool_log = run_one_turn(ctx, router, _client, _model, **kwargs)
-            return answer, [*partial_tool_log, *tool_log]
-        except BaseException as exc:
-            partial_tool_log.extend(getattr(exc, "partial_tool_log", []))
-            _attach_partial_tool_log(exc, partial_tool_log)
-            if not isinstance(exc, (OllamaError, OpenAIClientError)):
-                raise
-            last_exc = exc
-            # Última tentativa ou erro não-retryável → propaga.
-            if idx >= len(attempts) - 1:
-                raise
-            try:
-                from .error_classifier import classify_api_error
-                if not classify_api_error(exc).should_fallback:
-                    raise
-            except ImportError:
-                pass  # sem classifier: assume retryável e tenta o próximo
-            import logging as _logging
-            _logging.getLogger("bauer.agent").info(
-                "run_one_turn: provider falhou (%s) — fallback %d/%d",
-                exc.__class__.__name__, idx + 1, len(attempts) - 1,
-            )
-    if last_exc is not None:
-        raise last_exc
-    return "", []  # inalcançável (attempts sempre tem ≥1), satisfaz o type checker
 
 
 # ─── /kanban handler ─────────────────────────────────────────────────────────
@@ -1990,12 +1348,10 @@ def _ledger_block(workspace_dir: str | None) -> str:
 @dataclass
 class _TurnState:
     """Estado mutável de run_agent_session que atravessa múltiplas chamadas a
-    _run_tool_loop_body (client/modelo podem trocar por fallback; native_session_ok
-    é downgrade definitivo; fb_idx avança sem reiniciar; mem_turn_idx é contador
+    _run_tool_loop_body (client/modelo podem trocar por fallback; fb_idx avança sem reiniciar; mem_turn_idx é contador
     de sessão). Mutado in-place pela função — não precisa ser retornado."""
     client: Any
     active_model: str
-    native_session_ok: bool
     fb_idx: int = 0
     mem_turn_idx: int = 0
     # Só o turno pelo Agno usa: de onde ler o config e onde registrar o run.
@@ -2121,437 +1477,15 @@ def _run_tool_loop_body(
     de hoje (sem teto de orçamento, sem guarda de falha acumulada) — usado
     pelo fluxo manual. O /loop passa instâncias reais.
     """
-    if _resolve_cli_runtime_adapter(state.config_path) == "agno":
-        from .agent_agno_turn import run_agno_cli_turn
+    from .agent_agno_turn import run_agno_cli_turn
 
-        return run_agno_cli_turn(
-            ctx=ctx, router=router, state=state, console=console,
-            fallback_clients=fallback_clients, stats=stats, session_store=session_store,
-            session_id=session_id, active_workspace=active_workspace,
-            turn_input_text=turn_input_text, memprov=memprov, budget=budget,
-            guardrail=guardrail, streamer=streamer,
-        )
-    tool_turns = 0
-    cli_tool_log: list[dict] = []
-    _overflow_compress_attempted = False
-    from .tool_dedup import ToolCallDeduper as _CliDeduper
-    _cli_deduper = _CliDeduper()
-    from .voice_session import VoiceTurnCancelled
-
-    while True:
-        if streamer is not None and getattr(streamer, "cancelled", False):
-            return _TurnOutcome(kind="interrupted", tool_log=cli_tool_log)
-        # Checa ANTES de mais uma chamada LLM — consume_llm_call()/consume_tool_call()
-        # levantam BudgetExhaustedError se já esgotado, então este é o único ponto
-        # que precisa checar (nada consome budget entre uma volta e outra do while).
-        if budget is not None and budget.is_exhausted:
-            return _TurnOutcome(kind="budget_exhausted", tool_log=cli_tool_log)
-
-        # Aviso precoce de contexto cheio — antes de travar silenciosamente
-        usage = ctx.usage_pct
-        if usage >= _CTX_WARN_THRESHOLD:
-            pct = int(usage * 100)
-            console.print(
-                f"[yellow]⚠ Contexto em {pct}% do budget "
-                f"({ctx.used_tokens}/{ctx.budget} tokens). "
-                "Use [bold]/clear[/bold] se o modelo ficar lento.[/yellow]"
-            )
-        # MemoryProvider: on_turn_start antes da chamada LLM
-        if memprov is not None:
-            try:
-                memprov.on_turn_start(state.mem_turn_idx, ctx.messages)
-            except Exception:
-                pass
-
-        _native_final = False
-        try:
-            if state.native_session_ok:
-                try:
-                    _nkind, _ntext = _native_turn_interactive(
-                        ctx, router, state.client, state.active_model, console,
-                        cli_tool_log, _cli_deduper,
-                        MAX_TOOL_TURNS - tool_turns,
-                        guardrail=guardrail,
-                        streamer=streamer,
-                        budget=budget,
-                    )
-                except _NativeToolsUnsupported:
-                    state.native_session_ok = False
-                    console.print(
-                        "[dim][native→bridge] provider sem suporte a tools "
-                        "nativas — usando Tool Bridge JSON nesta sessão.[/dim]"
-                    )
-                else:
-                    if budget is not None:
-                        budget.consume_llm_call()  # client.chat_with_tools() acabou de suceder
-                    if _nkind == "guardrail_halt":
-                        return _TurnOutcome(kind="guardrail_halt", display=_ntext or "", tool_log=cli_tool_log)
-                    if _nkind == "continue":
-                        tool_turns = len(cli_tool_log)
-                        _maybe_reflect(ctx, tool_turns, budget)
-                        loop_warn, hard_stop = _detect_loop(cli_tool_log)
-                        if loop_warn:
-                            ctx.add_user(loop_warn)
-                        if hard_stop:
-                            console.print(
-                                f"[yellow]⚠ Loop detectado — '{cli_tool_log[-1]['tool']}' "
-                                f"repetiu o mesmo resultado {_LOOP_REPEAT_HARD}x seguidas. "
-                                "Turno interrompido.[/yellow]"
-                            )
-                            return _TurnOutcome(kind="loop_hard_stop", tool_log=cli_tool_log)
-                        if tool_turns >= MAX_TOOL_TURNS:
-                            console.print(
-                                f"[yellow]Limite de {MAX_TOOL_TURNS} tool calls "
-                                "atingido neste turno.[/yellow]"
-                            )
-                            return _TurnOutcome(kind="tool_limit", tool_log=cli_tool_log)
-                        continue
-                    # _nkind == "final": resposta de texto sem tools
-                    response = _ntext or ""
-                    _native_final = True
-            if not _native_final:
-                _collect_kwargs = {}
-                if streamer is not None:
-                    _collect_kwargs["streamer"] = streamer
-                response, state.client, state.active_model = _collect_with_fallback(
-                    state.client, state.active_model, ctx.get_payload(), fallback_clients, console,
-                    **_collect_kwargs,
-                )
-                if budget is not None:
-                    budget.consume_llm_call()  # cobre o path bridge — native já contou acima
-        except (OllamaError, OpenAIClientError) as exc:
-            # Context overflow: o payload não cabe na janela REAL do provider.
-            # Fallback com o MESMO payload é inútil (caso real: 62 providers
-            # tentados em sequência com 66k tokens, todos falhando). O único
-            # recovery que funciona é comprimir o contexto e re-tentar. Se o
-            # erro traz o cap real (ex.: "maximum context length is 65536"),
-            # encolhe o budget para a compressão automática voltar a disparar
-            # nos próximos turnos. Uma tentativa por turno — se comprimir não
-            # resolver, segue para a lógica de fallback normal abaixo.
-            if not _overflow_compress_attempted:
-                try:
-                    from .error_classifier import classify_api_error as _classify_ov
-                    _cls_ov = _classify_ov(exc)
-                except Exception:
-                    _cls_ov = None
-                if _cls_ov is not None and _cls_ov.should_compress:
-                    _overflow_compress_attempted = True
-                    _cap = _parse_provider_context_cap(str(exc))
-                    if _cap:
-                        try:
-                            if ctx.shrink_budget(_cap):
-                                console.print(
-                                    f"[dim]Janela real do provider: {_cap} tokens — "
-                                    "budget de contexto ajustado.[/dim]"
-                                )
-                        except Exception:
-                            pass
-                    _compressed_ov = False
-                    try:
-                        _compressed_ov = ctx.force_compress()
-                    except Exception:
-                        _compressed_ov = False
-                    if _compressed_ov:
-                        console.print(
-                            "[yellow]⚠ Payload excedeu a janela do provider — "
-                            "contexto comprimido, tentando novamente…[/yellow]"
-                        )
-                        continue
-
-            # Tenta fallback automático para erros retryáveis (429, 5xx).
-            # Avança em fallback_clients (não reinicia no item 0) para
-            # percorrer a lista quando vários providers falham em sequência.
-            _did_fallback = False
-            if fallback_clients and state.fb_idx < len(fallback_clients):
-                try:
-                    from .error_classifier import classify_api_error
-                    _cls = classify_api_error(exc)
-                    _should_fb = _cls.should_fallback
-                except Exception:
-                    _should_fb = True  # sem classifier: assume retryável
-                if _should_fb:
-                    _fb = fallback_clients[state.fb_idx]
-                    state.fb_idx += 1
-                    _fb_client, _fb_model = (
-                        (_fb[0], _fb[1]) if isinstance(_fb, (list, tuple))
-                        else (_fb, state.active_model)
-                    )
-                    console.print(
-                        f"[yellow]⚡ Provider falhou ({exc.__class__.__name__}) — "
-                        f"trocando para fallback {state.fb_idx}/{len(fallback_clients)}: "
-                        f"[bold]{_fb_model}[/bold][/yellow]"
-                    )
-                    state.client = _fb_client
-                    state.active_model = _fb_model
-                    state.native_session_ok = _client_supports_native_tools(_fb_client)
-                    _did_fallback = True
-            if not _did_fallback:
-                _err_type = "Ollama" if isinstance(exc, OllamaError) else "Provider"
-                console.print(f"\n[red]Erro do {_err_type}:[/red] {exc}")
-                if fallback_clients and state.fb_idx >= len(fallback_clients):
-                    console.print(
-                        f"[dim]Todos os {len(fallback_clients)} fallbacks foram tentados.[/dim]"
-                    )
-                stats.record_error(str(exc))
-                if ctx.messages and ctx.messages[-1]["role"] == "user":
-                    ctx.messages.pop()
-                return _TurnOutcome(kind="provider_error", display=str(exc), tool_log=cli_tool_log)
-            # Fallback ativado: re-tenta o turno com o novo client (mesma
-            # mensagem do usuário ainda no contexto). Atualiza stats/provider.
-            stats.model = state.active_model
-            _fb_provider = getattr(state.client, "_provider", None) or "openai"
-            stats.provider = _fb_provider
-            ctx._provider = _fb_provider
-            continue
-        except VoiceTurnCancelled:
-            if streamer is not None and hasattr(streamer, "cancel"):
-                streamer.cancel()
-            console.print("\n[dim][voz interrompida pelo usuário][/dim]")
-            if ctx.messages and ctx.messages[-1]["role"] == "user":
-                ctx.messages.pop()
-            return _TurnOutcome(kind="interrupted", tool_log=cli_tool_log)
-        except KeyboardInterrupt:
-            console.print("\n[dim][interrompido][/dim]")
-            if ctx.messages and ctx.messages[-1]["role"] == "user":
-                ctx.messages.pop()
-            return _TurnOutcome(kind="interrupted", tool_log=cli_tool_log)
-
-        # Resposta vazia: recovery automático (retry → compress+retry)
-        # antes de devolver o problema ao usuário.
-        if not response.strip():
-            console.print("[dim][recovery] resposta vazia — tentando recuperar...[/dim]")
-            response, diagnostico = _recover_empty_response(
-                state.client, state.active_model, ctx, console=console
-            )
-            if not response:
-                console.print(f"[yellow]{diagnostico}[/yellow]")
-                if ctx.messages and ctx.messages[-1]["role"] == "user":
-                    ctx.messages.pop()
-                return _TurnOutcome(kind="empty_response", display=diagnostico, tool_log=cli_tool_log)
-
-        ctx.add_assistant(response)
-
-        # Tenta parsear como tool action(s) — suporta batch (múltiplos JSONs por resposta).
-        # Resposta final do native NÃO é re-parseada: texto que por acaso
-        # contenha JSON não deve re-disparar tools.
-        actions = None if _native_final else _try_parse_tools_batch(response, router)
-
-        if actions is not None and tool_turns < MAX_TOOL_TURNS:
-            if streamer is not None:
-                # O texto transmitido foi uma instrução de ferramenta, não uma
-                # resposta para o usuário. Aguarde a próxima rodada após a
-                # execução para liberar o TTS.
-                _on_tool = getattr(streamer, "on_tool", None)
-                if _on_tool is not None:
-                    _on_tool(str(actions[0].get("action", "?")))
-            combined_parts: list[str] = []
-
-            # Só processa o que cabe dentro do limite de tool turns
-            pending_actions = [a for a in actions if tool_turns < MAX_TOOL_TURNS]
-            if len(actions) > len(pending_actions):
-                console.print(
-                    f"[yellow]Limite de {MAX_TOOL_TURNS} tool calls atingido "
-                    "neste turno.[/yellow]"
-                )
-
-            # Guardrail pre-call (sequencial, antes de disparar a execução —
-            # inclusive a paralela). Só ativo quando guardrail != None (/loop).
-            _to_execute = pending_actions
-            _guard_halted = False
-            if guardrail is not None:
-                _to_execute = []
-                for _a in pending_actions:
-                    _aname = _a.get("action", "?")
-                    _aargs = _a.get("args", {}) or {}
-                    _pre = guardrail.before_call(_aname, _aargs)
-                    if _pre.should_halt:
-                        ctx.add_user(_pre.message)
-                        _blocked = f"[BLOCKED] {_pre.message}"
-                        combined_parts.append(f"[Resultado de {_aname}]\n{_blocked}")
-                        cli_tool_log.append({"tool": _aname, "args_sig": _args_sig(_aargs), "result": _blocked[:300]})
-                        tool_turns += 1
-                        if _pre.action == "halt":
-                            _guard_halted = True
-                            break  # não dispara o resto do batch
-                    else:
-                        _to_execute.append(_a)
-
-            def _exec_action(action_dict: dict) -> tuple[str, str, str, "int | None"]:
-                """Executa 1 action com dedup, timeout e cronômetro.
-
-                O 4º item é `elapsed_ms` (plano 028 F3) — None quando o
-                resultado veio do dedup, porque aí não houve execução para
-                cronometrar e exibir "0ms" mentiria sobre o que aconteceu.
-                """
-                _name = action_dict.get("action", "?")
-                _args = action_dict.get("args", {}) or {}
-                _cached = _cli_deduper.check(_name, _args)
-                if _cached is not None:
-                    return _name, _cached, _args_sig(_args), None
-                _failed = False
-                _t0 = time.perf_counter()
-                try:
-                    from .tool_timeout import call_with_timeout as _call_to
-                    _result, _timed_out = _call_to(
-                        lambda: router.execute(action_dict),
-                        tool_timeout_s,
-                        _name,
-                    )
-                    if _timed_out:
-                        _failed = True
-                except (ToolError, SandboxError) as _exc:
-                    _result = f"[Erro: {_exc}]"
-                    _failed = True
-                _elapsed = int((time.perf_counter() - _t0) * 1000)
-                _cli_deduper.record(_name, _args, _result, failed=_failed)
-                return _name, _result, _args_sig(_args), _elapsed
-
-            # Um único spinner cobre o batch inteiro (serial ou paralelo) — não
-            # dá pra abrir um spinner por tool no caminho paralelo, Rich só
-            # permite um Live display ativo por vez (as threads do
-            # ThreadPoolExecutor rodam em background, só a thread principal
-            # mexe no console). Antes do F2 (plano 028) uma tool "interativa"
-            # no lote (ex.: clarify) fazia o batch inteiro pular o spinner —
-            # allowlist mantida à mão, ver _tool_exec_status acima. Agora o
-            # spinner sempre abre; a tool suspende sozinha quando chama
-            # input() (ver ui_frame.suspend()).
-            if not _to_execute:
-                _busy_label = ""
-            elif len(_to_execute) == 1:
-                _busy_label = f"[dim]executando {_to_execute[0].get('action', '?')}… (Ctrl+C interrompe)[/dim]"
-            else:
-                _names = ", ".join(a.get("action", "?") for a in _to_execute)
-                _busy_label = f"[dim]executando {len(_to_execute)} tools ({_names})… (Ctrl+C interrompe)[/dim]"
-
-            with _busy_spinner(console, _busy_label) if _busy_label else nullcontext():
-                # Execução paralela quando o modelo emitiu múltiplos tool calls de uma vez
-                if len(_to_execute) > 1:
-                    import contextvars
-                    from concurrent.futures import ThreadPoolExecutor
-                    from concurrent.futures import as_completed as _as_completed
-
-                    # ThreadPoolExecutor NÃO herda o Context da thread chamadora
-                    # por conta própria — cada worker começa com um ContextVar
-                    # limpo. Sem isto, a pilha de displays registrada em
-                    # ui_frame (o spinner acima, aberto na thread principal)
-                    # fica invisível para uma tool com input() rodando no pool:
-                    # suspend() veria a pilha vazia e não pausaria nada, trazendo
-                    # de volta o bug do "totodo" — só que agora no caminho
-                    # paralelo.
-                    #
-                    # Um `Context` NÃO pode rodar em duas threads ao mesmo tempo
-                    # (`.run()` levanta RuntimeError "already entered" — testado
-                    # na prática, não é só doc) — por isso cada submit leva o
-                    # SEU PRÓPRIO `copy_context()`, tirado na thread principal
-                    # (onde o snapshot ainda enxerga o que foi registrado) antes
-                    # do despacho, nunca um snapshot único reaproveitado entre
-                    # as tasks.
-                    ordered_results: list[tuple[str, str, str, "int | None"]] = [
-                        ("", "", "", None)
-                    ] * len(_to_execute)
-                    with ThreadPoolExecutor(max_workers=min(len(_to_execute), 8)) as _ex:
-                        _fmap = {
-                            _ex.submit(contextvars.copy_context().run, _exec_action, a): i
-                            for i, a in enumerate(_to_execute)
-                        }
-                        for _fut in _as_completed(_fmap):
-                            ordered_results[_fmap[_fut]] = _fut.result()
-                else:
-                    ordered_results = [_exec_action(a) for a in _to_execute]
-
-            for _exec_dict, (action_name, tool_result, _asig, _elapsed_ms) in zip(
-                _to_execute, ordered_results
-            ):
-                if budget is not None and not budget.is_exhausted:
-                    budget.consume_tool_call()
-                # Guardrail post-call
-                if guardrail is not None:
-                    _post = guardrail.after_call(
-                        action_name, _exec_dict.get("args", {}) or {}, tool_result,
-                        failed=tool_result.startswith("[Erro:"),
-                    )
-                    if _post.action == "warn":
-                        ctx.add_user(_post.message)
-                    elif _post.should_halt:
-                        ctx.add_user(_post.message)
-                        _guard_halted = True
-
-                # Display inteligente — filtra ruído, mostra apenas o relevante
-                display_line = _format_tool_display(action_name, tool_result)
-                try:
-                    from .ui import tool_block as _tool_block
-                    console.print(_tool_block(
-                        action_name, display_line,
-                        status=("fail" if tool_result.startswith("[Erro:") else "ok"),
-                        elapsed_ms=_elapsed_ms,
-                        result=tool_result,
-                    ))
-                except Exception:
-                    console.print(f"  [dim]→[/dim] [cyan]{action_name}[/cyan]  {display_line}")
-
-                # Comprime resultado para o contexto — reduz impacto de resultados grandes
-                ctx_result, was_compressed = _ctx_result_for_context(action_name, tool_result)
-
-                combined_parts.append(f"[Resultado de {action_name}]\n{ctx_result}")
-                cli_tool_log.append({"tool": action_name, "args_sig": _asig, "result": tool_result[:300]})
-                tool_turns += 1
-
-            if combined_parts:
-                console.print()
-                ctx.add_user("\n\n".join(combined_parts))
-
-            if _guard_halted:
-                return _TurnOutcome(kind="guardrail_halt", tool_log=cli_tool_log)
-
-            _maybe_reflect(ctx, tool_turns, budget)
-            # Detecção de loop após cada batch de tool calls (CLI path)
-            loop_warn, hard_stop = _detect_loop(cli_tool_log)
-            if loop_warn:
-                ctx.add_user(loop_warn)
-            if hard_stop:
-                console.print(
-                    f"[yellow]⚠ Loop detectado — '{cli_tool_log[-1]['tool']}' "
-                    f"repetiu o mesmo resultado {_LOOP_REPEAT_HARD}x seguidas. "
-                    "Turno interrompido.[/yellow]"
-                )
-                return _TurnOutcome(kind="loop_hard_stop", tool_log=cli_tool_log)
-            continue
-
-        if tool_turns >= MAX_TOOL_TURNS:
-            console.print(
-                f"[yellow]Limite de {MAX_TOOL_TURNS} tool calls atingido "
-                "neste turno.[/yellow]"
-            )
-
-        # Resposta final em texto — extrai se o modelo usou JSON de conversa
-        display = _extract_text_from_pseudo_json(response) or response
-
-        # Wave 1 — capture real token usage from the client (provider-agnostic).
-        # `last_usage` is populated by openai_client / anthropic_client; if the
-        # provider doesn't surface usage (e.g. Ollama local, some compat
-        # backends), record_turn_usage gets {} and is a no-op.
-        _turn_usage: dict = {}
-        _turn_cost_line: str = ""
-        try:
-            _cost_before = stats.cost_usd_total
-            _raw_usage = getattr(state.client, "last_usage", None) or {}
-            _turn_usage = stats.record_turn_usage(_raw_usage)
-            if _turn_usage and (_turn_usage.get("total_tokens", 0) > 0):
-                _turn_cost_line = _linha_de_custo(_turn_usage, stats.cost_usd_total)
-                if budget is not None and not budget.is_exhausted:
-                    # A chamada em si já foi contada em budget.consume_llm_call()
-                    # (native/bridge, acima) — aqui só soma o custo real, que só
-                    # fica disponível depois que record_turn_usage roda.
-                    budget.consume_cost(max(0.0, stats.cost_usd_total - _cost_before))
-        except Exception:
-            pass  # never block the chat on a cost-display failure
-
-        _fecha_turno(
-            ctx=ctx, router=router, state=state, stats=stats, session_store=session_store,
-            session_id=session_id, active_workspace=active_workspace, turn_input_text=turn_input_text,
-            memprov=memprov, streamer=streamer, display=display, tool_log=cli_tool_log,
-        )
-        return _TurnOutcome(kind="final", display=display, tool_log=cli_tool_log, turn_cost_line=_turn_cost_line)
+    return run_agno_cli_turn(
+        ctx=ctx, router=router, state=state, console=console,
+        fallback_clients=fallback_clients, stats=stats, session_store=session_store,
+        session_id=session_id, active_workspace=active_workspace,
+        turn_input_text=turn_input_text, memprov=memprov, budget=budget,
+        guardrail=guardrail, streamer=streamer,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2649,27 +1583,6 @@ def _handle_loop_skill_cmd(
     )
 
 
-def _resolve_cli_runtime_adapter(config_path: Any = None) -> str:
-    """Lê `runtime.cli_default_adapter` do config carregado pela CLI (sprint 37).
-
-    Chave própria da CLI, com default `"agno"`; `bauer_native` existe só para
-    voltar atrás, até o motor nativo ser removido. ``config_path`` é o
-    `--config` da sessão.
-
-    Relido A CADA TURNO, não cacheado na entrada da sessão: o operador pode
-    editar `config.yaml` no meio do mesmo processo REPL (mesmo padrão que
-    `rebuild_client_fn` já usa neste arquivo para live model switch). Sem
-    config legível ou chave ausente, devolve "" — o chamador trata isso como
-    `bauer_native`, nunca quebra o turno por causa de uma leitura de config.
-    """
-    try:
-        from .config_loader import load_config
-        cfg = load_config(config_path) if config_path is not None else load_config()
-        return str(getattr(cfg.runtime, "cli_default_adapter", "") or "").strip().lower()
-    except Exception:  # noqa: BLE001 — config é best-effort; turno segue de qualquer jeito
-        return ""
-
-
 def run_agent_session(
     client: OllamaClient,
     model_name: str,
@@ -2740,12 +1653,7 @@ def run_agent_session(
     global MAX_TOOL_TURNS
     MAX_TOOL_TURNS = _resolve_max_tool_turns(config_path)
 
-    if _resolve_cli_runtime_adapter(config_path) == "agno":
-        from .runtime_capability import modo_do_motor_agno
-
-        system_prompt = _build_system_prompt(router, tool_mode=modo_do_motor_agno())
-    else:
-        system_prompt = _build_system_prompt(router, client=client)
+    system_prompt = _build_system_prompt(router)
     if learning_hints:
         system_prompt += f"\n\n# Aprendizados desta sessão\n{learning_hints}"
     # Determina provider a partir do client — usado no painel E no context budget.
@@ -3054,10 +1962,6 @@ def run_agent_session(
             console.print(f"[dim](autocomplete indisponível: {_pt_exc})[/dim]")
             _pt_session = None  # terminal incompatível — usa fallback
 
-    # Native tool calling no chat interativo (antes só o run_one_turn usava).
-    # Flag de sessão: 1º HTTP 400/404/405/422/501 em tools= → downgrade
-    # definitivo para o bridge JSON pelo resto da sessão.
-    _native_session_ok = _client_supports_native_tools(client)
     # Índice do próximo fallback a tentar — avança a cada falha, não reinicia
     # no primeiro item (senão ficaria preso no mesmo provider quebrado).
     _fb_idx = 0
@@ -3456,7 +2360,6 @@ def run_agent_session(
             _loop_state = _TurnState(
                 client=client,
                 active_model=model_name,
-                native_session_ok=_native_session_ok,
                 fb_idx=_fb_idx,
                 mem_turn_idx=_mem_turn_idx,
                 config_path=config_path, kernel=kernel,
@@ -3478,7 +2381,6 @@ def run_agent_session(
                 bus=getattr(kernel, "bus", None),
             )
             client, model_name = _loop_state.client, _loop_state.active_model
-            _native_session_ok = _loop_state.native_session_ok
             _fb_idx = _loop_state.fb_idx
             _mem_turn_idx = _loop_state.mem_turn_idx
             continue
@@ -3507,7 +2409,6 @@ def run_agent_session(
                     _ls_task = _ls_skill.render_task(_ls_re)
                     _ls_state = _TurnState(
                         client=client, active_model=model_name,
-                        native_session_ok=_native_session_ok,
                         fb_idx=_fb_idx, mem_turn_idx=_mem_turn_idx,
                         config_path=config_path, kernel=kernel,
                     )
@@ -3528,7 +2429,6 @@ def run_agent_session(
                         bus=getattr(kernel, "bus", None),
                     )
                     client, model_name = _ls_state.client, _ls_state.active_model
-                    _native_session_ok = _ls_state.native_session_ok
                     _fb_idx = _ls_state.fb_idx
                     _mem_turn_idx = _ls_state.mem_turn_idx
                     continue
@@ -3538,7 +2438,7 @@ def run_agent_session(
             ("/loop-skill ", "/loop-skills ")
         ):
             _ls_state2 = _TurnState(
-                client=client, active_model=model_name, native_session_ok=_native_session_ok,
+                client=client, active_model=model_name,
                 fb_idx=_fb_idx, mem_turn_idx=_mem_turn_idx,
                 config_path=config_path, kernel=kernel,
             )
@@ -3549,7 +2449,6 @@ def run_agent_session(
                 active_workspace=active_workspace, memprov=_memprov,
             )
             client, model_name = _ls_state2.client, _ls_state2.active_model
-            _native_session_ok = _ls_state2.native_session_ok
             _fb_idx = _ls_state2.fb_idx
             _mem_turn_idx = _ls_state2.mem_turn_idx
             continue
@@ -3784,7 +2683,6 @@ def run_agent_session(
         _state = _TurnState(
             client=_turn_client,
             active_model=active_model,
-            native_session_ok=_native_session_ok,
             fb_idx=_fb_idx,
             mem_turn_idx=_mem_turn_idx,
             config_path=config_path, kernel=kernel,
@@ -3920,7 +2818,7 @@ def run_agent_session(
                 _kout = kernel.execute(_KReq(
                     task=user_input, session_id=session_id or "",
                     agent_id="cli.agent", input={"endpoint": "cli.agent"},
-                    runtime_adapter=_resolve_cli_runtime_adapter(config_path) or "bauer_native",
+                    runtime_adapter="agno",
                 ), executor=_turn_executor)
             outcome = _captured.get("outcome")
             if outcome is None:
@@ -3960,10 +2858,6 @@ def run_agent_session(
             client = _state.client
             active_model = _state.active_model
             _modelo_do_turno = _state.active_model
-            # Downgrade native→bridge só é adotado na sessão quando o turno
-            # rodou no client da sessão — um provider roteado sem tools nativas
-            # não deve rebaixar o provider principal.
-            _native_session_ok = _state.native_session_ok
         _fb_idx = _state.fb_idx
         _mem_turn_idx = _state.mem_turn_idx
 
@@ -4024,7 +2918,7 @@ def run_agent_session(
         if _cp is not None and _cp[0] == "develop":
             _cp_state = _TurnState(
                 client=client, active_model=model_name,
-                native_session_ok=_native_session_ok, fb_idx=_fb_idx,
+                fb_idx=_fb_idx,
                 mem_turn_idx=_mem_turn_idx,
                 config_path=config_path, kernel=kernel,
             )
@@ -4036,6 +2930,5 @@ def run_agent_session(
                 bus=getattr(kernel, "bus", None),
             )
             client, model_name = _cp_state.client, _cp_state.active_model
-            _native_session_ok = _cp_state.native_session_ok
             _fb_idx = _cp_state.fb_idx
             _mem_turn_idx = _cp_state.mem_turn_idx

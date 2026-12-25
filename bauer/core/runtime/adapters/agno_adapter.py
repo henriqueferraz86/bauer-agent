@@ -894,7 +894,7 @@ class AgnoRuntimeAdapter:
         self._report_run_cost(SimpleNamespace(metrics=metrics), {"agent_spec": spec})
 
     def _report_run_cost(self, event: Any, request: dict[str, Any]) -> None:
-        """Feed Agno's RunMetrics to the active cost_sink, same accounting as bauer_native.
+        """Feed Agno's RunMetrics to the active cost_sink, same accounting as the clients.
 
         Field names differ between the two: Agno's RunMetrics uses
         cache_read_tokens/cache_write_tokens, while normalize_usage expects

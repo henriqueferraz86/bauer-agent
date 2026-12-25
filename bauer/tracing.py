@@ -7,7 +7,7 @@ Uso típico::
 
     from bauer.tracing import get_tracer
     tracer = get_tracer(cfg)
-    trace = tracer.trace("run_one_turn", session_id=session_id)
+    trace = tracer.trace("turno", session_id=session_id)
     with trace.span("tool:web_search", input={"q": query}) as span:
         result = router.execute(action)
         span.end(output=result[:200])

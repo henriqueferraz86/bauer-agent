@@ -13,8 +13,10 @@ from bauer.tool_router import ToolRouter
 from bauer.tools.base import ToolError
 from tests._deadlines import ANTI_HANG  # noqa: E402
 
+from tests.turnos import como_rodada
 
-@pytest.mark.parametrize('mode', ['bauer_native', 'agno'])
+
+@pytest.mark.parametrize("mode", ["agno"])
 @pytest.mark.parametrize('transport', ['chat', 'stream'])
 @pytest.mark.parametrize('governed', [False, True])
 def test_web_chat_asks_then_learns_only_explicit_session_approval(tmp_path, monkeypatch, mode, transport, governed):
@@ -79,7 +81,7 @@ def test_web_chat_asks_then_learns_only_explicit_session_approval(tmp_path, monk
         return {'status': 'completed', 'output': 'Resposta vaga do modelo',
                 'metadata': {'tools': [{'tool_name': 'run_command', 'result': result}]}}
 
-    monkeypatch.setattr('bauer.agent.run_one_turn', native_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(native_turn))
     monkeypatch.setattr(AgnoRuntimeAdapter, 'run_agent', agno_turn)
     app = create_app(model_name='controlled', applied_context=4096, client=object(), router=router,
                      system_prompt='test', sessions_dir=tmp_path / 'sessions', config_path=config,
@@ -158,7 +160,7 @@ def test_shell_flag_builds_the_actual_terminal(tmp_path):
     assert runner.safe_mode is True
 
 
-@pytest.mark.parametrize('mode', ['bauer_native', 'agno'])
+@pytest.mark.parametrize("mode", ["agno"])
 def test_stream_timeout_does_not_make_hidden_worker_question_approvable(tmp_path, monkeypatch, mode):
     from threading import Event
 
@@ -201,7 +203,7 @@ def test_stream_timeout_does_not_make_hidden_worker_question_approvable(tmp_path
             'tools': [{'tool_name': 'run_command', 'result': result}] if len(invocations) == 1 else [],
         }}
 
-    monkeypatch.setattr('bauer.agent.run_one_turn', native_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(native_turn))
     monkeypatch.setattr(AgnoRuntimeAdapter, 'run_agent', agno_turn)
     app = create_app(model_name='controlled', applied_context=4096, client=object(), router=router,
                      system_prompt='test', sessions_dir=tmp_path / 'sessions', config_path=config,
@@ -225,7 +227,7 @@ def test_stream_timeout_does_not_make_hidden_worker_question_approvable(tmp_path
     assert 'hidden-customtool' not in runner._runtime_allowed
 
 
-@pytest.mark.parametrize('mode', ['bauer_native', 'agno'])
+@pytest.mark.parametrize("mode", ["agno"])
 def test_kernel_rejection_does_not_present_an_undelivered_shell_question(tmp_path, monkeypatch, mode):
     from bauer.agno_runtime.evaluator import Evaluator, Verdict
 
@@ -256,7 +258,7 @@ def test_kernel_rejection_does_not_present_an_undelivered_shell_question(tmp_pat
     def agno_turn(adapter, request):
         return {'status': 'completed', 'output': controlled_result(adapter._build_tool_router()), 'metadata': {'tools': []}}
 
-    monkeypatch.setattr('bauer.agent.run_one_turn', native_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(native_turn))
     monkeypatch.setattr(AgnoRuntimeAdapter, 'run_agent', agno_turn)
     app = create_app(model_name='controlled', applied_context=4096, client=object(), router=router,
                      system_prompt='test', sessions_dir=tmp_path / 'sessions', config_path=config,

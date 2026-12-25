@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import threading
+import pytest
 import time
 from pathlib import Path
 
-import pytest
 
 from bauer.channel_base import (
     AgentBackend,
@@ -15,6 +14,10 @@ from bauer.channel_base import (
     RateLimiter,
     chunk_text,
 )
+
+from tests.turnos import como_rodada
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 class _EchoClient:
@@ -556,7 +559,6 @@ class TestTurnTimeout:
     """Confiabilidade estilo Hermes: turno travado vira resposta, não typing eterno."""
 
     def test_turno_travado_responde_rapido(self, tmp_path, monkeypatch, limite):
-        import bauer.agent
         import bauer.channel_base as cb
 
         monkeypatch.setattr(cb, "_TURN_TIMEOUT_SECONDS", 0.4)
@@ -565,7 +567,7 @@ class TestTurnTimeout:
             time.sleep(3.0)  # simula LLM travado sem timeout
             return "tarde demais", []
 
-        monkeypatch.setattr(bauer.agent, "run_one_turn", _hang)
+        monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(_hang))
         backend = _make_backend(tmp_path)
 
         t0 = time.monotonic()

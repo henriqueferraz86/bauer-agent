@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from bauer.core.runtime.autonomy import BudgetManager
 from tests.test_chat_project_context import chat_projects  # noqa: F401
 
+from tests.turnos import como_rodada
+
 
 def test_settings_limit_unblocks_cached_kernel_without_clearing_previous_spend(chat_projects, tmp_path, monkeypatch):
     build, _, _ = chat_projects
@@ -19,7 +21,7 @@ def test_settings_limit_unblocks_cached_kernel_without_clearing_previous_spend(c
         ctx.add_assistant("Execução autorizada pelo novo limite")
         return "Execução autorizada pelo novo limite", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn", controlled_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", como_rodada(controlled_turn))
     with TestClient(app) as client:
         denied = client.post("/chat", json={"message": "continue"})
         assert denied.status_code == 403
@@ -38,7 +40,7 @@ def test_settings_limit_unblocks_cached_kernel_without_clearing_previous_spend(c
 
 def test_zero_daily_limit_blocks_pristine_kernel_without_spending_or_reserving(chat_projects, tmp_path, monkeypatch):
     build, _, _ = chat_projects
-    monkeypatch.setattr("bauer.agent.run_one_turn", lambda *a, **k: pytest.fail("LLM invoked"))
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", lambda *a, **k: pytest.fail("LLM invoked"))
     with TestClient(build(governed=True)) as client:
         assert client.put("/api/obs/budget", json={"daily_budget_usd": 0}).status_code == 200
         response = client.post("/chat", json={"message": "continue"})

@@ -22,7 +22,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bauer.agent import _client_supports_native_tools, _is_native_unsupported_error
 from bauer.model_registry import (
     _PACKAGED_MODELS,
     auto_detect_from_ollama,
@@ -164,38 +163,7 @@ def test_chat_with_tools_aplica_num_ctx():
     assert post.call_args.kwargs["json"]["options"] == {"num_ctx": 32768}
 
 
-def test_chat_with_tools_400_sinaliza_downgrade_para_bridge():
-    """Modelo sem capability "tools" → 400 → o agent cai no Tool Bridge.
-
-    A mensagem PRECISA conter "HTTP 400": é isso que
-    _is_native_unsupported_error procura para decidir o downgrade.
-    """
-    with patch("httpx.post", return_value=_resp(400, text="does not support tools")):
-        with pytest.raises(OllamaError) as exc:
-            _client().chat_with_tools("bge-m3", [], tools=[])
-    assert "HTTP 400" in str(exc.value)
-    assert _is_native_unsupported_error(exc.value) is True
-
-
-def test_chat_with_tools_500_nao_derruba_para_bridge():
-    """5xx é transiente — retry em native, não downgrade permanente."""
-    with patch("httpx.post", return_value=_resp(500, text="boom")):
-        with pytest.raises(OllamaError) as exc:
-            _client().chat_with_tools("m", [], tools=[])
-    assert _is_native_unsupported_error(exc.value) is False
-
-
 # ─── gate do agent ───────────────────────────────────────────────────────────
-
-
-def test_agent_liga_native_para_ollama():
-    """O bug: era `isinstance(client, OpenAIClient)` → ollama sempre no bridge."""
-    assert _client_supports_native_tools(_client()) is True
-
-
-def test_agent_nao_liga_native_para_mock():
-    """MagicMock responde True a qualquer getattr — o gate checa a classe."""
-    assert _client_supports_native_tools(MagicMock()) is False
 
 
 # ─── capabilities do /api/show ───────────────────────────────────────────────
@@ -239,117 +207,39 @@ def test_auto_detect_deriva_supports_tools_das_capabilities():
 # ─── system prompt tem que combinar com o que o runtime faz ──────────────────
 
 
-def test_system_prompt_deriva_o_modo_do_client():
-    """O default era o literal "bridge" e 5 dos 7 call sites não passavam nada.
-
-    Resultado: o prompt mandava "responda SOMENTE com o JSON {...}" enquanto o
-    cliente executava tool calling NATIVO. Conflito direto — medido no Beelink,
-    o `bauer run` terminava com 0 tools. Para provider cloud (sempre native)
-    isso valia desde sempre.
-    """
+def test_system_prompt_nao_manda_responder_com_json():
+    """O prompt já mandou "responda SOMENTE com o JSON" com tool calling nativo
+    ligado; medido no Beelink, o `bauer run` terminava com 0 tools."""
     from bauer.agent import _build_system_prompt
     from bauer.tool_router import ToolRouter
 
-    router = ToolRouter(workspace="x", web_enabled=True)
+    prompt = _build_system_prompt(ToolRouter(workspace="x", web_enabled=True))
 
-    derivado = _build_system_prompt(router, client=_client())
-    assert "SOMENTE com o JSON" not in derivado
-    assert "function calling nativo" in derivado
-
-    # sem client e sem tool_mode → "bridge", comportamento antigo preservado
-    antigo = _build_system_prompt(router)
-    assert "SOMENTE com o JSON" in antigo
-
-    # explícito continua vencendo a derivação
-    assert _build_system_prompt(router, "bridge", client=_client()) == antigo
-
-
-def test_call_sites_do_system_prompt_nao_ficam_no_default():
-    """Guarda a classe inteira do bug, não só o call site que eu achei.
-
-    Todo `_build_system_prompt(...)` no pacote precisa dizer o modo — via
-    `client=` (deriva) ou `tool_mode=` (explícito). Um call site novo que
-    esqueça volta a mandar instrução de bridge com execução native.
-    """
-    import re
-    from pathlib import Path
-
-    raiz = Path(__file__).parent.parent / "bauer"
-    omissos: list[str] = []
-    for py in raiz.rglob("*.py"):
-        for n, linha in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
-            if "_build_system_prompt(" not in linha or "def _build_system_prompt" in linha:
-                continue
-            if not re.search(r"client=|tool_mode=", linha):
-                omissos.append(f"{py.relative_to(raiz)}:{n}")
-
-    assert not omissos, (
-        "call sites sem modo declarado (passe client= ou tool_mode=): "
-        + ", ".join(omissos)
-    )
+    assert "SOMENTE com o JSON" not in prompt
+    assert "function calling nativo" in prompt
 
 
 # ─── resposta vazia no caminho native ────────────────────────────────────────
 
 
-def test_native_nao_devolve_conteudo_vazio_para_o_contexto():
-    """Turno assistant em branco no histórico só atrapalha a retentativa."""
-    from bauer.agent import _run_native_tool_turn
-
-    class _Ctx:
-        def __init__(self):
-            self.messages = []
-            self.assistants = []
-
-        def get_payload(self):
-            return []
-
-        def add_assistant(self, txt):
-            self.assistants.append(txt)
-
-        def add_user(self, txt):
-            pass
-
-    client = MagicMock()
-    client.chat_with_tools.return_value = {"content": "", "tool_calls": []}
-    router = MagicMock()
-    router.get_tool_schemas.return_value = []
-
-    ctx = _Ctx()
-    out = _run_native_tool_turn(ctx, router, client, "m", [])
-
-    assert out == ""
-    assert ctx.assistants == [], "conteúdo vazio não pode entrar no contexto"
-
-
 # ─── system prompt no modo native ────────────────────────────────────────────
 
 
-def test_native_nao_duplica_a_assinatura_das_tools_no_system_prompt():
+def test_system_prompt_nao_duplica_a_assinatura_das_tools():
     """O `tools=` da API já carrega nome, descrição e schema de cada tool.
 
-    Medido no Beelink com 83 tools: inlinar tudo no system prompt punha o
-    prompt em ~19.9k tokens contra ~13.6k só dos schemas. Antes isso nunca
-    doía com modelo local (Ollama jamais entrava no caminho native).
+    Medido no Beelink com 83 tools: inlinar tudo punha o prompt em ~19.9k
+    tokens contra ~13.6k só dos schemas.
     """
     from bauer.agent import _build_system_prompt
     from bauer.tool_router import ToolRouter
 
     router = ToolRouter(workspace="x", web_enabled=True)
-    native = _build_system_prompt(router, tool_mode="native")
-    bridge = _build_system_prompt(router, tool_mode="bridge")
+    prompt = _build_system_prompt(router)
 
-    assert len(native) < len(bridge) / 2, "modo native ainda repete os schemas"
     # os NOMES continuam, como índice barato
-    assert "write_file" in native and "run_command" in native
-
-    # A listagem "nome(args) — descrição", uma linha por tool, é o que sai. Checa
-    # pela DESCRIÇÃO (que só existe naquele bloco), não pela assinatura — o
-    # prompt native cita `write_file(path, content)` de propósito, num exemplo
-    # de precedência ação-vence-explicação.
-    desc = router.tool_info("write_file")["description"]
-    assert desc in bridge
-    assert desc not in native
+    assert "write_file" in prompt and "run_command" in prompt
+    assert router.tool_info("write_file")["description"] not in prompt
 
 
 # ─── teto de RAM x modelo na GPU ─────────────────────────────────────────────

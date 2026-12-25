@@ -39,6 +39,16 @@ _VOLATILE = frozenset({
 _REPLAYABLE_EFFECTS = frozenset({"web_fetch", "execute_code"})
 
 
+def parada_por_repeticao(texto: str) -> str:
+    """O motivo, se a proteção encerrou o turno; vazio se a resposta é do modelo.
+
+    ``explain_stop`` põe o motivo no fim da resposta. Quem repete turnos
+    (``/loop``) precisa disto: sem distinguir, abriria outra rodada para sempre.
+    """
+    fim = texto.strip().rpartition("\n\n")[2]
+    return fim if fim == LOOP_STOPPED or fim.startswith("[SYSTEM HALT]") else ""
+
+
 class _RunState:
     def __init__(self, bus: Any, run_id: str) -> None:
         self.guardrail = ToolCallGuardrailController(bus=bus, run_id=run_id)

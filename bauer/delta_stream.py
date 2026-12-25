@@ -1,9 +1,9 @@
 """Delta sink — streaming de progresso do agent loop para os canais.
 
-O agent loop é sync e profundo (run_one_turn → _collect_response /
+O agent loop é sync e profundo (run_agno_round → _collect_response /
 _run_native_tool_turn). Em vez de passar callback por toda a cadeia, um
 ContextVar carrega o sink da thread do turno; o gateway o instala antes de
-chamar run_one_turn e remove no fim.
+chamar run_agno_round e remove no fim.
 
 Protocolo do sink (todos os métodos opcionais):
   - ``on_delta(chunk: str)`` — token de texto (modo Tool Bridge / stream)

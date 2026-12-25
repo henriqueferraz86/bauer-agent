@@ -96,7 +96,6 @@ def environment(tmp_path, monkeypatch, request):
         api_key="", rate_limit_requests=0,
     )
     control = TestClient(app)
-    assert control.post("/api/runtime/mode", json={"runtime_mode": "agno"}).status_code == 200
     return app, control, workspace, ApprovalManager(root=tmp_path / "runtime"), RunManager(root=tmp_path / "runtime")
 
 

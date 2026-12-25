@@ -44,8 +44,8 @@ def app(tmp_path: Path):
 
     model_client = MagicMock()
     model_client.chat_stream.return_value = iter(["ok"])
-    with patch("bauer.agent.run_one_turn", return_value=("ok", [])) as turn, \
-         patch("bauer.agent.run_one_turn_with_fallback", return_value=("ok", [])):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("ok", [])) as turn, \
+         patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("ok", [])):
         application = create_app(
             model_name="test-model", applied_context=4096,
             router=ToolRouter(workspace=tmp_path), client=model_client,

@@ -888,7 +888,7 @@ def test_server_delete_session_success(tmp_path):
     client = TestClient(app, raise_server_exceptions=True)
 
     # Criar sessão via chat
-    with patch("bauer.agent.run_one_turn", return_value=("resposta ok", [])):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=("resposta ok", [])):
         resp = client.post("/chat", json={"message": "oi", "session_id": "test-sid-123"})
 
     # Deletar sessão

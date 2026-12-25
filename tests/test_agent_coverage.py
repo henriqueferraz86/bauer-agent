@@ -2,134 +2,28 @@
 
 from __future__ import annotations
 
+import pytest
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
-import pytest
 
 from bauer.agent import (
     _build_system_prompt,
     _collect_response,
-    _extract_text_from_pseudo_json,
     _handle_spec_cmd,
     _run_orchestrator_inline,
     _specs_section,
-    _try_parse_tool,
     run_agent_session,
-    run_one_turn,
 )
-from bauer.tool_router import ToolError, ToolRouter
+from bauer.tool_router import ToolRouter
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 # ─── _extract_text_from_pseudo_json ──────────────────────────────────────────
 
-class TestExtractTextFromPseudoJson:
-    def test_returns_none_for_plain_text(self):
-        assert _extract_text_from_pseudo_json("Hello world") is None
-
-    def test_extracts_conteudo(self):
-        obj = {"action": "resposta", "args": {"conteudo": "Olá!"}}
-        result = _extract_text_from_pseudo_json(json.dumps(obj))
-        assert result == "Olá!"
-
-    def test_extracts_content(self):
-        obj = {"action": "text", "args": {"content": "Hi there"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "Hi there"
-
-    def test_extracts_text(self):
-        obj = {"action": "text", "args": {"text": "My answer"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "My answer"
-
-    def test_extracts_resposta(self):
-        obj = {"action": "resposta", "args": {"resposta": "Resposta aqui"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "Resposta aqui"
-
-    def test_extracts_message(self):
-        obj = {"action": "msg", "args": {"message": "Hello"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "Hello"
-
-    def test_extracts_mensagem(self):
-        obj = {"action": "msg", "args": {"mensagem": "Oi"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "Oi"
-
-    def test_extracts_response(self):
-        obj = {"action": "r", "args": {"response": "Done"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) == "Done"
-
-    def test_returns_none_for_list_json(self):
-        assert _extract_text_from_pseudo_json("[1, 2, 3]") is None
-
-    def test_returns_none_for_no_known_key(self):
-        obj = {"action": "x", "args": {"unknown_key": "val"}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) is None
-
-    def test_returns_none_for_empty_args(self):
-        obj = {"action": "x", "args": {}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) is None
-
-    def test_handles_whitespace(self):
-        obj = {"action": "t", "args": {"conteudo": "ok"}}
-        assert _extract_text_from_pseudo_json("  " + json.dumps(obj) + "  ") == "ok"
-
-    def test_returns_none_if_args_value_not_string(self):
-        obj = {"action": "t", "args": {"conteudo": 42}}
-        assert _extract_text_from_pseudo_json(json.dumps(obj)) is None
-
-
 # ─── _try_parse_tool ─────────────────────────────────────────────────────────
-
-class TestTryParseTool:
-    def _make_router(self, tmp_path: Path) -> ToolRouter:
-        return ToolRouter(workspace=tmp_path)
-
-    def test_returns_none_for_plain_text(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        assert _try_parse_tool("Just a normal answer", router) is None
-
-    def test_parses_valid_json_tool(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        obj = {"action": "list_dir", "args": {"path": "."}}
-        result = _try_parse_tool(json.dumps(obj), router)
-        assert result is not None
-        assert result["action"] == "list_dir"
-
-    def test_parses_markdown_code_block(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        response = '```json\n{"action": "list_dir", "args": {"path": "."}}\n```'
-        result = _try_parse_tool(response, router)
-        assert result is not None
-        assert result["action"] == "list_dir"
-
-    def test_returns_none_for_unknown_action(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        obj = {"action": "nonexistent_tool", "args": {}}
-        assert _try_parse_tool(json.dumps(obj), router) is None
-
-    def test_parses_json_at_start_of_response(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        obj = {"action": "list_dir", "args": {"path": "."}}
-        # JSON + trailing text
-        response = json.dumps(obj) + "\n\nSome extra text after"
-        result = _try_parse_tool(response, router)
-        assert result is not None
-        assert result["action"] == "list_dir"
-
-    def test_returns_none_for_invalid_json(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        assert _try_parse_tool("{bad json", router) is None
-
-    def test_returns_none_for_empty_string(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        assert _try_parse_tool("", router) is None
-
-    def test_parses_read_file_action(self, tmp_path: Path):
-        router = self._make_router(tmp_path)
-        obj = {"action": "read_file", "args": {"path": "README.md"}}
-        result = _try_parse_tool(json.dumps(obj), router)
-        assert result is not None
-        assert result["action"] == "read_file"
-
 
 # ─── _specs_section ──────────────────────────────────────────────────────────
 
@@ -191,12 +85,6 @@ class TestBuildSystemPrompt:
         result = _build_system_prompt(router)
         assert "2026" in result  # current year
 
-    def test_contains_json_example(self, tmp_path: Path):
-        router = ToolRouter(workspace=tmp_path)
-        result = _build_system_prompt(router)
-        assert '"action"' in result
-
-
 # ─── _collect_response ───────────────────────────────────────────────────────
 
 class TestCollectResponse:
@@ -214,59 +102,6 @@ class TestCollectResponse:
 
 
 # ─── run_one_turn ────────────────────────────────────────────────────────────
-
-class TestRunOneTurn:
-    def _make_ctx(self, applied_context: int = 4096, system_prompt: str = "test"):
-        from bauer.context_manager import ContextManager
-        ctx = ContextManager(applied_context=applied_context, system_prompt=system_prompt)
-        return ctx
-
-    def test_returns_text_response(self, tmp_path: Path):
-        ctx = self._make_ctx()
-        ctx.add_user("oi")
-
-        mock_client = MagicMock()
-        mock_client.chat_stream.return_value = iter(["Olá!"])
-        router = ToolRouter(workspace=tmp_path)
-
-        response, tool_log = run_one_turn(ctx, router, mock_client, "phi4-mini")
-        assert response == "Olá!"
-        assert tool_log == []
-
-    def test_executes_tool_call_then_final_response(self, tmp_path: Path):
-        ctx = self._make_ctx()
-        ctx.add_user("liste arquivos")
-
-        mock_client = MagicMock()
-        # First response = tool call JSON, second = final text
-        list_dir_json = json.dumps({"action": "list_dir", "args": {"path": "."}})
-        mock_client.chat_stream.side_effect = [
-            iter([list_dir_json]),
-            iter(["Aqui estão os arquivos."]),
-        ]
-        router = ToolRouter(workspace=tmp_path)
-
-        response, tool_log = run_one_turn(ctx, router, mock_client, "phi4-mini")
-        assert "arquivos" in response.lower() or response  # final text response
-        assert len(tool_log) >= 1
-        assert tool_log[0]["tool"] == "list_dir"
-
-    def test_handles_tool_error_gracefully(self, tmp_path: Path):
-        ctx = self._make_ctx()
-        ctx.add_user("leia arquivo")
-
-        mock_client = MagicMock()
-        read_json = json.dumps({"action": "read_file", "args": {"path": "nonexistent.txt"}})
-        mock_client.chat_stream.side_effect = [
-            iter([read_json]),
-            iter(["Não encontrei o arquivo."]),
-        ]
-        router = ToolRouter(workspace=tmp_path)
-
-        # Should not raise, just return error info in tool_log
-        response, tool_log = run_one_turn(ctx, router, mock_client, "phi4-mini")
-        assert isinstance(response, str)
-
 
 # ─── _handle_spec_cmd ────────────────────────────────────────────────────────
 
@@ -496,7 +331,6 @@ class TestRunOrchestratorInline:
         assert result == "final"
 
     def test_handles_synthesis_error(self):
-        from bauer.orchestrator import StepResult
         console = MagicMock()
         orch = self._make_orchestrator()
         orch.synthesize.side_effect = RuntimeError("synthesis failed")
@@ -736,7 +570,7 @@ class TestRunAgentSession:
         console.print.assert_called()
 
     def test_with_model_router_direct_route(self, tmp_path: Path):
-        from bauer.model_router import ModelRouter, Route, RouteKind, RouterConfig
+        from bauer.model_router import ModelRouter, RouterConfig
         router_config = RouterConfig(enabled=True)
         mock_model_router = MagicMock(spec=ModelRouter)
         mock_model_router.config = router_config

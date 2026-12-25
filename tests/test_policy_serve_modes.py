@@ -15,6 +15,8 @@ from tests._deadlines import ANTI_HANG
 from bauer.core.events import EventBus
 from bauer.tool_router import ToolRouter, reset_runtime_ids, set_runtime_ids
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 @pytest.fixture(autouse=True)
 def _runtime_ids():

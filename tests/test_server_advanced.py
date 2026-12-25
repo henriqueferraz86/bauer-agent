@@ -325,9 +325,8 @@ class TestExceptionDetailHidden:
     """SEC-01: detail=str(exc) não deve vazar para clientes HTTP."""
 
     def test_chat_500_hides_exception_detail(self, tmp_path):
-        from unittest.mock import patch
 
-        with patch("bauer.agent.run_one_turn", side_effect=RuntimeError("path=/home/user/.bauer/auth.json token=sk-abc123")):
+        with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=RuntimeError("path=/home/user/.bauer/auth.json token=sk-abc123")):
             app = _make_app(tmp_path)
             client = _client(app)
             resp = client.post(
@@ -342,9 +341,8 @@ class TestExceptionDetailHidden:
         assert "logs" in resp.json()["detail"].lower()
 
     def test_v1_completions_500_hides_exception_detail(self, tmp_path):
-        from unittest.mock import patch
 
-        with patch("bauer.agent.run_one_turn", side_effect=ValueError("internal api key sk-secret")):
+        with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=ValueError("internal api key sk-secret")):
             app = _make_app(tmp_path)
             client = _client(app)
             resp = client.post(

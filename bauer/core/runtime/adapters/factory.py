@@ -9,13 +9,11 @@ from typing import Any
 
 from .base import RuntimeAdapter, RuntimeAdapterError
 from .agno_adapter import AgnoRuntimeAdapter
-from .bauer_native import BauerNativeRuntimeAdapter
 
 AdapterFactory = Callable[..., RuntimeAdapter]
 
 _ADAPTERS: dict[str, AdapterFactory] = {
     AgnoRuntimeAdapter.name: AgnoRuntimeAdapter.from_config,
-    BauerNativeRuntimeAdapter.name: BauerNativeRuntimeAdapter,
 }
 
 
@@ -37,13 +35,9 @@ def get_runtime_adapter(
     adapter_name = _normalize_name(name)
     if not adapter_name and config is not None:
         runtime = getattr(config, "runtime", None)
-        # Small test doubles and third-party callers from before RuntimeSection
-        # existed have no runtime section; keep their native compatibility
-        # path. A real Bauer config has RuntimeSection(default_adapter="agno").
-        if runtime is not None:
-            adapter_name = _normalize_name(getattr(runtime, "default_adapter", ""))
-        else:
-            adapter_name = BauerNativeRuntimeAdapter.name
+        adapter_name = _normalize_name(getattr(runtime, "default_adapter", ""))
+    if adapter_name == "bauer_native":  # tarefa agendada ou ficha de agente de antes da remoção
+        adapter_name = AgnoRuntimeAdapter.name
     adapter_name = adapter_name or AgnoRuntimeAdapter.name
 
     factory = _ADAPTERS.get(adapter_name)

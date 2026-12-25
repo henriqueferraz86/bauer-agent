@@ -77,13 +77,7 @@ class MediaToolsMixin:
         Helper central das tools que fazem UMA chamada direta ao modelo
         (vision_analyze, video_analyze, mixture_of_agents, browser_vision).
 
-        IMPORTANTE: NÃO usar `run_one_turn` para isso. A assinatura dele é
-        ``run_one_turn(ctx, router, client, model_name, ...)`` — não aceita uma
-        lista de mensagens nem `tools=`. Chamá-lo como
-        ``run_one_turn(client, messages, tools=None)`` quebra com TypeError, que
-        era silenciosamente mascarado pelos `except Exception` dessas tools
-        (deixando-as não-funcionais em produção, ainda que os testes passassem
-        por mockar run_one_turn).
+        Chama o cliente direto: não é um turno de agente.
         """
         model = (
             getattr(client, "default_model", "")

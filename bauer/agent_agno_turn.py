@@ -35,13 +35,13 @@ class _Custo:
             self.externo(provider, model, usage, cost_usd)
 
 
-def _provider_do_cliente(client: Any, config: Any) -> str:
+def _provider_do_cliente(client: Any, config: Any = None) -> str:
     from .ollama_client import OllamaClient
 
     provider = getattr(client, "_provider", None)
     if isinstance(provider, str) and provider:
         return provider
-    return "ollama" if isinstance(client, OllamaClient) else str(config.model.provider)
+    return "ollama" if config is None or isinstance(client, OllamaClient) else str(config.model.provider)
 
 
 def run_agno_cli_turn(
@@ -49,13 +49,16 @@ def run_agno_cli_turn(
     session_store: Any, session_id: str | None, active_workspace: Any, turn_input_text: str,
     memprov: Any, budget: Any = None, guardrail: Any = None, streamer: Any = None,
 ) -> Any:
+    from rich.markup import escape
+
     from .agent import _CTX_WARN_THRESHOLD, _fecha_turno, _linha_de_custo, _TurnOutcome
-    from .config_loader import load_config
+    from .config_loader import config_do_turno
+    from .core.runtime.agno_repetition import LOOP_STOPPED, parada_por_repeticao
     from .core.runtime.agno_turn import run_agno_round
     from .cost_meter import cost_sink
     from .delta_stream import reset_sink, set_sink
 
-    cfg = load_config(state.config_path) if state.config_path is not None else load_config()
+    cfg = config_do_turno(state.config_path, _provider_do_cliente(state.client), state.active_model)
     if ctx.usage_pct >= _CTX_WARN_THRESHOLD:
         console.print(f"[yellow]⚠ Contexto em {int(ctx.usage_pct * 100)}% do budget "
                       f"({ctx.used_tokens}/{ctx.budget} tokens). "
@@ -83,11 +86,16 @@ def run_agno_cli_turn(
         nome, resultado = str(tool.get("tool_name") or "?"), str(tool.get("result") or "")
         falhou = tool.get("status") == "failed" or resultado.startswith("[Erro:")
         feitas.append({"tool": nome, "result": resultado[:300]})
-        _mostra_ferramenta(console, nome, resultado, falhou, tool.get("elapsed_ms"))
+        # Resultado reaproveitado não rodou: "0ms" mentiria.
+        elapsed = None if resultado.startswith("[dedup]") else tool.get("elapsed_ms")
+        _mostra_ferramenta(console, nome, resultado, falhou, elapsed)
         if budget is not None and not budget.is_exhausted:
             budget.consume_tool_call()
         if guardrail is not None:
             decisao = guardrail.after_call(nome, tool.get("tool_args") or {}, resultado, failed=falhou)
+            # O teto somado de falhas só aparece ao perguntar pela próxima chamada.
+            proxima = guardrail.before_call(nome, tool.get("tool_args") or {})
+            decisao = proxima if proxima.action == "halt" else decisao
             if decisao.should_halt:
                 parada.append(decisao.message)
 
@@ -125,6 +133,8 @@ def run_agno_cli_turn(
                 runtime_root=getattr(getattr(getattr(kernel, "runs", None), "store", None), "root", None),
                 event_bus=getattr(kernel, "bus", None), chatgpt_client=state.client,
                 adapter_extra={"tool_sink": ferramenta}, on_fallback=trocou,
+                on_compress=lambda: console.print(
+                    "[yellow]⚠ O histórico não coube na janela do modelo: contexto comprimido.[/yellow]"),
             )
     except KeyboardInterrupt:
         erro = ProviderRetryInterrupted("cancelled")
@@ -145,6 +155,11 @@ def run_agno_cli_turn(
             session_id=session_id, active_workspace=active_workspace, turn_input_text=turn_input_text,
             memprov=memprov, streamer=streamer, display=texto, tool_log=feitas,
         )
+        motivo = parada_por_repeticao(texto)
+        if motivo:
+            console.print(f"[yellow]{escape(motivo)}[/yellow]")
+            return _TurnOutcome(kind="loop_hard_stop" if motivo == LOOP_STOPPED else "guardrail_halt",
+                                display=motivo, tool_log=feitas, metrics=metrics)
         linha = _linha_de_custo(custo.usage, stats.cost_usd_total) if custo.usage.get("total_tokens") else ""
         return _TurnOutcome(kind="final", display=texto, tool_log=feitas, turn_cost_line=linha, metrics=metrics)
 

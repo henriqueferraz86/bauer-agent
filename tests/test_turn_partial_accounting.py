@@ -6,19 +6,15 @@ from unittest.mock import MagicMock
 import pytest
 from typer.testing import CliRunner
 
-from bauer.agent import run_one_turn, run_one_turn_with_fallback
-from bauer.autonomous_budget import AutonomousBudget
 from bauer.cli import app
 from bauer.config_loader import BauerConfig, ModelSection
 from bauer.context_manager import ContextManager
-from bauer.cost_meter import cost_sink
 from bauer.agno_runtime import Governance
 from bauer.agno_runtime import continue_governed, run_governed
 from bauer.agno_runtime import RunRequest
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.openai_client import OpenAIClient, OpenAIClientError
-from bauer.serve_loop import run_loop_rounds
 from bauer.tool_router import ToolRouter
 
 
@@ -75,125 +71,6 @@ def turn_kit(tmp_path):
     ctx = ContextManager(applied_context=4096, system_prompt="controlled")
     ctx.add_user("read marker")
     return ctx, ToolRouter(workspace=tmp_path)
-
-
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-def test_turn_failure_carries_completed_tools(turn_kit, client_type):
-    ctx, router = turn_kit
-    with pytest.raises(OpenAIClientError) as raised:
-        run_one_turn(ctx, router, client_type(), "controlled")
-    tools = getattr(raised.value, "partial_tool_log", [])
-    assert len(tools) == 1
-    assert tools[0]["tool"] == "read_file"
-    assert "marker" in tools[0]["result"]
-    assert raised.value.status_code == 400
-
-
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-@pytest.mark.parametrize("final_failure", [False, True])
-def test_fallback_preserves_tools_from_every_attempt(turn_kit, client_type, final_failure):
-    ctx, router = turn_kit
-    primary = client_type(error_code=429)
-    fallback = client_type(final=not final_failure)
-    if final_failure:
-        with pytest.raises(OpenAIClientError) as raised:
-            run_one_turn_with_fallback(ctx, router, primary, "controlled", [(fallback, "controlled")])
-        tools = getattr(raised.value, "partial_tool_log", [])
-        assert raised.value.status_code == 400
-    else:
-        answer, tools = run_one_turn_with_fallback(ctx, router, primary, "controlled", [(fallback, "controlled")])
-        assert answer == "done"
-    assert len(tools) == (2 if final_failure else 1)
-    assert all(tool["tool"] == "read_file" for tool in tools)
-
-
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-def test_loop_counts_partial_tools_once_with_shared_budget(turn_kit, client_type):
-    ctx, router = turn_kit
-    client = client_type()
-    budget = AutonomousBudget(max_tool_calls=10)
-    stop, _, _, tools = run_loop_rounds(
-        goal="controlled", ctx=ctx, budget=budget,
-        turn_fn=lambda: run_one_turn(ctx, router, client, "controlled", budget=budget),
-    )
-    assert stop == "provider_error"
-    assert len(tools) == 1
-    assert budget.snapshot().tool_calls == 1
-
-
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-def test_loop_fallback_keeps_previously_accounted_tools(turn_kit, client_type):
-    ctx, router = turn_kit
-    primary = client_type(error_code=429)
-    fallback = client_type(final=True)
-    budget = AutonomousBudget(max_tool_calls=10)
-    stop, _, _, tools = run_loop_rounds(
-        goal="controlled", ctx=ctx, budget=budget,
-        turn_fn=lambda: run_one_turn_with_fallback(
-            ctx, router, primary, "controlled", [(fallback, "controlled")], budget=budget,
-        ),
-    )
-    assert stop == "completed"
-    assert len(tools) == 1
-    assert budget.snapshot().tool_calls == 1
-
-
-@pytest.mark.parametrize("error_type", [ValueError, KeyboardInterrupt])
-def test_nonprovider_fallback_error_retains_previous_tools(turn_kit, error_type):
-    ctx, router = turn_kit
-
-    class FailingFallback(NativeClient):
-        def chat_with_tools(self, *args, **kwargs):
-            raise error_type("controlled fallback failure")
-
-    with pytest.raises(error_type) as raised:
-        run_one_turn_with_fallback(ctx, router, NativeClient(error_code=429), "controlled",
-                                   [(FailingFallback(), "controlled")])
-    assert len(raised.value.partial_tool_log) == 1
-
-
-@pytest.mark.parametrize("failure_round", [1, 2])
-def test_loop_callback_failure_retains_completed_tools(turn_kit, failure_round):
-    ctx, router = turn_kit
-
-    class ToolThenDone(NativeClient):
-        def chat_with_tools(self, *args, **kwargs):
-            if self.calls:
-                self.final = True
-            return super().chat_with_tools(*args, **kwargs)
-
-    client = ToolThenDone()
-    budget = AutonomousBudget(max_tool_calls=10)
-    failure = OSError("controlled session save failure")
-
-    def save_round(round_number, _text, _tools):
-        if round_number == failure_round:
-            raise failure
-
-    with pytest.raises(OSError) as raised:
-        run_loop_rounds(
-            goal="controlled", ctx=ctx, budget=budget, on_round=save_round,
-            turn_fn=lambda: run_one_turn(ctx, router, client, "controlled", budget=budget),
-        )
-    assert raised.value is failure
-    assert len(raised.value.partial_tool_log) == 1
-    assert raised.value.partial_tool_log[0]["tool"] == "read_file"
-    assert budget.snapshot().tool_calls == 1
-
-
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-@pytest.mark.parametrize("cancel_round", [1, 2])
-def test_loop_cancellation_preserves_every_round_tool(turn_kit, client_type, cancel_round):
-    ctx, router = turn_kit
-    client = client_type(cancel_round=cancel_round)
-    budget = AutonomousBudget(max_tool_calls=10)
-    with pytest.raises(KeyboardInterrupt) as raised:
-        run_loop_rounds(
-            goal="controlled", ctx=ctx, budget=budget,
-            turn_fn=lambda: run_one_turn(ctx, router, client, "controlled", budget=budget),
-        )
-    assert len(raised.value.partial_tool_log) == cancel_round
-    assert budget.snapshot().tool_calls == cancel_round
 
 
 def _roteiro(cancel_round=None):
@@ -313,55 +190,3 @@ def test_governed_cancel_preserves_partial_executor_metrics(tmp_path, mode):
         assert run.elapsed_seconds == 2.0
         assert run.usage_known is True
         assert budget.status()["daily"]["used_usd"] == 0.4
-
-
-@pytest.mark.parametrize("telemetry_fault", ["getter", "setter", "readonly", "stale"])
-@pytest.mark.parametrize("provider_failure", [False, True])
-def test_native_usage_telemetry_failure_preserves_provider_result(turn_kit, telemetry_fault, provider_failure):
-    ctx, router = turn_kit
-
-    class AuxiliaryFailureClient(NativeClient):
-        telemetry_fault = None
-
-        @property
-        def last_usage(self):
-            if self.telemetry_fault == "getter":
-                raise RuntimeError("controlled telemetry getter failure")
-            return self._usage
-
-        @last_usage.setter
-        def last_usage(self, value):
-            if self.telemetry_fault in {"readonly", "stale"}:
-                raise AttributeError("controlled read-only telemetry")
-            if self.telemetry_fault == "setter":
-                raise RuntimeError("controlled telemetry setter failure")
-            self._usage = value
-
-        def chat_with_tools(self, *_args, **_kwargs):
-            self.calls += 1
-            if self.telemetry_fault != "stale":
-                self._usage.update(prompt_tokens=20, completion_tokens=1, cost=0.4)
-            if provider_failure:
-                raise OpenAIClientError("controlled provider failure", status_code=400)
-            return {"content": "done", "tool_calls": []}
-
-    client = AuxiliaryFailureClient()
-    client._usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.1}
-    client.telemetry_fault = telemetry_fault
-    events = []
-    token = cost_sink.set(lambda *args: events.append(args))
-    try:
-        if provider_failure:
-            with pytest.raises(OpenAIClientError, match="controlled provider failure"):
-                run_one_turn(ctx, router, client, "controlled")
-        else:
-            answer, tools = run_one_turn(ctx, router, client, "controlled")
-            assert answer == "done"
-            assert tools == []
-    finally:
-        cost_sink.reset(token)
-    assert client.calls == 1
-    assert len(events) == 1
-    assert events[0][3] == pytest.approx(0.0 if telemetry_fault in {"getter", "stale"} else 0.4)
-    if telemetry_fault in {"getter", "stale"}:
-        assert events[0][2] == {}

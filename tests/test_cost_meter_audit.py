@@ -61,30 +61,6 @@ def test_camelcase_native_cache_is_normalized():
     assert canonical["cache_read_input_tokens"] == 80
 
 
-def test_native_client_usage_reaches_real_autonomous_budget():
-    from bauer.agent_native_execution import report_native_cost
-    from bauer.anthropic_client import AnthropicClient
-    from bauer.autonomous_budget import AutonomousBudget
-
-    client = AnthropicClient.__new__(AnthropicClient)
-    client.last_usage = {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 800}
-    budget = AutonomousBudget(max_cost_usd=1.0)
-
-    def consume(provider, model, usage, cost):
-        assert provider == "anthropic"
-        budget.consume_llm_call(cost_usd=cost, output_tokens=usage["completion_tokens"])
-
-    token = cost_sink.set(consume)
-    try:
-        report_native_cost(client, "claude-3-5-sonnet-latest")
-    finally:
-        cost_sink.reset(token)
-    snapshot = budget.snapshot()
-    assert snapshot.cost_usd == pytest.approx(0.01074)
-    assert snapshot.output_tokens == 500
-    assert snapshot.llm_calls == 1
-
-
 def test_reported_cost_survives_usage_normalization():
     received = []
     raw = {"input_tokens": 1000, "output_tokens": 500, "cost": 0.123, "extra": "preserved"}

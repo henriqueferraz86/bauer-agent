@@ -11,10 +11,9 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-import pytest
 
-from bauer.ollama_client import OllamaClient, OllamaError
-from bauer.openai_client import OpenAIClient, OpenAIClientError
+from bauer.ollama_client import OllamaClient
+from bauer.openai_client import OpenAIClient
 
 TOOLS = [
     {"type": "function", "function": {"name": "read_file", "parameters": {}}},
@@ -110,17 +109,6 @@ class TestOpenAIStreamComTools:
             c.chat_with_tools("m", [], TOOLS, on_delta=lambda _: None)
         assert c.last_usage["prompt_tokens"] == 10
 
-    def test_erro_http_preserva_deteccao_de_downgrade(self):
-        """O agent decide rebaixar para o bridge procurando 'HTTP <code>' na
-        mensagem. Se o formato mudar, um provider sem tools derruba a sessão
-        em vez de degradar."""
-        from bauer.agent import _is_native_unsupported_error
-
-        with patch("httpx.stream", return_value=_RespostaFalsa(["nope"], status=400)):
-            with pytest.raises(OpenAIClientError) as exc:
-                self._cliente().chat_with_tools("m", [], TOOLS, on_delta=lambda _: None)
-        assert _is_native_unsupported_error(exc.value)
-
     def test_render_quebrado_nao_derruba_a_chamada(self):
         linhas = _sse([{"choices": [{"delta": {"content": "texto"}}]}])
 
@@ -187,14 +175,6 @@ class TestOllamaStreamComTools:
             c.chat_with_tools("m", [], TOOLS, on_delta=lambda _: None)
         assert c.last_usage == {"prompt_tokens": 100, "completion_tokens": 20,
                                 "total_tokens": 120}
-
-    def test_erro_http_preserva_deteccao_de_downgrade(self):
-        from bauer.agent import _is_native_unsupported_error
-
-        with patch("httpx.stream", return_value=_RespostaFalsa(["nope"], status=400)):
-            with pytest.raises(OllamaError) as exc:
-                self._cliente().chat_with_tools("m", [], TOOLS, on_delta=lambda _: None)
-        assert _is_native_unsupported_error(exc.value)
 
     def test_sem_on_delta_usa_caminho_nao_streaming(self):
         with patch("httpx.stream") as stream, patch("httpx.post") as post:

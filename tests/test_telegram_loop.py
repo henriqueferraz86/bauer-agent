@@ -606,23 +606,3 @@ def test_loop_reports_cost_and_llm_calls_to_the_kernel(tmp_path, monkeypatch):
     assert results[0]["cost_estimate"] == pytest.approx(0.5)
     assert results[0]["usage_known"] is True
     assert "custo estimado: US$ 0.5000" in received[0][1]
-
-
-def test_reflection_nudge_is_skipped_in_autonomous_turns():
-    from bauer.agent_turn_policy import REFLECT_EVERY, maybe_reflect
-
-    class Ctx:
-        def __init__(self):
-            self.added = []
-
-        def add_user(self, text):
-            self.added.append(text)
-
-    class LoopBudget:
-        def remaining_tool_calls(self):
-            return 10
-
-    chat, loop = Ctx(), Ctx()
-    maybe_reflect(chat, REFLECT_EVERY)
-    maybe_reflect(loop, REFLECT_EVERY, LoopBudget())
-    assert chat.added and not loop.added

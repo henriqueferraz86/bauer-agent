@@ -321,7 +321,7 @@ class AgentBackend:
                 raise ChannelProjectError("Não consegui preparar o projeto. Nenhuma ação foi iniciada.")
         from .agent import _build_system_prompt
         router._channel_session_store = self._store
-        prompt = _build_system_prompt(router, client=self._client)
+        prompt = _build_system_prompt(router)
         prompt += f"\n\nPROJETO DESTA CONVERSA: {name}\nWORKSPACE EFETIVO: {path}\n"
         return ChannelProjectContext(pid, name, path, context_key(msg, pid), router, prompt)
 
@@ -528,7 +528,7 @@ class AgentBackend:
                     semantic_indexing_debounce_s=cfg.memory.semantic_indexing_debounce_s,
                     semantic_indexing_batch_size=cfg.memory.semantic_indexing_batch_size,
                 )
-                self._system_prompt = _build_system_prompt(self._router, client=self._client)
+                self._system_prompt = _build_system_prompt(self._router)
                 self._init_error = ""
                 try:
                     self._config_mtime = self.config_path.stat().st_mtime
@@ -1068,16 +1068,16 @@ class AgentBackend:
         # adapter, sprint 37) — não cacheado na vida do processo, pra o
         # operador poder trocar `runtime.telegram_default_adapter` sem
         # reiniciar o gateway.
-        adapter_mode = self._resolve_telegram_runtime_adapter() or "bauer_native"
+        adapter_mode = self._resolve_telegram_runtime_adapter() or "agno"
         if execution is not None and getattr(execution, "inbox_persisted", False) and adapter_mode != "agentos_http":
             raise ValueError("Adapter alterado durante a mensagem; execução bloqueada sem fallback.")
         if adapter_mode == "agentos_http" and execution is not None and canal != "telegram":
-            adapter_mode = "bauer_native"
-        if adapter_mode not in {"bauer_native", "agno", "agentos_http"}:
+            adapter_mode = "agno"
+        if adapter_mode not in {"agno", "agentos_http"}:
             raise ValueError("Adapter Telegram desconhecido; execução bloqueada.")
         if adapter_mode == "agentos_http" and (kernel is None or execution is None or canal != "telegram"):
             raise ValueError("AgentOS HTTP requer Kernel e execução Telegram autenticada.")
-        turno = self._turno_agno if adapter_mode == "agno" else self._turno_cru
+        turno = self._turno_cru
 
         def _executar(_payload):
             metrics = TurnMetrics()
@@ -1180,9 +1180,8 @@ class AgentBackend:
         return texto
 
     def _turno_cru(self, ctx: Any, key: str, client: Any, model: str,
-                   text: str, on_delta: Any = None, *, metrics: Any = None, agno: bool = False) -> str:
+                   text: str, on_delta: Any = None, *, metrics: Any = None) -> str:
         """One turn in the existing worker, retaining partial history and cost."""
-        from .agent import run_one_turn_with_fallback
         from .execution_control import current_control
 
         token = None
@@ -1198,9 +1197,7 @@ class AgentBackend:
             team_choice = resolve_team_intent(text, TeamRegistry())
             if team_choice is None:
                 response, tool_log = (
-                    self._rodada_agno(ctx, key, client, model) if agno else run_one_turn_with_fallback(
-                        ctx, self._effective_router(), client, model, self._fallback_clients,
-                    ))
+                    self._rodada_agno(ctx, key, client, model))
                 note = unexecuted_tool_calls_note(
                     response, tool_log, self._effective_router().available_tools(),
                 )
@@ -1235,13 +1232,8 @@ class AgentBackend:
     def _resolve_telegram_runtime_adapter(self) -> str:
         """Lê `runtime.telegram_default_adapter` do config (sprint 40, plano 062).
 
-        Chave independente de `runtime.default_adapter` (toggle do painel web,
-        `_runtime_mode()` em `server.py`) e de `runtime.cli_default_adapter`
-        (sprint 37) — o Telegram roda como processo de gateway próprio, nem
-        sempre o mesmo processo do `bauer serve`; herdar silenciosamente outro
-        toggle seria o mesmo erro que o sprint 37 corrigiu para a CLI.
         Se o arquivo existe, erro de leitura bloqueia execução: não é seguro
-        trocar silenciosamente uma execução remota por Native.
+        trocar o executor de uma execução remota em silêncio.
         """
         try:
             from .config_loader import load_config
@@ -1253,17 +1245,12 @@ class AgentBackend:
                 raise GovernanceWiringError("Não consegui validar o adapter Telegram; execução bloqueada.") from exc
             return ""
 
-    def _turno_agno(self, ctx: Any, key: str, client: Any, model: str,
-                    text: str, on_delta: Any = None, *, metrics: Any = None) -> str:
-        """O mesmo turno de ``_turno_cru`` (times, memória, sessão), pelo Agno."""
-        return self._turno_cru(ctx, key, client, model, text, on_delta, metrics=metrics, agno=True)
-
     def _rodada_agno(self, ctx: Any, key: str, client: Any, model: str) -> tuple[str, list[dict[str, Any]]]:
-        from .config_loader import load_config
+        from .config_loader import config_do_turno
         from .core.runtime.agno_turn import fallback_targets, run_agno_round
         from .execution_control import current_control
 
-        cfg = load_config(self.config_path)
+        cfg = config_do_turno(self.config_path, str(self._provider or "ollama"), model)
         # O modelo escolhido na conversa pode ser de outro provider.
         override = self._session_overrides.get(key)
         provider = str((override[2] if override else self._provider) or cfg.model.provider)

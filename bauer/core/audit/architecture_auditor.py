@@ -144,7 +144,7 @@ def _check_execution_emits_events(report: ArchitectureAudit, rel: str, text: str
     lowered = rel.replace("\\", "/").lower()
     if not lowered.endswith(".py") or lowered.startswith(("tests/", "bauer/core/runtime/adapters/")):
         return
-    if not any(marker in text for marker in (".run_agent(", "run_one_turn(")):
+    if not any(marker in text for marker in (".run_agent(", "run_agno_turn(", "run_agno_round(")):
         return
     if any(marker in text for marker in ("RunManager", "EventBus", "set_runtime_ids", "run_manager.")):
         return
@@ -154,7 +154,7 @@ def _check_execution_emits_events(report: ArchitectureAudit, rel: str, text: str
         "warning",
         "Runtime execution has no local evidence of run/event correlation.",
         rel,
-        _first_line_of_any(text, (".run_agent(", "run_one_turn(")),
+        _first_line_of_any(text, (".run_agent(", "run_agno_turn(", "run_agno_round(")),
         "Create a RunManager record and correlate tool events with the run_id.",
     )
 

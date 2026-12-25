@@ -18,7 +18,6 @@ from .model_router import ModelProfile, RouteDecision, classify_task
 _TASK_TYPES = {"conversation", "tool_call", "coding", "architecture", "reasoning"}
 _COMPLEXITIES = {"low", "medium", "high"}
 _PROFILES = {"fast", "balanced", "coding", "heavy"}
-_RUNTIMES = {"bauer_native", "agno"}
 _TOOL_QUESTION_PREFIX = "tool_candidate_"
 
 
@@ -121,11 +120,6 @@ class JevDecisionClient:
                 "type": "noul",
                 "instructions": "A tarefa exige múltiplos objetivos distintos e coordenação de agentes?",
             },
-            "runtime": {
-                "type": "choice",
-                "instructions": "Qual runtime deve executar a decisão?",
-                "criteria": {runtime: runtime for runtime in sorted(_RUNTIMES)},
-            },
             "strategy": {
                 "type": "choice",
                 "instructions": "Escolha a estratégia de execução.",
@@ -220,7 +214,7 @@ class JevDecisionClient:
             orchestrate=orchestrate,
             probabilities=probabilities,
             alternatives=alternatives,
-            runtime=_choice(answers, "runtime", _RUNTIMES, default="bauer_native"),
+            runtime="agno",
             team_id=_value(answers, "team"),
             agent_id=_value(answers, "agent"),
             tools=selected_tools,
@@ -320,7 +314,6 @@ def _fallback_decision(
     decision.agent_id = _match_candidate(message, candidates["agents"])
     if not decision.agent_id:
         decision.agent_id = _agent_for_task(decision.task_type, candidates["agents"], message)
-    decision.runtime = "agno" if decision.team_id or decision.agent_id else "bauer_native"
     decision.tools = _recommended_tools(decision, candidates["tools"])
     decision.strategy = "team" if decision.orchestrate and decision.team_id else (
         "plan_then_execute" if decision.complexity == "high" else "direct"
@@ -372,8 +365,7 @@ def _sanitize_decision(decision: RouteDecision, candidates: dict[str, list[str]]
     if decision.agent_id not in candidates["agents"]:
         decision.agent_id = ""
     decision.tools = [tool for tool in decision.tools if tool in candidates["tools"]]
-    if decision.runtime not in _RUNTIMES:
-        decision.runtime = "bauer_native"
+    decision.runtime = "agno"
     if decision.strategy not in {"direct", "plan_then_execute", "team"}:
         decision.strategy = "team" if decision.orchestrate else "direct"
     decision.plan = [str(step).strip()[:400] for step in decision.plan if str(step).strip()][:12]

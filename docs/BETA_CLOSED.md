@@ -10,7 +10,6 @@ Este beta demonstra que o Bauer ja funciona honestamente como Agent Runtime: ele
 
 ## Escopo Incluido
 
-- Adapter nativo `bauer_native`.
 - Adapter `agno`.
 - Policy Engine e ApprovalManager.
 - Skill Registry formal e SkillExecutor.
@@ -156,7 +155,7 @@ Com o kill switch ligado, novas execucoes devem ser bloqueadas, mas leitura/stat
 ```powershell
 uv run bauer cron delete beta_smoke --yes --workspace workspace
 uv run bauer runtime stop --workspace workspace
-uv run bauer runtime use bauer_native --config config.yaml
+uv run bauer runtime use agno --config config.yaml
 ```
 
 ## Checklist de Release

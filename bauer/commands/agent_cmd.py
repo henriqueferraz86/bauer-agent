@@ -659,7 +659,6 @@ def agent(
     # sem rolar para cima.
     _render_cabecalho = None
     try:
-        from ..runtime_capability import modo_de_tool_calling as _modo_tc
         from ..ui_boot import aplicar_preferencia_de_cor as _aplicar_cor
 
         # Antes do primeiro render: aplica a preferência ao HUD compacto.
@@ -667,7 +666,6 @@ def agent(
 
         _tools_carregadas = list(router.available_tools())
         _e_local = bool(local) or cfg.model.provider == "ollama"
-        _tool_mode_boot = _modo_tc(client)
 
         def _render_cabecalho() -> None:  # noqa: F811 — nome reusado de propósito
             """HUD de sessão, reimpresso ao trocar o acento do tema."""
@@ -676,7 +674,7 @@ def agent(
                 model=model_name,
                 provider=cfg.model.provider,
                 tool_count=len(_tools_carregadas),
-                tool_mode=_tool_mode_boot,
+                tool_mode="native",
                 local=_e_local,
                 resumed=resume,
             ))
@@ -792,7 +790,7 @@ def _start_embedded_server(
         )
         return None
 
-    system_prompt = _build_system_prompt(router, client=client)
+    system_prompt = _build_system_prompt(router)
     fastapi_app = create_app(
         model_name=model_name,
         applied_context=applied_context,
@@ -1231,12 +1229,11 @@ def agent_run_one(
         from ..core.context import ContextBuilder
         from ..agno_runtime import build_governance, require_governance, run_governed
         from ..core.runtime.agno_turn import run_agno_turn
-        from ..runtime_capability import modo_do_motor_agno
 
         # `delegate_task` e `voice ask`/`voice chat` chegam aqui: o sub-agente
         # precisa das tools de verdade, não só de uma resposta textual.
         tool_router = _build_router(cfg, Path.cwd(), llm_client=client)
-        base_prompt = _build_system_prompt(tool_router, tool_mode=modo_do_motor_agno())
+        base_prompt = _build_system_prompt(tool_router)
         if system:
             base_prompt = f"{base_prompt}\n\n# INSTRUCOES DO ESPECIALISTA\n{system}"
         tool_context, _ = (

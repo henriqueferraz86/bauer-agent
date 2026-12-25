@@ -305,27 +305,12 @@ def run_doctor(
     findings.extend(ctx_notes)
 
     # --- tool mode ---------------------------------------------------------------
-    # HARNESS-029. O comentário que estava aqui dizia que esta decisão "precisa
-    # bater com o gate real do agent (`_client_supports_native_tools`)" — e não
-    # batia: derivava do `models.yaml` enquanto o runtime deriva do CLIENTE. Como
-    # `OllamaClient.supports_native_tools` é True incondicionalmente, um modelo
-    # fora do catálogo fazia o doctor imprimir "bridge" com o runtime rodando
-    # native. Pior, o `bauer serve` LIA esse "bridge" do disco para montar o
-    # system prompt — prompt de bridge com execução nativa é o bug de julho
-    # inteiro, o que foi atribuído ao modelo três vezes.
-    #
-    # Agora a pergunta tem uma resposta só, e ela vem do cliente vivo.
-    from .runtime_capability import aviso_de_capacidade, modo_de_tool_calling, modo_por_provider
+    from .runtime_capability import MODO_DE_TOOLS, aviso_de_capacidade
 
-    if client is not None and model_available:
-        tool_mode = modo_de_tool_calling(client)          # cliente vivo: descrição
-        origem = "cliente ativo"
-    else:
-        tool_mode = modo_por_provider(config.model.provider)   # sem cliente: previsão
-        origem = f"previsto para o provider '{config.model.provider}'"
-    findings.append(f"Tool mode: {tool_mode} ({origem})")
+    tool_mode = MODO_DE_TOOLS
+    findings.append(f"Tool mode: {tool_mode}")
 
-    _aviso = aviso_de_capacidade(tool_mode, info)
+    _aviso = aviso_de_capacidade(info)
     if _aviso:
         findings.append(_aviso)
 

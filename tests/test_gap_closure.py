@@ -17,11 +17,8 @@ Cobre:
 from __future__ import annotations
 
 import json
-import tempfile
 import threading
-import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -222,7 +219,7 @@ class TestErrorClassifier:
         assert result.retryable is False
 
     def test_server_error_503(self):
-        from bauer.error_classifier import classify_api_error, FailReason
+        from bauer.error_classifier import classify_api_error
         from bauer.openai_client import OpenAIClientError
         exc = OpenAIClientError("[Provedor] HTTP 503. service unavailable")
         result = classify_api_error(exc)
@@ -327,63 +324,6 @@ class TestRetryWithBackoff:
 
 
 # ─── LOOP-3: Provider fallback ───────────────────────────────────────────────
-
-class TestProviderFallback:
-    """_collect_with_fallback deve tentar providers alternativos quando o principal falha."""
-
-    def _make_mock_client(self, response="ok"):
-        client = MagicMock(spec=[])  # spec=[] garante que chat_with_retry não existe
-        # Adiciona apenas o que precisamos
-        client.chat_stream = MagicMock(return_value=iter([response]))
-        return client
-
-    def _make_failing_client(self, error_msg="[Provedor] HTTP 503. service unavailable"):
-        from bauer.openai_client import OpenAIClientError
-        client = MagicMock(spec=[])  # spec=[] → sem chat_with_retry
-        client.chat_stream = MagicMock(side_effect=OpenAIClientError(error_msg))
-        return client
-
-    def test_fallback_used_when_primary_fails_with_server_error(self):
-        from bauer.agent import _collect_with_fallback
-        from rich.console import Console
-
-        primary = self._make_failing_client()
-        fallback = self._make_mock_client("fallback-response")
-        console = Console(quiet=True)
-
-        resp, active_client, active_model = _collect_with_fallback(
-            primary, "gpt-4", [], [(fallback, "fallback-model")], console
-        )
-        assert resp == "fallback-response"
-        assert active_client is fallback
-
-    def test_no_fallback_raises_original_error(self):
-        from bauer.agent import _collect_with_fallback
-        from bauer.openai_client import OpenAIClientError
-        from rich.console import Console
-
-        primary = self._make_failing_client()
-        console = Console(quiet=True)
-
-        with pytest.raises(OpenAIClientError):
-            _collect_with_fallback(primary, "gpt-4", [], None, console)
-
-    def test_auth_error_does_not_trigger_fallback(self):
-        """Erros de autenticação (401) não devem tentar fallback."""
-        from bauer.agent import _collect_with_fallback
-        from bauer.openai_client import OpenAIClientError
-        from rich.console import Console
-
-        primary = self._make_failing_client("[Provedor] HTTP 401. invalid api key")
-        fallback = self._make_mock_client("should-not-reach")
-        console = Console(quiet=True)
-
-        with pytest.raises(OpenAIClientError):
-            _collect_with_fallback(
-                primary, "gpt-4", [], [(fallback, "fallback-model")], console
-            )
-        fallback.chat_stream.assert_not_called()
-
 
 # ─── MEM-2: Memory cleanup TTL ───────────────────────────────────────────────
 

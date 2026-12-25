@@ -14,6 +14,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from bauer.server import create_app  # noqa: E402
 
+from tests.turnos import como_rodada
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 # ─── Fixture de app ─────────────────────────────────────────────────────────
 
@@ -229,7 +233,7 @@ def test_delete_session_success(tmp_path: Path):
 
 def test_chat_simple_message(tmp_path: Path):
     """POST /chat com mensagem simples — sem tool calls."""
-    with patch("bauer.agent.run_one_turn") as mock_turn:
+    with patch("bauer.core.runtime.agno_turn.run_agno_round") as mock_turn:
         mock_turn.return_value = ("resposta do bauer", [])
         client = _make_app(tmp_path)
         resp = client.post("/chat", json={"message": "oi bauer"})
@@ -244,7 +248,7 @@ def test_chat_simple_message(tmp_path: Path):
 
 def test_chat_with_session_id(tmp_path: Path):
     """POST /chat persiste e retoma sessão."""
-    with patch("bauer.agent.run_one_turn") as mock_turn:
+    with patch("bauer.core.runtime.agno_turn.run_agno_round") as mock_turn:
         mock_turn.return_value = ("resposta", [])
         client = _make_app(tmp_path)
         # Primeira mensagem
@@ -259,7 +263,7 @@ def test_chat_with_session_id(tmp_path: Path):
 
 def test_chat_with_tool_calls(tmp_path: Path):
     """POST /chat mantém tool calls internas e devolve somente a resposta."""
-    with patch("bauer.agent.run_one_turn") as mock_turn:
+    with patch("bauer.core.runtime.agno_turn.run_agno_round") as mock_turn:
         mock_turn.return_value = (
             "listei os arquivos",
             [{"tool": "list_dir", "result": "arquivo.txt"}],
@@ -305,7 +309,7 @@ def test_chat_refreshes_system_prompt_each_request(tmp_path: Path):
 
 def test_chat_response_is_trimmed_and_blank_lines_normalized(tmp_path: Path):
     """Server devolve texto limpo para clientes REST simples."""
-    with patch("bauer.agent.run_one_turn") as mock_turn:
+    with patch("bauer.core.runtime.agno_turn.run_agno_round") as mock_turn:
         mock_turn.return_value = ("\n\n  Hoje sao 10:30.\n\n\n\n", [])
         client = _make_app(tmp_path)
         resp = client.post("/chat", json={"message": "hora"})
@@ -316,7 +320,7 @@ def test_chat_response_is_trimmed_and_blank_lines_normalized(tmp_path: Path):
 
 def test_chat_error_returns_500(tmp_path: Path):
     """Quando run_one_turn lança exceção, retorna 500."""
-    with patch("bauer.agent.run_one_turn") as mock_turn:
+    with patch("bauer.core.runtime.agno_turn.run_agno_round") as mock_turn:
         mock_turn.side_effect = RuntimeError("modelo falhou")
         client = _make_app(tmp_path)
         resp = client.post("/chat", json={"message": "oi"})
@@ -498,15 +502,14 @@ def test_stream_response_sse_format(tmp_path: Path):
     mock_client.chat_stream.return_value = iter(["Ola ", "mundo"])
     router = ToolRouter(workspace=tmp_path)
 
-    with patch("bauer.agent._try_parse_tool", return_value=None):
-        app = create_app(
-            model_name="phi4-mini", applied_context=4096,
-            router=router, client=mock_client,
-            system_prompt="s", sessions_dir=tmp_path / "sessions",
-            api_key="", rate_limit_requests=0,
-        )
-        tc = TestClient(app)
-        resp = tc.get("/stream?message=oi")
+    app = create_app(
+        model_name="phi4-mini", applied_context=4096,
+        router=router, client=mock_client,
+        system_prompt="s", sessions_dir=tmp_path / "sessions",
+        api_key="", rate_limit_requests=0,
+    )
+    tc = TestClient(app)
+    resp = tc.get("/stream?message=oi")
 
     assert resp.status_code == 200
     assert "text/event-stream" in resp.headers["content-type"]
@@ -644,6 +647,7 @@ def test_stream_timeout_worker_persists_full_history_after_background_completes(
 def test_stream_falls_back_on_provider_429(tmp_path: Path):
     """Primário dá 429 antes de qualquer chunk → /stream cai no fallback e
     entrega a resposta do provider alternativo (paridade com o CLI)."""
+    from tests.turnos import RESERVAS
     from bauer.openai_client import OpenAIClientError
     from bauer.tool_router import ToolRouter
 
@@ -652,17 +656,20 @@ def test_stream_falls_back_on_provider_429(tmp_path: Path):
     fb = MagicMock()
     fb.chat_stream.side_effect = lambda *a, **k: iter(["resposta ", "do fallback"])
     router = ToolRouter(workspace=tmp_path)
+    RESERVAS["groq"] = fb
+    config = tmp_path / "config.yaml"
+    config.write_text("model:\n  provider: openrouter\n  name: phi4-mini\n"
+                      "  fallback_models:\n    - {provider: groq, name: fallback-model}\n", encoding="utf-8")
 
-    with patch("bauer.agent._try_parse_tool", return_value=None):
-        app = create_app(
-            model_name="phi4-mini", applied_context=4096,
-            router=router, client=primary,
-            system_prompt="s", sessions_dir=tmp_path / "sessions",
-            api_key="", rate_limit_requests=0,
-            fallback_clients=[(fb, "fallback-model")],
-        )
-        tc = TestClient(app)
-        resp = tc.get("/stream?message=oi")
+    app = create_app(
+        model_name="phi4-mini", applied_context=4096,
+        router=router, client=primary,
+        system_prompt="s", sessions_dir=tmp_path / "sessions",
+        api_key="", rate_limit_requests=0,
+        config_path=config,
+    )
+    tc = TestClient(app)
+    resp = tc.get("/stream?message=oi")
 
     assert resp.status_code == 200
     assert "resposta do fallback" in resp.text.replace("data: ", "").replace("\n", "")
@@ -769,29 +776,25 @@ def test_stream_preserves_newlines_in_markdown(tmp_path: Path):
     )
     router = ToolRouter(workspace=tmp_path)
 
-    with patch("bauer.agent._try_parse_tool", return_value=None):
-        app = create_app(
-            model_name="phi4-mini", applied_context=4096,
-            router=router, client=mock_client,
-            system_prompt="s", sessions_dir=tmp_path / "sessions",
-            api_key="", rate_limit_requests=0,
-        )
-        tc = TestClient(app)
-        resp = tc.get("/stream?message=analise")
+    app = create_app(
+        model_name="phi4-mini", applied_context=4096,
+        router=router, client=mock_client,
+        system_prompt="s", sessions_dir=tmp_path / "sessions",
+        api_key="", rate_limit_requests=0,
+    )
+    tc = TestClient(app)
+    resp = tc.get("/stream?message=analise")
 
     assert resp.status_code == 200
     assert _stream_text(resp.text) == "## Análise\n- item 1\n- item 2\n\nfim"
 
 
-def test_stream_does_not_leak_action_json_after_narration(tmp_path: Path):
-    """Regressão: modelo que narra antes do JSON da action (`Vou verificar…
-    ```json {"action": ...}```) vazava o JSON cru no chat, porque o streaming
-    já tinha começado quando o bloco chegava."""
+def test_stream_executes_textual_call_without_leaking_its_json(tmp_path: Path):
+    """Modelo que escreve a chamada como texto: ela executa e o JSON não vai ao chat."""
     from bauer.tool_router import ToolRouter
 
     turns = [
-        iter(['Vou verificar a hora.\n', '```json\n', '{"action": "datetime_now"',
-              ', "args": {}}\n', '```']),
+        iter(['```json\n', '{"action": "datetime_now"', ', "args": {}}\n', '```']),
         iter(["Agora sim: meio-dia."]),
     ]
     mock_client = MagicMock()
@@ -810,10 +813,6 @@ def test_stream_does_not_leak_action_json_after_narration(tmp_path: Path):
     assert resp.status_code == 200
     events = _sse_events(resp.text)
     text = _stream_text(resp.text)
-    # A rodada que antecede a tool call fica retida até sabermos se é
-    # narração ou payload de tool; quando a tool dispara, essa narração é
-    # descartada para não misturar preâmbulos com a resposta final.
-    assert "Vou verificar a hora." not in text
     assert "Agora sim: meio-dia." in text
     assert '"action"' not in text          # JSON não vaza pro chat
     assert "```" not in text               # fence do bloco também não
@@ -832,8 +831,7 @@ def test_stream_emits_selected_skill_event(tmp_path: Path):
     router = ToolRouter(workspace=tmp_path)
     fake_skill = MatchedSkill(name="Docker Ops", score=0.85, content="guia", source="builtin")
 
-    with patch("bauer.agent._try_parse_tool", return_value=None), \
-         patch("bauer.skill_match.match_skill", return_value=fake_skill):
+    with patch("bauer.skill_match.match_skill", return_value=fake_skill):
         app = create_app(
             model_name="phi4-mini", applied_context=4096,
             router=router, client=mock_client,
@@ -881,9 +879,8 @@ def test_stream_strips_all_action_json_from_narration(tmp_path: Path):
     assert resp.status_code == 200
     text = _stream_text(resp.text)
     assert '"action"' not in text          # nenhum JSON de action vaza
-    assert "Vou fazer uma análise completa do Docker." not in text
-    assert "Vejo vários projetos" not in text
-    assert "Pronto: ambiente mapeado." in text
+    # Misturada com prosa a chamada não executa: pode ser só um exemplo.
+    assert "Vou fazer uma análise completa do Docker." in text
 
 
 def test_stream_releases_false_positive_braces(tmp_path: Path):
@@ -900,15 +897,14 @@ def test_stream_releases_false_positive_braces(tmp_path: Path):
     mock_client.chat_stream.return_value = iter([reply[i:i + 7] for i in range(0, len(reply), 7)])
     router = ToolRouter(workspace=tmp_path)
 
-    with patch("bauer.agent._try_parse_tool", return_value=None):
-        app = create_app(
-            model_name="phi4-mini", applied_context=4096,
-            router=router, client=mock_client,
-            system_prompt="s", sessions_dir=tmp_path / "sessions",
-            api_key="", rate_limit_requests=0,
-        )
-        tc = TestClient(app)
-        resp = tc.get("/stream?message=docker")
+    app = create_app(
+        model_name="phi4-mini", applied_context=4096,
+        router=router, client=mock_client,
+        system_prompt="s", sessions_dir=tmp_path / "sessions",
+        api_key="", rate_limit_requests=0,
+    )
+    tc = TestClient(app)
+    resp = tc.get("/stream?message=docker")
 
     assert resp.status_code == 200
     assert _stream_text(resp.text) == reply
@@ -932,7 +928,7 @@ def test_stream_runs_on_shared_agent_engine(tmp_path: Path):
         ]
 
     router = ToolRouter(workspace=tmp_path)
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_engine):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_engine)):
         app = create_app(
             model_name="phi4-mini", applied_context=4096,
             router=router, client=MagicMock(),
@@ -965,7 +961,7 @@ def test_stream_delivers_final_response_without_deltas(tmp_path: Path):
         ]
 
     router = ToolRouter(workspace=tmp_path)
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_engine):
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=como_rodada(fake_engine)):
         app = create_app(
             model_name="phi4-mini", applied_context=4096,
             router=router, client=MagicMock(),
@@ -1035,8 +1031,7 @@ def test_stream_records_cost_tokens_and_budget(tmp_path: Path):
     router = ToolRouter(workspace=tmp_path)
     cost_file = tmp_path / "cost_history.jsonl"
 
-    with patch("bauer.agent._try_parse_tool", return_value=None), \
-         patch("bauer.usage_pricing.estimate_cost_usd", return_value=0.0123), \
+    with patch("bauer.usage_pricing.estimate_cost_usd", return_value=0.0123), \
          patch("bauer.cost_tracker._DEFAULT_COST_FILE", cost_file):
         app = create_app(
             model_name="phi4-mini", applied_context=4096,
@@ -1085,8 +1080,7 @@ def _payload_blob_after_stream(tmp_path, workspace, project_dir, message="cria u
     mock_client.chat_stream.side_effect = _cap
     router = ToolRouter(workspace=workspace)
 
-    with _patch("bauer.projects_registry._DEFAULT_REGISTRY", reg), \
-         _patch("bauer.agent._try_parse_tool", return_value=None):
+    with _patch("bauer.projects_registry._DEFAULT_REGISTRY", reg):
         if project_dir is not None:
             pr.add_project(project_dir)  # registra e vira ativo (primeiro projeto)
         app = create_app(
@@ -1503,8 +1497,7 @@ class TestOAIChatCompletions:
         mock_client = MagicMock()
         mock_client.chat_stream.return_value = iter([reply])
 
-        with patch("bauer.agent._try_parse_tool", return_value=None), \
-             patch("bauer.agent.run_one_turn", return_value=(reply, [])):
+        with patch("bauer.core.runtime.agno_turn.run_agno_round", return_value=(reply, [])):
             router = ToolRouter(workspace=tmp_path)
             app = create_app(
                 model_name="phi4-mini", applied_context=4096,
@@ -1540,25 +1533,24 @@ class TestOAIChatCompletions:
         assert "x-hermes-session-id" in resp.headers
 
     def test_post_streaming_returns_sse(self, tmp_path):
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import MagicMock
         from bauer.tool_router import ToolRouter
 
         mock_client = MagicMock()
         mock_client.chat_stream.return_value = iter(["hello", " world"])
 
-        with patch("bauer.agent._try_parse_tool", return_value=None):
-            router = ToolRouter(workspace=tmp_path)
-            app = create_app(
-                model_name="phi4-mini", applied_context=4096,
-                router=router, client=mock_client,
-                system_prompt="s", sessions_dir=tmp_path / "sessions",
-                api_key="", rate_limit_requests=0,
-            )
-            tc = TestClient(app)
-            resp = tc.post("/v1/chat/completions", json={
-                "messages": [{"role": "user", "content": "hi"}],
-                "stream": True,
-            })
+        router = ToolRouter(workspace=tmp_path)
+        app = create_app(
+            model_name="phi4-mini", applied_context=4096,
+            router=router, client=mock_client,
+            system_prompt="s", sessions_dir=tmp_path / "sessions",
+            api_key="", rate_limit_requests=0,
+        )
+        tc = TestClient(app)
+        resp = tc.post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+        })
 
         assert resp.status_code == 200
         assert "text/event-stream" in resp.headers["content-type"]
@@ -1568,25 +1560,24 @@ class TestOAIChatCompletions:
 
     def test_streaming_chunks_have_oai_format(self, tmp_path):
         import json
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import MagicMock
         from bauer.tool_router import ToolRouter
 
         mock_client = MagicMock()
         mock_client.chat_stream.return_value = iter(["Hello"])
 
-        with patch("bauer.agent._try_parse_tool", return_value=None):
-            router = ToolRouter(workspace=tmp_path)
-            app = create_app(
-                model_name="phi4-mini", applied_context=4096,
-                router=router, client=mock_client,
-                system_prompt="s", sessions_dir=tmp_path / "sessions",
-                api_key="", rate_limit_requests=0,
-            )
-            tc = TestClient(app)
-            resp = tc.post("/v1/chat/completions", json={
-                "messages": [{"role": "user", "content": "hi"}],
-                "stream": True,
-            })
+        router = ToolRouter(workspace=tmp_path)
+        app = create_app(
+            model_name="phi4-mini", applied_context=4096,
+            router=router, client=mock_client,
+            system_prompt="s", sessions_dir=tmp_path / "sessions",
+            api_key="", rate_limit_requests=0,
+        )
+        tc = TestClient(app)
+        resp = tc.post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+        })
 
         # Parseia cada linha SSE data:
         chunks = []

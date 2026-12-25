@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import time
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
-from .ollama_client import OllamaError
-from .openai_client import OpenAIClientError
 
 if TYPE_CHECKING:
-    from .context_manager import ContextManager
     from .ollama_client import OllamaClient
-    from rich.console import Console
 
 
 _ACCOUNTED_CALLS: ContextVar[dict[tuple[int, str], int] | None] = ContextVar(
@@ -194,76 +191,6 @@ def collect_response(
     return response
 
 
-def recover_empty_response(
-    client: "OllamaClient", model_name: str, ctx: "ContextManager",
-    console: "Console | None" = None, *,
-    collect_response_fn: Callable[..., str] = collect_response,
-) -> tuple[str, str]:
-    """Recupera resposta vazia com retry e compressão de contexto."""
-    from .execution_control import ExecutionControlError, checkpoint_execution, controlled_sleep, current_control
-    from .provider_retry import ProviderRetryInterrupted
-    checkpoint_execution()
-    if current_control() is not None:
-        controlled_sleep(2.0)
-    else:
-        time.sleep(2.0)
-    checkpoint_execution()
-    response = collect_response_fn(client, model_name, ctx.get_payload())
-    if response.strip():
-        return response, ""
-
-    compressed = False
-    try:
-        checkpoint_execution()
-        compressed = ctx.force_compress()
-    except (ProviderRetryInterrupted, ExecutionControlError):
-        raise
-    except Exception:
-        compressed = False
-    if compressed:
-        if console is not None:
-            console.print("[dim][recovery] contexto comprimido — tentando novamente...[/dim]")
-        response = collect_response_fn(client, model_name, ctx.get_payload())
-        if response.strip():
-            return response, ""
-
-    payload = ctx.get_payload()
-    approx_chars = sum(
-        len(message.get("content", "") if isinstance(message.get("content"), str)
-            else str(message.get("content", "")))
-        for message in payload
-    )
-    approx_tokens = approx_chars // 4
-    applied = getattr(ctx, "applied_context", 0) or 0
-    pct = f" (~{approx_tokens * 100 // applied}% do contexto)" if applied else ""
-
-    try:
-        from .incidents import record_incident
-
-        record_incident(
-            "empty_response", model=model_name, provider=getattr(ctx, "provider", "?"),
-            messages_count=len(payload), approx_tokens=approx_tokens,
-            applied_context=applied, compressed_before_final_retry=compressed,
-        )
-    except Exception:
-        pass
-
-    diagnostic = (
-        "[Modelo retornou resposta vazia mesmo após retry + compressão]\n"
-        f"  Modelo: {model_name}\n"
-        f"  Contexto: {len(payload)} mensagens, ~{approx_tokens:,} tokens{pct}\n"
-        "  Prováveis causas:\n"
-        "    1. Rate-limit silencioso do provider (comum em free tier)\n"
-        "    2. Filtro de conteúdo bloqueando a resposta\n"
-        "    3. Modelo sobrecarregado no servidor\n"
-        "  Soluções:\n"
-        "    Aguarde 30s — pode ser rate-limit transiente\n"
-        "    /model      — troca de provider/modelo\n"
-        "    /clear      — última opção: limpa todo o histórico"
-    )
-    return "", diagnostic
-
-
 def parse_provider_context_cap(error_text: str) -> int | None:
     """Extrai uma janela de contexto explícita de mensagens de erro de API."""
     import re
@@ -283,113 +210,14 @@ def parse_provider_context_cap(error_text: str) -> int | None:
     return None
 
 
-def collect_with_fallback(
-    client: "OllamaClient", model_name: str, payload: list[dict], fallback_clients,
-    console: "Console", streamer=None, *,
-    collect_response_fn: Callable[..., str] = collect_response,
-    thinking_status: Callable[..., Any],
-) -> tuple[str, Any, str]:
-    """Coleta resposta e troca de provider apenas para falhas recuperáveis."""
-    def collect_with_stream_sink(active_client, active_model):
-        if streamer is None:
-            return collect_response_fn(active_client, active_model, payload)
-        from .delta_stream import reset_sink, set_sink
-
-        token = set_sink(streamer)
-        try:
-            return collect_response_fn(active_client, active_model, payload)
-        finally:
-            reset_sink(token)
-
+def texto_de_pseudo_json(resposta: str) -> str | None:
+    """Conversa que um modelo pequeno embrulhou em JSON de ferramenta inexistente."""
     try:
-        from .cost_meter import provider_from_client
-
-        primary_provider = provider_from_client(client)
-    except Exception:
-        primary_provider = getattr(client, "_provider", None) or "openai"
-
-    try:
-        from .circuit_breaker import global_cb
-
-        circuit_breaker_available = True
-    except Exception:
-        circuit_breaker_available = False
-        global_cb = None  # type: ignore[assignment]
-
-    primary_failed_exc: Exception | None = None
-    if circuit_breaker_available and global_cb is not None and global_cb.is_open(primary_provider):
-        console.print(
-            f"[yellow]⚡ Circuit OPEN para '{primary_provider}' — saltando para fallback[/yellow]"
-        )
-    else:
-        try:
-            with thinking_status(console, model_name):
-                response = collect_with_stream_sink(client, model_name)
-            if circuit_breaker_available and global_cb is not None:
-                global_cb.record_success(primary_provider)
-            return response, client, model_name
-        except (OllamaError, OpenAIClientError) as primary_exc:
-            if circuit_breaker_available and global_cb is not None:
-                global_cb.record_failure(primary_provider, primary_exc)
-            if not fallback_clients:
-                raise
-            should_fallback = True
-            try:
-                from .error_classifier import classify_api_error
-
-                should_fallback = classify_api_error(primary_exc).should_fallback
-            except Exception:
-                pass
-            if not should_fallback:
-                raise
-            primary_failed_exc = primary_exc
-    if not fallback_clients:
-        if primary_failed_exc is not None:
-            raise primary_failed_exc
-        raise OllamaError("Circuit OPEN e sem fallback configurado")
-
-    for fallback_entry in fallback_clients:
-        fallback_client, fallback_model = fallback_entry[0], fallback_entry[1]
-        fallback_label = (
-            fallback_entry[2] if len(fallback_entry) > 2
-            else getattr(fallback_client, "default_model", fallback_model)
-        )
-        try:
-            from .cost_meter import provider_from_client
-
-            fallback_provider = provider_from_client(fallback_client)
-        except Exception:
-            fallback_provider = getattr(fallback_client, "_provider", None) or "openai"
-        if circuit_breaker_available and global_cb is not None and global_cb.is_open(fallback_provider):
-            console.print(f"[dim]  Fallback {fallback_label}: circuit OPEN, pulando[/dim]")
-            continue
-        console.print(
-            f"[yellow]⚡ Provider falhou — tentando fallback: [bold]{fallback_label}[/bold][/yellow]"
-        )
-        try:
-            with thinking_status(console, fallback_model):
-                response = collect_with_stream_sink(fallback_client, fallback_model)
-            if circuit_breaker_available and global_cb is not None:
-                global_cb.record_success(fallback_provider)
-            return response, fallback_client, fallback_model
-        except Exception as fallback_exc:
-            if circuit_breaker_available and global_cb is not None:
-                global_cb.record_failure(fallback_provider, fallback_exc)
-            should_compress = False
-            try:
-                from .error_classifier import classify_api_error
-
-                should_compress = classify_api_error(fallback_exc).should_compress
-            except Exception:
-                pass
-            if should_compress:
-                console.print(
-                    "[yellow]⚠ Payload grande demais para os providers — "
-                    "interrompendo a varredura de fallbacks para comprimir o contexto.[/yellow]"
-                )
-                raise
-            console.print(f"[dim]  Fallback {fallback_label} também falhou: {fallback_exc}[/dim]")
-
-    if primary_failed_exc is not None:
-        raise primary_failed_exc
-    raise OllamaError("Todos os providers estão com circuit OPEN ou falharam")
+        obj = json.loads(resposta.strip())
+    except ValueError:
+        return None
+    args = obj.get("args") if isinstance(obj, dict) else None
+    for chave in ("conteudo", "content", "text", "resposta", "message", "mensagem", "response"):
+        if isinstance(args, dict) and isinstance(args.get(chave), str):
+            return args[chave]
+    return None

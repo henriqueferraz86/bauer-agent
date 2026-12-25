@@ -13,7 +13,7 @@ import pytest
 
 from bauer.error_classifier import FailReason, classify_api_error
 from bauer.openai_client import OpenAIClientError
-from bauer.provider_retry import is_retryable_provider_error
+from bauer.provider_retry import is_transient_failure
 
 BEELINK = ("Erro HTTP: peer closed connection without sending complete message "
            "body (incomplete chunked read)")
@@ -29,7 +29,7 @@ BEELINK = ("Erro HTTP: peer closed connection without sending complete message "
 def test_transport_drops_are_transient(message):
     error = OpenAIClientError(message)
     assert classify_api_error(error).reason is FailReason.TIMEOUT
-    assert is_retryable_provider_error(error)
+    assert is_transient_failure(error)
 
 
 def test_wrapped_transport_cause_is_transient_even_with_a_vague_message():
@@ -40,12 +40,12 @@ def test_wrapped_transport_cause_is_transient_even_with_a_vague_message():
             raise OpenAIClientError("Erro HTTP: algo deu errado") from cause
     except OpenAIClientError as error:
         assert classify_api_error(error).reason is FailReason.TIMEOUT
-        assert is_retryable_provider_error(error)
+        assert is_transient_failure(error)
 
 
 def test_auth_errors_stay_permanent():
     error = OpenAIClientError("[Provedor HTTP 401] Unauthorized: invalid api key", status_code=401)
-    assert not is_retryable_provider_error(error)
+    assert not is_transient_failure(error)
 
 
 def test_loop_round_retries_the_beelink_error(monkeypatch):

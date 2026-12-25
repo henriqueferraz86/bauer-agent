@@ -7,11 +7,14 @@ Conservador: sem profiles/sem client → o turno usa o modelo padrão.
 
 from __future__ import annotations
 
+import pytest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from bauer.model_router import ModelProfile
 from bauer.tool_router import ToolRouter
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 def _capture_client(seen: dict, provider: str = "openrouter") -> MagicMock:
@@ -46,8 +49,7 @@ def _run_session(tmp_path: Path, message: str, *, profiles=None, route_client_fn
     client = _capture_client(seen, provider=client_provider)
     console = Console(record=True, width=120)
 
-    with patch("builtins.input", side_effect=[message, EOFError]), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("builtins.input", side_effect=[message, EOFError]):
         run_agent_session(
             client, "primary-model", 4096, console, router,
             route_profiles=profiles, route_client_fn=route_client_fn,
@@ -126,8 +128,7 @@ def test_routed_client_not_sticky_across_turns(tmp_path: Path):
     other = _capture_client(other_seen, provider="ollama")
     profiles = {"coding": ModelProfile(name="coding", provider="ollama", model="qwen3-coder")}
 
-    with patch("builtins.input", side_effect=["crie um script python", "qual a capital da frança e por que ela é historicamente relevante?", EOFError]), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("builtins.input", side_effect=["crie um script python", "qual a capital da frança e por que ela é historicamente relevante?", EOFError]):
         run_agent_session(
             client, "primary-model", 4096, Console(record=True, width=120), router,
             route_profiles=profiles, route_client_fn=lambda p: other,
@@ -205,8 +206,7 @@ def test_kernel_turn_creates_auditable_run(tmp_path: Path):
     seen: dict = {}
     client = _capture_client(seen)
 
-    with patch("builtins.input", side_effect=["diga oi", EOFError]), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("builtins.input", side_effect=["diga oi", EOFError]):
         run_agent_session(client, "primary-model", 4096, Console(record=True, width=120),
                           ToolRouter(workspace=ws), kernel=kernel)
 
@@ -233,8 +233,7 @@ def test_kernel_kill_switch_blocks_turn_before_llm(tmp_path: Path):
     client = _capture_client(seen)
     console = Console(record=True, width=120)
 
-    with patch("builtins.input", side_effect=["diga oi", EOFError]), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("builtins.input", side_effect=["diga oi", EOFError]):
         run_agent_session(client, "primary-model", 4096, console,
                           ToolRouter(workspace=ws), kernel=kernel)
 
@@ -255,8 +254,7 @@ def test_without_kernel_no_run_is_created(tmp_path: Path):
     seen: dict = {}
     client = _capture_client(seen)
 
-    with patch("builtins.input", side_effect=["diga oi", EOFError]), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("builtins.input", side_effect=["diga oi", EOFError]):
         run_agent_session(client, "primary-model", 4096, Console(record=True, width=120),
                           ToolRouter(workspace=ws))
 

@@ -98,7 +98,7 @@ def test_custo_fixo_do_toolset_local_cabe_na_janela():
                         shell_runner=ShellRunner(workspace=Path("x")),
                         tool_allowlist=_LOCAL_DEFAULT_ALLOWLIST)
     schemas_tokens = len(json.dumps(router.get_tool_schemas())) // 4
-    prompt_tokens = len(_build_system_prompt(router, tool_mode="native")) // 4
+    prompt_tokens = len(_build_system_prompt(router)) // 4
     fixo = schemas_tokens + prompt_tokens
 
     assert fixo < 8000, (

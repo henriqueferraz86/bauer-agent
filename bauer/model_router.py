@@ -189,7 +189,7 @@ class RouteDecision:
     orchestrate: bool = False
     probabilities: dict[str, float] = field(default_factory=dict)
     alternatives: list[Any] = field(default_factory=list)
-    runtime: str = "bauer_native"
+    runtime: str = "agno"
     team_id: str = ""
     agent_id: str = ""
     tools: list[str] = field(default_factory=list)

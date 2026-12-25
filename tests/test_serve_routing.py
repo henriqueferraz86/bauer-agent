@@ -54,8 +54,7 @@ def _run(tmp_path: Path, cfg: Path, message: str):
     mc.chat_stream.side_effect = _cap
     mc._provider = "openrouter"  # mesmo provider dos profiles → reusa o client
 
-    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"), \
-         patch("bauer.agent._try_parse_tool", return_value=None):
+    with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"):
         app = create_app(
             model_name="deepseek/deepseek-v4-flash", applied_context=4096,
             router=ToolRouter(workspace=ws), client=mc, system_prompt="s",

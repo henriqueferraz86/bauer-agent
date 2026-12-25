@@ -15,7 +15,7 @@ class AgentSpec:
     name: str
     version: str = "0.1.0"
     description: str = ""
-    runtime_adapter: str = "bauer_native"
+    runtime_adapter: str = "agno"
     model: str = ""
     provider: str = ""
     instructions: str = ""
@@ -87,7 +87,7 @@ def agent_spec_from_mapping(data: dict[str, Any]) -> AgentSpec:
         name=name,
         version=str(data.get("version") or "0.1.0"),
         description=str(data.get("description") or ""),
-        runtime_adapter=str(data.get("runtime_adapter") or "bauer_native"),
+        runtime_adapter=str(data.get("runtime_adapter") or "agno"),
         model=model_name,
         provider=provider,
         instructions=instructions,

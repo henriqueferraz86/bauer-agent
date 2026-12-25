@@ -104,7 +104,7 @@ class RunManager:
         *,
         session_id: str,
         agent_id: str = "default",
-        runtime_adapter: str = "bauer_native",
+        runtime_adapter: str = "agno",
         input: dict[str, Any] | None = None,
         status: RunStatus = "queued",
     ) -> Run:

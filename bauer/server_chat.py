@@ -65,8 +65,6 @@ class ChatRouteDependencies:
     record_turn_budget: Callable[[Any, str, str], None]
     format_response: Callable[[str], str]
     public_tool_log: Callable[[list[dict] | None], list[dict]]
-    run_one_turn_with_fallback: Callable[[Any, Any, Any, str, list[Any]], tuple[str, list[Any]]]
-    runtime_mode: Callable[[], str]
     run_agno_turn: Callable[..., tuple[str, list[dict[str, Any]]]]
     logger: logging.Logger
     new_project_context: Callable[[Any], Any] | None = None
@@ -109,16 +107,11 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
             ctx.add_ephemeral_system(message)
         capture = approvals.capture(session_id, deps.effective_workspace(active_router), message) if approvals else nullcontext()
         with capture:
-            if deps.runtime_mode() == "agno":
-                response, tool_log = deps.run_agno_turn(
-                    ctx, active_router, turn_client, turn_model, route,
-                    session_id=session_id, run_id=run_id,
-                    agent_id=resolved.get("agent_id") or "serve.chat",
-                )
-            else:
-                response, tool_log = deps.run_one_turn_with_fallback(
-                    ctx, active_router, turn_client, turn_model, deps.fallback_clients,
-                )
+            response, tool_log = deps.run_agno_turn(
+                ctx, active_router, turn_client, turn_model, route,
+                session_id=session_id, run_id=run_id,
+                agent_id=resolved.get("agent_id") or "serve.chat",
+            )
         prompt = approvals.prompt(session_id, deps.effective_workspace(active_router), presented=False) if approvals else _allowlist_authorization_prompt(tool_log)
         return prompt or response, tool_log
 
@@ -216,7 +209,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 session_id=session_id,
                 agent_id=request_agent_id,
                 input=deps.run_input(req.message, "/chat", resolved),
-                runtime_adapter=deps.runtime_mode(),
+                runtime_adapter="agno",
             ),
             executor=executor,
         )
@@ -289,7 +282,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         run = deps.run_manager.create_run(
             session_id=session_id,
             agent_id=request_agent_id,
-            runtime_adapter=deps.runtime_mode(),
+            runtime_adapter="agno",
             input=deps.run_input(req.message, "/chat", resolved),
             status="running",
         )
