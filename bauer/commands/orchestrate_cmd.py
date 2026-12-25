@@ -98,6 +98,7 @@ def orchestrate_run(
     agent_name: str = typer.Option("", "--agent", "-a", help="Agent especializado a usar (ex: python-expert)"),
     planner: str = typer.Option("", "--planner", help="Modelo planejador (padrao: qwen3:0.6b)"),
     synthesizer: str = typer.Option("", "--synthesizer", help="Modelo sintetizador (padrao: phi4-mini)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Executa o plano sem pedir confirmacao"),
     interactive: bool = typer.Option(False, "--interactive", "-i", help="Modo passo-a-passo (confirma cada onda antes de executar)"),
     resume: bool = typer.Option(False, "--resume", "-r", help="Retoma execucao anterior interrompida"),
     mode: str = typer.Option("sync", "--mode", help="sync | hybrid | durable"),
@@ -436,7 +437,14 @@ def orchestrate_run(
                 console.print(f"    {s['id']}. {s['goal']} {tools_tag}{agent_tag} {deps_tag}")
 
         # Confirmacao do plano (sempre — nao apenas em modo interativo)
-        if not typer.confirm("\nExecutar plano?", default=True):
+        try:
+            _aprovado = yes or typer.confirm("\nExecutar plano?", default=True)
+        except typer.Abort:
+            # Sem terminal não há quem responda: antes saía com código 0 e sem motivo.
+            console.print("\n[red]Sem terminal para confirmar o plano; nada foi executado.[/red] "
+                          "Use --yes para executar sem confirmacao.")
+            raise typer.Exit(code=1) from None
+        if not _aprovado:
             console.print("[dim]Cancelado.[/dim]")
             orch.clear_progress(task)
             if _agent_system_patch:
@@ -568,18 +576,28 @@ def orchestrate_run(
         sys.stdout.flush()
         _fechar_run_orquestracao(_orq_kernel, _orq_run, final)
 
+    except typer.Exit as exc:
+        # Saída deliberada, já explicada. É um RuntimeError: sem este ramo o de
+        # baixo a engolia e o comando terminava com código 0.
+        _codigo = exc.exit_code
+        _fechar_run_orquestracao(_orq_kernel, _orq_run, None, erro="encerrado antes de executar o plano")
     except Exception as exc:
+        _codigo = 1
         from ..openai_client import OpenAIClientError as _OCE
         from ..ollama_client import OllamaError as _OE
         _err_type = "Ollama" if isinstance(exc, _OE) else "Provider" if isinstance(exc, _OCE) else "Erro"
         console.print(f"\n[red]{_err_type} no orquestrador:[/red] {exc}")
         console.print("[dim]Use --resume para retomar de onde parou.[/dim]")
         _fechar_run_orquestracao(_orq_kernel, _orq_run, None, erro=str(exc))
+    else:
+        _codigo = 0
 
     # Restaura system prompt original se foi patchado pelo agent
     if _agent_system_patch:
         _mod, _orig = _agent_system_patch
         _mod._build_system_prompt = _orig  # type: ignore[attr-defined]
+    if _codigo:
+        raise typer.Exit(code=_codigo)
 
 
 def _fechar_run_orquestracao(kernel, run, final: "str | None", *, erro: str = "") -> None:

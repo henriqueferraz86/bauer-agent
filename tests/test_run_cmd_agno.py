@@ -90,7 +90,8 @@ def test_provider_indisponivel_cai_para_o_proximo(rodada, status):
     texto, _ = rodada(*falhas, _texto("ok"), fallbacks=RESERVA)
     assert texto == "ok"
     # Espera e repete duas vezes no mesmo provider antes de trocar.
-    assert [(s["provider"], s["model"]) for s in rodada.modelo.specs] == [("openrouter", "m1")] * 3 + [("openai", "m2")]
+    assert len(rodada.modelo.mensagens) == 4
+    assert [(s["provider"], s["model"]) for s in rodada.modelo.specs] == [("openrouter", "m1"), ("openai", "m2")]
 
 
 def test_falha_passageira_continua_no_mesmo_provider_sem_repetir_a_acao(rodada, monkeypatch):

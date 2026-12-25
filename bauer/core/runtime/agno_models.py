@@ -11,6 +11,7 @@ chave de um provider para outro.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import re
@@ -66,12 +67,14 @@ def ollama_context(config: Any, model_name: str) -> int | None:
     return int(valor) if isinstance(valor, int) and valor > 0 else None
 
 
-def observe_model(model: Any) -> Any:
+def observe_model(model: Any, on_failed_call: Any = None) -> Any:
     """Guarda no modelo o que os eventos do Agno não trazem.
 
     - ``bauer_last_error``: a exceção do provider. ``RunError`` só traz o texto;
       429, 503 e 400 chegam iguais, e sem o status HTTP não há como decidir
       entre trocar de provider e desistir.
+    - ``on_failed_call``: chamado a cada chamada ao provider que falhou; ela não
+      vira evento nem tem uso informado.
     - ``bauer_messages``: a lista viva da conversa. A última mensagem tem o custo
       da chamada, que ``ModelRequestCompleted`` omite.
     """
@@ -89,8 +92,129 @@ def observe_model(model: Any) -> Any:
 
     model.bauer_last_error = model.bauer_messages = None
     model.response_stream = response_stream
+    _retry_transient_calls(model, on_failed_call)
     _recover_textual_calls(model)
     return model
+
+
+def _wait_provider(exc: Exception, attempt: int) -> bool:
+    """Falha passageira: espera e devolve True para repetir a mesma chamada.
+
+    A espera obedece ao ``ExecutionControl``: cancelar, kill-switch e orçamento
+    sobem como ``ProviderRetryInterrupted``, sem outra chamada ao provider.
+    """
+    from ... import provider_retry
+    from ...delta_stream import emit_provider_retry, emit_round_start
+    from ...execution_control import current_control
+
+    if attempt > provider_retry.MAX_CONSECUTIVE_RETRIES or not provider_retry.is_transient_failure(exc):
+        return False
+    control = current_control()
+    stop = control.check if control is not None else None
+    provider_retry.check_provider_retry_interrupt(interrupt_check=stop)
+    delay = provider_retry.retry_delay_s(attempt)
+    emit_provider_retry(attempt, delay)
+    provider_retry.wait_provider_retry(delay, interrupt_check=stop)
+    emit_round_start()
+    return True
+
+
+def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
+    """Repete a CHAMADA ao provider, nunca o turno: nenhuma ação roda de novo.
+
+    Só repete enquanto nada da resposta saiu; depois disso repetir duplicaria o
+    texto já mostrado.
+    """
+    from agno.exceptions import RunCancelledException
+
+    from ...provider_retry import ProviderRetryInterrupted
+
+    interrupted = (ProviderRetryInterrupted, RunCancelledException)
+
+    def failed() -> None:
+        if on_failed_call is not None:
+            on_failed_call()
+
+    def visible(delta: Any) -> bool:
+        return any(getattr(delta, field, None) for field in ("content", "tool_calls", "reasoning_content"))
+
+    def stream(original: Any) -> Any:
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            attempt, started = 0, False
+            while True:
+                try:
+                    for delta in original(*args, **kwargs):
+                        started = started or visible(delta)
+                        yield delta
+                    return
+                except interrupted:
+                    raise
+                except Exception as exc:
+                    failed()
+                    attempt += 1
+                    if started or not _wait_provider(exc, attempt):
+                        raise
+        return wrapped
+
+    def astream(original: Any) -> Any:
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            attempt, started = 0, False
+            while True:
+                try:
+                    async for delta in original(*args, **kwargs):
+                        started = started or visible(delta)
+                        yield delta
+                    return
+                except interrupted:
+                    raise
+                except Exception as exc:
+                    failed()
+                    attempt += 1
+                    # Em thread: a espera não pode parar o servidor inteiro.
+                    if started or not await asyncio.to_thread(_wait_provider, exc, attempt):
+                        raise
+        return wrapped
+
+    def call(original: Any) -> Any:
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            attempt = 0
+            while True:
+                try:
+                    return original(*args, **kwargs)
+                except interrupted:
+                    raise
+                except Exception as exc:
+                    failed()
+                    attempt += 1
+                    if not _wait_provider(exc, attempt):
+                        raise
+        return wrapped
+
+    def acall(original: Any) -> Any:
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            attempt = 0
+            while True:
+                try:
+                    return await original(*args, **kwargs)
+                except interrupted:
+                    raise
+                except Exception as exc:
+                    failed()
+                    attempt += 1
+                    if not await asyncio.to_thread(_wait_provider, exc, attempt):
+                        raise
+        return wrapped
+
+    _wrap_calls(model, stream, astream, call, acall)
+
+
+def _wrap_calls(model: Any, stream: Any, astream: Any, call: Any, acall: Any) -> None:
+    """Envolve os quatro pontos em que o Agno fala com o provider."""
+    for name, wrap in (("process_response_stream", stream), ("aprocess_response_stream", astream),
+                       ("_process_model_response", call), ("_aprocess_model_response", acall)):
+        original = getattr(model, name, None)
+        if callable(original):
+            setattr(model, name, wrap(original))
 
 
 def _recover_textual_calls(model: Any) -> None:
@@ -136,11 +260,7 @@ def _recover_textual_calls(model: Any) -> None:
             return result
         return wrapped
 
-    for name, wrap in (("process_response_stream", stream), ("aprocess_response_stream", astream),
-                       ("_process_model_response", call), ("_aprocess_model_response", acall)):
-        original = getattr(model, name, None)
-        if callable(original):
-            setattr(model, name, wrap(original))
+    _wrap_calls(model, stream, astream, call, acall)
 
 
 def build_agno_model(config: Any, provider: str, model_name: str) -> Any:

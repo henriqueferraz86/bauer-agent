@@ -107,3 +107,14 @@ def test_local_loop_refuses_a_cloud_provider(tmp_path):
         resposta = client.post("/loop", json={"message": "x"})
     assert resposta.status_code == 503 and "--local" in resposta.json()["detail"]
     cliente.chat_stream.assert_not_called()
+
+
+def test_boot_provider_comes_from_the_config(tmp_path):
+    """O login do ChatGPT não tem o provider no endereço e virava "ollama"."""
+    from bauer.chatgpt_backend import ChatGPTBackendClient
+
+    config = _cfg(tmp_path)
+    config.write_text(config.read_text(encoding="utf-8").replace("provider: openrouter", "provider: openai"),
+                      encoding="utf-8")
+    with TestClient(_app(tmp_path, config, ChatGPTBackendClient(access_token="t", model="m"))) as client:
+        assert client.get("/status").json()["provider"] == "openai"

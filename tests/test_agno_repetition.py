@@ -261,3 +261,62 @@ def test_chamada_escrita_como_texto_vale_no_agentos(monkeypatch, stream):
 
     asyncio.run(roda())
     assert lidos == [1] and respostas == []
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_provider_sobrecarregado_no_agentos_repete_so_a_chamada(monkeypatch, stream):
+    from agno.agent import Agent
+    from agno.exceptions import ModelProviderError
+
+    from bauer.core.runtime.adapters.agno_adapter import OfflineAgnoModel
+    from bauer.core.runtime.agno_models import observe_model
+
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda n: 0.0)
+    respostas = [ModelProviderError("caiu", status_code=503), "fim"]
+    falhas = []
+    modelo = OfflineAgnoModel(id="x")
+
+    def proxima():
+        item = respostas.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return ModelResponse(role="assistant", content=item)
+
+    async def ainvoke(self, *a, **k):
+        return proxima()
+
+    async def ainvoke_stream(self, *a, **k):
+        yield proxima()
+
+    monkeypatch.setattr(type(modelo), "ainvoke", ainvoke)
+    monkeypatch.setattr(type(modelo), "ainvoke_stream", ainvoke_stream)
+    agente = Agent(model=observe_model(modelo, lambda: falhas.append(1)), telemetry=False)
+
+    async def roda():
+        if stream:
+            async for _ in agente.arun("x", stream=True):
+                pass
+        else:
+            await agente.arun("x")
+
+    asyncio.run(roda())
+    assert respostas == [] and falhas == [1]
+
+
+def test_falha_depois_de_texto_mostrado_nao_repete(monkeypatch):
+    from agno.exceptions import ModelProviderError
+
+    from bauer.core.runtime.agno_models import observe_model
+
+    chamadas = []
+
+    class Modelo:
+        def process_response_stream(self):
+            chamadas.append(1)
+            yield ModelResponse(content="metade")
+            raise ModelProviderError("caiu", status_code=503)
+
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda n: 0.0)
+    with pytest.raises(ModelProviderError):
+        list(observe_model(Modelo()).process_response_stream())
+    assert chamadas == [1]

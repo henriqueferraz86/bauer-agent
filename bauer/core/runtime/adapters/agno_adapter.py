@@ -511,10 +511,6 @@ class AgnoRuntimeAdapter:
             cancelled = isinstance(exc, ProviderRetryInterrupted) or _is_agno_cancellation(exc)
             provider_error = None if cancelled else getattr(
                 getattr(agent, "model", None), "bauer_last_error", None)
-            if provider_error is not None:
-                # A chamada existiu e o provider não disse quanto usou: conta como
-                # uso desconhecido, igual ao motor nativo.
-                self._report_run_cost(SimpleNamespace(metrics=None), request)
             if calls_reported:
                 pass  # só a chamada em voo se perde
             elif any(partial_usage.values()):
@@ -845,6 +841,10 @@ class AgnoRuntimeAdapter:
             return None
         return getattr(messages[-1], "metrics", None)
 
+    def _report_failed_call(self, spec: dict[str, Any]) -> None:
+        """A chamada existiu e o provider não disse quanto usou: uso desconhecido."""
+        self._report_run_cost(SimpleNamespace(metrics=None), {"agent_spec": spec})
+
     def _report_run_cost(self, event: Any, request: dict[str, Any]) -> None:
         """Feed Agno's RunMetrics to the active cost_sink, same accounting as bauer_native.
 
@@ -978,7 +978,7 @@ class AgnoRuntimeAdapter:
         return Agent(
             id=str(spec.get("id") or spec.get("name") or f"agno-agent-{uuid4()}"),
             name=str(spec.get("name") or "Agno Bauer Agent"),
-            model=observe_model(model),
+            model=observe_model(model, lambda: self._report_failed_call(spec)),
             db=None if stateless else self._build_db(),
             tools=tools,
             tool_call_limit=spec.get("tool_call_limit"),
@@ -1006,7 +1006,9 @@ class AgnoRuntimeAdapter:
         mode = str(spec.get("mode") or "coordinate").strip().lower()
         team_mode = getattr(TeamMode, mode, TeamMode.coordinate)
         instructions = self._instructions_from_spec(supervisor)
-        team_model = self._build_model(supervisor)
+        from ..agno_models import observe_model
+
+        team_model = observe_model(self._build_model(supervisor), lambda: self._report_failed_call(supervisor))
         return Team(
             id=str(spec.get("id") or f"agno-team-{uuid4()}"),
             name=str(spec.get("name") or "Bauer Agno Team"),
