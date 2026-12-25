@@ -86,9 +86,71 @@ def test_rodada_nao_grava_uma_segunda_copia_da_conversa(rodada):
 @pytest.mark.parametrize("status", [429, 503])
 def test_provider_indisponivel_cai_para_o_proximo(rodada, status):
     rodada.ctx.add_user("oi")
-    texto, _ = rodada(ModelProviderError("falhou aqui", status_code=status), _texto("ok"), fallbacks=RESERVA)
+    falhas = [ModelProviderError("falhou aqui", status_code=status) for _ in range(3)]
+    texto, _ = rodada(*falhas, _texto("ok"), fallbacks=RESERVA)
     assert texto == "ok"
-    assert [(s["provider"], s["model"]) for s in rodada.modelo.specs] == [("openrouter", "m1"), ("openai", "m2")]
+    # Espera e repete duas vezes no mesmo provider antes de trocar.
+    assert [(s["provider"], s["model"]) for s in rodada.modelo.specs] == [("openrouter", "m1")] * 3 + [("openai", "m2")]
+
+
+def test_falha_passageira_continua_no_mesmo_provider_sem_repetir_a_acao(rodada, monkeypatch):
+    esperas = []
+    monkeypatch.setattr("bauer.provider_retry.wait_provider_retry", lambda s, **k: esperas.append(s))
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda n: 5.0 * n)
+    rodada.ctx.add_user("crie a.txt")
+    texto, log = rodada(_escreve("a.txt"), ModelProviderError("caiu", status_code=503), _texto("pronto"),
+                        fallbacks=RESERVA)
+    assert (texto, [t["tool"] for t in log], esperas) == ("pronto", ["write_file"], [5.0])
+    assert {s["model"] for s in rodada.modelo.specs} == {"m1"}
+
+
+def test_cancelar_durante_a_espera_nao_chama_o_provider_de_novo(rodada):
+    motivo = []
+
+    def espera(_s, *, interrupt_check=None, **_k):
+        motivo.append("cancelled")
+        from bauer.provider_retry import check_provider_retry_interrupt
+        check_provider_retry_interrupt(interrupt_check=interrupt_check)
+
+    rodada.ctx.add_user("crie a.txt")
+    controle = ExecutionControl(check_callback=lambda: motivo[-1] if motivo else None)
+    with pytest.MonkeyPatch.context() as mp, controle.activate():
+        mp.setattr("bauer.provider_retry.wait_provider_retry", espera)
+        with pytest.raises(ProviderRetryInterrupted) as exc:
+            rodada(_escreve("a.txt"), ModelProviderError("caiu", status_code=503), _texto("nunca"), fallbacks=RESERVA)
+    assert exc.value.reason == "cancelled"
+    assert [t["tool"] for t in exc.value.partial_tool_log] == ["write_file"]
+    assert len(rodada.modelo.specs) == 1
+
+
+def test_atividade_ao_vivo_mostra_a_ferramenta_e_a_espera(rodada):
+    from bauer.delta_stream import reset_sink, set_sink
+
+    class Painel:
+        visto = []
+        on_delta = lambda self, texto, **_: self.visto.append(texto)  # noqa: E731
+        on_round = lambda self: self.visto.append("nova")  # noqa: E731
+        on_tool = lambda self, nome: self.visto.append(nome)  # noqa: E731
+        on_retry = lambda self, tentativa, espera: self.visto.append(f"espera {tentativa}")  # noqa: E731
+
+    token = set_sink(Painel())
+    try:
+        rodada.ctx.add_user("crie a.txt")
+        rodada(_escreve("a.txt"), ModelProviderError("caiu", status_code=503), _texto("pronto"))
+    finally:
+        reset_sink(token)
+    assert Painel.visto == ["write_file", "nova", "espera 1", "nova", "pronto"]
+
+
+def test_chamada_que_falhou_entra_na_conta_como_uso_desconhecido(rodada):
+    vistas = []
+    token = cost_sink.set(lambda provider, model, uso, custo: vistas.append(bool(uso)))
+    try:
+        rodada.ctx.add_user("oi")
+        rodada(ModelProviderError("caiu", status_code=503), _texto("ok"))
+    finally:
+        cost_sink.reset(token)
+    assert len(vistas) == 2
 
 
 def test_erro_definitivo_nao_gasta_o_fallback_e_leva_o_status(rodada):
@@ -101,9 +163,10 @@ def test_erro_definitivo_nao_gasta_o_fallback_e_leva_o_status(rodada):
 
 def test_fallback_sabe_o_que_o_primeiro_ja_executou(rodada):
     rodada.ctx.add_user("crie a.txt")
-    _, log = rodada(_escreve("a.txt"), ModelProviderError("caiu", status_code=503), _texto("pronto"),
-                    fallbacks=RESERVA)
+    falhas = [ModelProviderError("caiu", status_code=503) for _ in range(3)]
+    _, log = rodada(_escreve("a.txt"), *falhas, _texto("pronto"), fallbacks=RESERVA)
     assert [t["tool"] for t in log] == ["write_file"]
+    assert rodada.modelo.specs[-1]["model"] == "m2"
     assert _papeis(rodada.modelo.mensagens[-1]) == ["system", "user", "assistant", "tool"]
 
 
@@ -169,7 +232,7 @@ def test_custo_das_chamadas_concluidas_sobrevive_a_falha(rodada):
             rodada(com_uso, ModelProviderError("caiu", status_code=400))
     finally:
         cost_sink.reset(token)
-    assert len(usos) == 1
+    assert len(usos) == 2 and usos[1][2] == {}  # a que falhou, sem uso informado
     assert usos[0][:2] == ("openrouter", "m1")
     assert (usos[0][2]["prompt_tokens"], usos[0][2]["completion_tokens"]) == (100, 20)
 

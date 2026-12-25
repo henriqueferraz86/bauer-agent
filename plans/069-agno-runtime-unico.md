@@ -147,7 +147,7 @@ Um PR por caminho, do menor para o maior risco: benchmarks e `tools/media.py` �
 Telegram. O Kernel ainda envolve tudo nesta fase.
 
 **Andamento:** benchmark migrado na sprint 88, `agent run-one` na 89 e
-`bauer run` na 90 e `orchestrator.py` na 92. `tools/media.py` não usa o laço
+`bauer run` na 90, `orchestrator.py` na 92 e os dois `/loop` na 93. `tools/media.py` não usa o laço
 nativo (só chamadas avulsas ao provider) e sai desta lista.
 
 A proteção contra repetição foi construída como `tool_hook` do Agno na sprint 91,
@@ -156,7 +156,7 @@ por decisão do operador, em vez de portar o laço antigo. Vale para todos os ca
 **Aceite:** os loops preservam limites de tempo, custo e rodadas, o veredito
 `RESULTADO:` e o cancelamento.
 
-**Registro da fase (parcial; fecha com o `/loop` do Telegram)**
+**Registro da fase (fechada na sprint 93)**
 
 Deu errado e já foi corrigido:
 
@@ -170,6 +170,11 @@ Deu errado e já foi corrigido:
 - Cada recusa comum de ferramenta imprimia um rastro inteiro de erro no terminal.
 - O deepseek-chat às vezes escreve a chamada de ferramenta como texto. O Agno a aceitava
   como resposta, e o orquestrador concluiu "com sucesso" gravando o valor errado.
+- Com o provider sobrecarregado, o Agno desistia na hora, sem a espera do motor antigo.
+  Atingia todos os caminhos já migrados; só apareceu ao migrar o `/loop` da web.
+- Chamada ao modelo que falhava não entrava na contagem do run.
+- O servidor confunde o login do ChatGPT com Ollama ao olhar o endereço do cliente. O
+  `/loop` passou a usar o provider do config; o painel ainda usa a leitura errada.
 - A resposta final vinha misturada com a narração entre ferramentas.
 - O reuso de resultados antigo podia responder "feito" por uma tool externa sem executá-la.
 
@@ -177,7 +182,7 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 
 ### Fase 3 — Agno como padrão e período de observação (S + uso real)
 
-**Herdado da fase 2** (lista parcial; resolver antes de trocar os padrões)
+**Herdado da fase 2** (resolver antes de trocar os padrões)
 
 | Tarefa | Tipo | Aceite |
 |---|---|---|
@@ -185,6 +190,9 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 | Benchmark `mini-api` conclui pelo Agno, mas espera os arquivos na raiz e o `app_factory` os cria em subpasta | bug | o cenário mede o projeto onde ele foi criado; comparar com a linha de base |
 | `bauer orchestrate run` sem terminal para confirmar sai com código 0 e erro vazio | bug | sai com erro e diz como confirmar |
 | `test_replay_same_update_id_does_not_readmit` falhou uma vez sob carga e passou isolado | teste instável | passa 20 vezes seguidas com a máquina ocupada |
+| Chat do painel e dos canais pelo Agno não espera quando o provider está sobrecarregado: chama o adaptador direto, sem passar por `agno_turn` | bug | os dois usam a mesma espera, cancelável, e têm teste |
+| `_detect_provider` do servidor devolve "ollama" para login do ChatGPT e endpoints próprios | bug | painel, janela de contexto e `--local` usam o provider do config |
+| Recuperação de chamada escrita como texto só foi vista em teste automatizado | cobertura | observada com modelo real que escreve a chamada no texto |
 | Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
 | AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |
 | Contagem de repetição entre rodadas de um laço | melhoria | ciclo que atravessa rodadas é detectado, sem reusar leitura antiga |

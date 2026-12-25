@@ -3,7 +3,7 @@
 Hermético: nenhum teste aqui bate em rede, Telegram ou provider LLM real.
 `AgentBackend` é real (sessões/ContextManager/router são puros em memória),
 mas o Kernel é um fake mínimo (admit/continue_run/runs) e o turno do modelo
-(`run_one_turn_with_fallback`) é monkeypatchado — igual ao padrão usado em
+(`run_agno_round`) é monkeypatchado — igual ao padrão usado em
 `tests/test_background_delivery.py`.
 """
 
@@ -146,13 +146,13 @@ def install_kernel(backend, kernel):
 
 
 def fake_turn_completes_in_two_rounds(monkeypatch, text="Trabalho concluído."):
-    """`run_one_turn_with_fallback` que sinaliza conclusão natural (2 rodadas
+    """`run_agno_round` que sinaliza conclusão natural (2 rodadas
     só-texto, mesma semântica de `serve_loop.run_loop_rounds`)."""
-    def _turn(ctx, router, client, model, fallback_clients=None, **kwargs):
+    def _turn(cfg, router, ctx, **kwargs):
         ctx.add_assistant(text)
         return text, []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", _turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", _turn)
 
 
 def wait_for_delivery(received: list, timeout: float = 5.0) -> None:
@@ -540,10 +540,10 @@ def test_provider_error_detail_reaches_the_run_error(tmp_path, monkeypatch):
     kernel = FakeKernel()
     install_kernel(backend, kernel)
 
-    def failing_turn(ctx, router, client, model, fallback_clients=None, **kwargs):
+    def failing_turn(cfg, router, ctx, **kwargs):
         raise RuntimeError("401 Unauthorized: token expirado")
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", failing_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", failing_turn)
     received: list[tuple[str, str]] = []
     channel_execution.register_delivery_channel(
         "tg:", lambda sid, text: received.append((sid, text)) or True,
@@ -566,14 +566,14 @@ def test_loop_reports_cost_and_llm_calls_to_the_kernel(tmp_path, monkeypatch):
     kernel = FakeKernel()
     install_kernel(backend, kernel)
 
-    def _turn(ctx, router, client, model, fallback_clients=None, **kwargs):
+    def _turn(cfg, router, ctx, **kwargs):
         sink = cost_sink.get()
         assert sink is not None, "o /loop precisa instalar o medidor de custo"
         sink("openai", "gpt-fake", {"input_tokens": 10, "output_tokens": 5}, 0.25)
         ctx.add_assistant("Feito.")
         return "Feito.", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", _turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", _turn)
 
     results: list[dict] = []
     original = kernel.continue_run

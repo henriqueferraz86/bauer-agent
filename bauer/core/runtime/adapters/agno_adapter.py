@@ -509,13 +509,19 @@ class AgnoRuntimeAdapter:
                     self._report_run_cost(event, request)
         except Exception as exc:  # noqa: BLE001 — normalize cancellation at the adapter boundary
             cancelled = isinstance(exc, ProviderRetryInterrupted) or _is_agno_cancellation(exc)
+            provider_error = None if cancelled else getattr(
+                getattr(agent, "model", None), "bauer_last_error", None)
+            if provider_error is not None:
+                # A chamada existiu e o provider não disse quanto usou: conta como
+                # uso desconhecido, igual ao motor nativo.
+                self._report_run_cost(SimpleNamespace(metrics=None), request)
             if calls_reported:
                 pass  # só a chamada em voo se perde
             elif any(partial_usage.values()):
                 # Só o evento final traz o total do run. As chamadas já
                 # concluídas foram somadas; a que estava em voo se perde.
                 self._report_run_cost(SimpleNamespace(metrics=SimpleNamespace(**partial_usage)), request)
-            elif sdk_events_seen > 0:
+            elif sdk_events_seen > 0 and provider_error is None:
                 # Nenhuma chamada terminou: a que estava em voo pode ter sido
                 # cobrada, e o SDK não informa o uso dela. O aviso deixa a
                 # lacuna visível em vez de inventar um valor.

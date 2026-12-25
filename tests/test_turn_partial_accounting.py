@@ -227,7 +227,7 @@ def test_cli_real_loop_persists_tools_before_provider_failure(tmp_path, monkeypa
     run = kernel.runs.list_runs()[0]
     assert run.status == "failed"
     assert run.tool_calls_count == 1
-    assert run.llm_calls_count == 1
+    assert run.llm_calls_count == 2  # a que falhou também conta
     assert run.cost_estimate == pytest.approx(0.4)
     assert budget.status()["daily"]["used_usd"] == pytest.approx(run.cost_estimate)
 

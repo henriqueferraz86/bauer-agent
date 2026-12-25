@@ -339,7 +339,7 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
                        "workspace": str(workspace), "limits": limits.to_dict()},
                 # /loop do Telegram: o usuário dispara e sai, igual ao /loop
                 # da web — ver KernelRequest.autonomous.
-                autonomous=True,
+                autonomous=True, runtime_adapter="agno",
             ))
 
             if early is not None:
@@ -370,11 +370,11 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
             store.put(record)
 
             if key in backend._session_overrides:
-                client, model, _provider = backend._session_overrides[key]
+                client, model, provider = backend._session_overrides[key]
             else:
                 client = backend._client
                 model = backend._model_overrides.get(key, backend._model_name)
-            fallback_clients = list(backend._fallback_clients)
+                provider = backend._provider
             release_lock = False  # a thread do loop assume a custódia do lock
     except Exception:  # noqa: BLE001 — nunca traceback no chat
         logger.exception("Falha inesperada admitindo /loop no Telegram")
@@ -387,7 +387,7 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
         backend=backend, store=store, update_id=update_id, run_id=run.id,
         delivery_session_id=delivery_session_id, workspace=workspace, router=router,
         session_key=key, ctx=ctx, lock=lock, client=client, model=model,
-        fallback_clients=fallback_clients, goal=goal, limits=limits,
+        provider=provider, goal=goal, limits=limits,
     )
 
     return (f"🔁 /loop iniciado. run_id={run.id}\n"
@@ -398,12 +398,13 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
 def _spawn_loop_thread(*, backend: Any, store: TelegramLoopStore, update_id: int,
                        run_id: str, delivery_session_id: str, workspace: Path,
                        router: Any, session_key: str, ctx: Any, lock: threading.Lock,
-                       client: Any, model: str, fallback_clients: list, goal: str,
+                       client: Any, model: str, provider: str, goal: str,
                        limits: Any) -> None:
     def _worker() -> None:
-        from .agent import run_one_turn_with_fallback
         from .channel_execution import claim_delivery, deliver_with_retry
+        from .config_loader import load_config
         from .core.kernel import continue_governed
+        from .core.runtime.agno_turn import fallback_targets, loop_control, run_agno_round
         from .privacy import redact_text
         from .serve_loop import run_loop_rounds
 
@@ -414,9 +415,15 @@ def _spawn_loop_thread(*, backend: Any, store: TelegramLoopStore, update_id: int
         stop_reason, last_text, rounds_done = "error", "", 0
 
         def _turn():
-            return run_one_turn_with_fallback(
-                ctx, router, client, model, fallback_clients,
-                budget=budget, interrupt_check=_should_stop,
+            cfg = load_config(backend.config_path)
+            alvo = provider or str(cfg.model.provider)
+            store_raiz = getattr(getattr(getattr(kernel, "runs", None), "store", None), "root", None)
+            return run_agno_round(
+                cfg, router, ctx, provider=alvo, model=model,
+                fallbacks=fallback_targets(cfg, (alvo, model)), run_id=run_id,
+                agent_id="channel.telegram.loop", user_id=f"telegram:{session_key}",
+                runtime_root=store_raiz or backend.sessions_dir.parent / "runtime",
+                event_bus=getattr(kernel, "bus", None), chatgpt_client=client,
             )
 
         def _should_stop() -> str | None:
@@ -426,6 +433,7 @@ def _spawn_loop_thread(*, backend: Any, store: TelegramLoopStore, update_id: int
                 current = kernel.runs.get_run(run_id)
                 if current is not None and current.status == "cancelled":
                     return "cancelled"
+            _sync_cost()
             if budget.is_exhausted:
                 return "budget_exhausted"
             return None
@@ -469,7 +477,8 @@ def _spawn_loop_thread(*, backend: Any, store: TelegramLoopStore, update_id: int
             metrics_box.append(metrics)
             synced_cost[0] = 0.0
             try:
-                with metrics.context(delivery_session_id, run_id):
+                with (metrics.context(delivery_session_id, run_id),
+                      loop_control(workspace, _should_stop, budget).activate()):
                     stop_reason, rounds_done, last_text, all_tools = run_loop_rounds(
                         goal=goal, ctx=ctx, turn_fn=_turn, budget=budget,
                         should_stop=_should_stop, on_round=_on_round,

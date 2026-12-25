@@ -296,7 +296,7 @@ def _wait_loop(client, run_id, timeout_s=30.0):
     raise AssertionError(f"loop não terminou: {body}")
 
 
-def test_loop_records_provenance_and_injects_only_its_workspace(tmp_path):
+def test_loop_records_provenance_and_injects_only_its_workspace(tmp_path, modelo_do_cliente):
     ws = tmp_path / "ws"
     ws.mkdir()
     other = tmp_path / "other"

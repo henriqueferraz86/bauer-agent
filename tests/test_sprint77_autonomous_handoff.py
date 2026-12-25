@@ -236,11 +236,11 @@ def test_handoff_starts_a_real_loop_after_the_turn_releases_the_session(tmp_path
     backend.process(msg)
 
     # Rodadas do loop: concluem com texto (semântica de run_loop_rounds).
-    def loop_turn(ctx, router, client, model, fallbacks=None, **kwargs):
+    def loop_turn(cfg, router, ctx, **kwargs):
         ctx.add_assistant("Fase 11 implementada e testada.")
         return "Fase 11 implementada e testada.", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", loop_turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", loop_turn)
     kernel = _Kernel()
     backend._resolver_kernel = lambda workspace=None: kernel
     delivered: list = []

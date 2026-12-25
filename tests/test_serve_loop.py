@@ -19,6 +19,8 @@ from bauer.autonomous_budget import AutonomousBudget
 from bauer.serve_loop import LOOP_CONFIRM_NUDGE, run_loop_rounds
 from tests._deadlines import ANTI_HANG  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 class _Ctx:
     def __init__(self):
@@ -489,7 +491,7 @@ def test_budget_exhausted_shows_limit_state_not_failed(tmp_path: Path):
 
     # o turno sempre devolve muitas tools → estoura o teto de ferramentas.
     # patch em bauer.agent (import local no create_app) ANTES de montar o app.
-    with patch("bauer.agent.run_one_turn_with_fallback",
+    with patch("bauer.core.runtime.agno_turn.run_agno_round",
                return_value=("trabalhando", [{"tool": "t"}] * 60)):
         app = _app(tmp_path, cfg, client)
         tc = TestClient(app)
@@ -563,14 +565,14 @@ def test_loop_projects_playwright_card_and_resumes_only_after_decision(tmp_path,
     ))
     calls = []
 
-    def turn(ctx, active_router, *args, **kwargs):
+    def turn(cfg, active_router, ctx, **kwargs):
         calls.append(1)
         if len(calls) == 1:
             output = active_router.execute_native_call("run_command", {"command": "playwright --token private-value"})
             return "ferramenta concluída", [{"tool": "run_command", "result": output}]
         return "validação concluída", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", turn)
     monkeypatch.setattr("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "projects.json")
     cfg = _cfg(tmp_path)
     app = create_app(model_name="m", applied_context=4096, router=router, client=MagicMock(),

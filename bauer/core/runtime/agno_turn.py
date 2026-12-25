@@ -59,6 +59,7 @@ def _executa(
         tool_router=router,
         runtime_event_bus=event_bus,
         runtime_policy_root=runtime_root,
+        event_sink=_mostra_atividade,
     )
     result = adapter.run_agent({
         "run_id": run_id,
@@ -99,6 +100,51 @@ def _executa(
     raise exc
 
 
+def _mostra_atividade(evento: dict[str, Any]) -> None:
+    """Leva ao sink ao vivo a ferramenta em uso; o texto o adaptador já leva."""
+    from ...delta_stream import emit_round_start, emit_tool
+
+    tipo = evento.get("event")
+    if tipo == "tool.call.requested":
+        emit_tool(str((evento.get("data") or {}).get("tool_name") or evento.get("tool_name") or ""))
+    elif tipo in {"tool.call.completed", "tool.call.failed"}:
+        emit_round_start()
+
+
+def _espera_provider(exc: Exception, tentativa: int) -> bool:
+    """Falha passageira: espera e devolve True para repetir. Como no motor nativo.
+
+    A espera obedece ao ``ExecutionControl``: cancelar, kill-switch e orçamento
+    sobem como ``ProviderRetryInterrupted`` sem outra chamada ao provider.
+    """
+    from ... import provider_retry
+    from ...delta_stream import emit_provider_retry, emit_round_start
+    from ...execution_control import current_control
+
+    if tentativa > provider_retry.MAX_CONSECUTIVE_RETRIES or not provider_retry.is_transient_failure(exc):
+        return False
+    controle = current_control()
+    parar = controle.check if controle is not None else None
+    provider_retry.check_provider_retry_interrupt(interrupt_check=parar)
+    espera = provider_retry.retry_delay_s(tentativa)
+    emit_provider_retry(tentativa, espera)
+    provider_retry.wait_provider_retry(espera, interrupt_check=parar)
+    emit_round_start()
+    return True
+
+
+def loop_control(workspace: str | Path, should_stop: Any, budget: Any) -> Any:
+    """Controle que aplica os limites do laço também DENTRO da rodada."""
+    from ...autonomous_budget import limit_or_none
+    from ...execution_control import ExecutionControl
+
+    controle = ExecutionControl(workspace=Path(workspace), check_callback=should_stop)
+    # Uma tool que estoura o próprio tempo vira erro para o modelo, não fim do laço.
+    controle.tool_timeout_cancels = False
+    controle.max_tool_calls = limit_or_none(budget.max_tool_calls)
+    return controle
+
+
 def _tool_log(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"tool": str(t.get("tool_name") or "agno.tool"),
              "result": str(t.get("result") or t.get("status") or "completed")} for t in tools]
@@ -124,13 +170,21 @@ def run_agno_turn(
     que não seja ``completed`` sobe como ``AgnoTurnError`` com o motivo.
     """
     instrucoes, tarefa = split_context(context.get_payload())
-    texto, tools = _executa(
-        config, router, provider=str(config.model.provider), model=model or str(config.model.name),
-        instrucoes=instrucoes, run_id=run_id, session_id=session_id, agent_id=agent_id, user_id=user_id,
-        runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=chatgpt_client,
-        entrada={"task": tarefa},
-    )
-    return texto, _tool_log(tools)
+    tentativa = 0
+    while True:
+        try:
+            texto, tools = _executa(
+                config, router, provider=str(config.model.provider), model=model or str(config.model.name),
+                instrucoes=instrucoes, run_id=run_id, session_id=session_id, agent_id=agent_id, user_id=user_id,
+                runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=chatgpt_client,
+                entrada={"task": tarefa},
+            )
+            return texto, _tool_log(tools)
+        except AgnoTurnError as exc:
+            tentativa += 1
+            # Com ações já feitas, repetir a tarefa do zero as executaria de novo.
+            if getattr(exc, "agno_tools", None) or not _espera_provider(exc, tentativa):
+                raise
 
 
 def fallback_targets(config: Any, primary: tuple[str, str]) -> list[tuple[str, str]]:
@@ -190,7 +244,7 @@ def run_agno_round(
 
     alvos = [(provider, model), *fallbacks]
     feitas: list[dict[str, Any]] = []
-    indice, recuperou_vazia = 0, False
+    indice, recuperou_vazia, tentativa = 0, False, 0
     while True:
         provider, model = alvos[indice]
         instrucoes, conversa = _separa(context.get_payload())
@@ -208,9 +262,18 @@ def run_agno_round(
             parciais = getattr(exc, "agno_tools", [])
             _registra_no_contexto(context, parciais, "")
             feitas.extend(parciais)
+            if isinstance(exc, AgnoTurnError):
+                # O contexto já tem o que foi feito: repetir continua daí.
+                tentativa = 1 if parciais else tentativa + 1
+                try:
+                    if _espera_provider(exc, tentativa):
+                        continue
+                except Exception as parou:
+                    parou.partial_tool_log = _tool_log(feitas)  # type: ignore[attr-defined]
+                    raise
             if (isinstance(exc, AgnoTurnError) and indice < len(alvos) - 1
                     and classify_api_error(exc).should_fallback):
-                indice += 1
+                indice, tentativa = indice + 1, 0
                 logging.getLogger("bauer.agno_turn").info(
                     "provider %s falhou; fallback %d/%d", provider, indice, len(alvos) - 1)
                 continue
