@@ -57,6 +57,8 @@ os.environ.setdefault("BAUER_APPROVAL_WAIT_SECONDS", "2")
 # Agno (Agent/Team/Workflow/Eval) envia telemetria anônima para a API da Agno
 # por padrão. A suíte não fala com rede: desligado para todo objeto Agno.
 os.environ["AGNO_TELEMETRY"] = "false"
+# Modelo de eco do adaptador Agno: em produção, modelo não configurado é erro.
+os.environ["BAUER_AGNO_OFFLINE_MODEL"] = "1"
 
 # Mesma hermeticidade para MCP: `MCP_SERVER_<NOME>` no ambiente VENCE o
 # config.yaml na descoberta de servidores, então um dev com MCP configurado

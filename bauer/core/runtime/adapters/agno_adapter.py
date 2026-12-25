@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import math
 import sqlite3
 import threading
@@ -465,7 +466,10 @@ class AgnoRuntimeAdapter:
                     outcome = "cancelled" if agno_event.endswith("Cancelled") else "failed"
                     if outcome == "cancelled":
                         raise _agno_cancelled_exception()
-                    raise RuntimeAdapterError("Agno reported run failed.")
+                    from ....privacy import redact_text
+
+                    motivo = redact_text(getattr(event, "content", None) or "").strip()
+                    raise RuntimeAdapterError(motivo or "Agno reported run failed.")
 
                 content = getattr(event, "content", None)
                 is_team_content = agno_event == "TeamRunContent"
@@ -917,15 +921,16 @@ class AgnoRuntimeAdapter:
         Agent, _, _ = self._require_agno()
         instructions = self._instructions_from_spec(spec)
         model = self._build_model(spec)
+        tools = [] if getattr(model, "supports_native_tools", True) is False else self._map_tools(spec.get("tools"))
+        from ..agno_models import reject_textual_tool_call
+
         return Agent(
             id=str(spec.get("id") or spec.get("name") or f"agno-agent-{uuid4()}"),
             name=str(spec.get("name") or "Agno Bauer Agent"),
             model=model,
             db=self._build_db(),
-            # The browser OAuth Responses adapter currently emits text only;
-            # do not advertise Bauer tools to Agno until function-call parsing
-            # is available for that backend.
-            tools=[] if getattr(model, "supports_native_tools", True) is False else self._map_tools(spec.get("tools")),
+            tools=tools,
+            post_hooks=[reject_textual_tool_call] if tools else None,
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
             instructions=instructions or None,
@@ -1011,6 +1016,11 @@ class AgnoRuntimeAdapter:
             return spec["agno_model"]
         provider, model_name = self._effective_model_spec(spec)
         if not model_name or provider in {"", "local", "offline"} or model_name.startswith("offline"):
+            # O eco parece uma resposta de verdade; só a suíte pode usá-lo.
+            if os.environ.get("BAUER_AGNO_OFFLINE_MODEL") != "1":
+                raise RuntimeAdapterError(
+                    "Nenhum modelo configurado para este agente: defina model.provider e model.name."
+                )
             return OfflineAgnoModel(id=model_name or "offline-echo")
         if provider == "openai":
             oauth_client = self.chatgpt_client or self._chatgpt_oauth_client()
@@ -1018,17 +1028,12 @@ class AgnoRuntimeAdapter:
                 from .chatgpt_oauth_model import build_chatgpt_oauth_model
 
                 return build_chatgpt_oauth_model(oauth_client, model_name)
+        from ..agno_models import build_agno_model
+
         try:
-            from agno.models.openai import OpenAIChat
+            return build_agno_model(self.config, provider, model_name)
         except (ImportError, ModuleNotFoundError) as exc:
-            raise RuntimeAdapterError("Agno provider support requires the 'openai' package.") from exc
-        base_url, api_key = self._provider_connection(provider)
-        kwargs: dict[str, Any] = {"id": model_name}
-        if api_key:
-            kwargs["api_key"] = api_key
-        if base_url:
-            kwargs["base_url"] = base_url
-        return OpenAIChat(**kwargs)
+            raise RuntimeAdapterError(f"Agno: dependência do provider '{provider}' ausente ({exc}).") from exc
 
     def _chatgpt_oauth_client(self) -> Any | None:
         """Resolve the same browser OAuth token used by Bauer CLI/Serve."""
@@ -1067,20 +1072,6 @@ class AgnoRuntimeAdapter:
         if not model_value or model_value == "auto":
             model_value = config_model
         return provider, model_value
-
-    def _provider_connection(self, provider: str) -> tuple[str, str]:
-        cfg = self.config
-        section = getattr(cfg, provider, None)
-        key = str(getattr(section, "api_key", "") or "")
-        if provider == "openrouter":
-            return "https://openrouter.ai/api/v1", key
-        if provider == "ollama":
-            host = str(getattr(section, "host", "http://127.0.0.1:11434") or "http://127.0.0.1:11434").rstrip("/")
-            return f"{host}/v1", key or "ollama"
-        host = str(getattr(section, "host", "") or "").strip().rstrip("/")
-        if host and not host.endswith("/v1"):
-            host = f"{host}/v1"
-        return host, key
 
     def _build_db(self) -> Any:
         _, SqliteDb, _ = self._require_agno()

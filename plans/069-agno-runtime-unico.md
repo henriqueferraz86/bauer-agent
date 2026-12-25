@@ -129,6 +129,10 @@ Depois, protótipos descartáveis, sem alterar produção. Cada um responde sim 
 
 **Aceite:** tabela provider × recurso publicada; nenhum provider configurado cai em eco.
 
+**Resultado (2026-12-25):** concluída na sprint 87; tabela em
+`specs/sprint-87-agno-provider-parity/ARCHITECTURE.md`. Modelos que só escrevem a
+chamada de tool como texto (phi4-mini, qwen2.5-coder:3b) são recusados.
+
 ### Fase 2 — Levar os caminhos só nativos para o Agno (L)
 
 Um PR por caminho, do menor para o maior risco: benchmarks e `tools/media.py` →

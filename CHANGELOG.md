@@ -5,6 +5,17 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 87 — paridade de providers no Agno
+
+- **Segurança:** no motor Agno, providers sem `host` na config (Groq, Mistral,
+  Anthropic, Azure e outros) enviavam a própria chave para `api.openai.com`.
+  Agora a conexão é a mesma do motor nativo; sem endereço, o run falha.
+- Ollama no Agno passa a receber `num_ctx` e `think`; `anthropic` usa a API própria.
+- Modelo não configurado é erro, e não mais uma resposta de eco.
+- Modelo que escreve a chamada de ferramenta como texto termina em falha, com o
+  motivo, em vez de concluir sem executar nada.
+- Login do ChatGPT no Agno informa os tokens gastos e transmite o texto aos poucos.
+
 ### Sprint 86 — provas do Agno como runtime único
 
 - Agno fixado em `>=3.3.6,<3.4` nos testes e na imagem; antes a suíte validava
