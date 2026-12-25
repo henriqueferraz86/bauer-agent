@@ -96,12 +96,13 @@ def test_contexto_que_seria_achatado_e_recusado(payload):
 
 
 def test_modo_declarado_do_agno_bate_com_o_que_ele_executa(tmp_path, modelo_agno):
-    """Tool call escrita como texto (bridge) não executa; a estruturada, sim."""
+    """O prompt pede tool calls estruturados. A escrita no texto só vale se for uma
+    chamada inteira de tool conhecida; dentro de uma explicação não executa."""
     from bauer.runtime_capability import NATIVO, modo_do_motor_agno
 
     pedido = [{"role": "user", "content": "crie ola.txt"}]
     args = {"path": "ola.txt", "content": "oi"}
-    modelo_agno.passos = [ModelResponse(role="assistant", content=json.dumps({"action": "write_file", "args": args}))]
+    modelo_agno.passos = [ModelResponse(role="assistant", content="Use " + json.dumps({"action": "write_file", "args": args}))]
     try:
         _turno(tmp_path, pedido)
     except RuntimeError:

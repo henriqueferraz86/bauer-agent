@@ -176,7 +176,7 @@ def test_chamada_escrita_como_texto_nao_termina_como_sucesso(tmp_path, monkeypat
 
     modelo = _modelo_eco()
     monkeypatch.setattr(type(modelo), "invoke", lambda self, *a, **k: ModelResponse(
-        role="assistant", content='{"name": "estoque", "arguments": {}}'))
+        role="assistant", content='{"name": "outra_tool", "arguments": {}}'))
     executadas = []
 
     def estoque() -> str:

@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 92 — orquestrador pelo Agno
+
+- Os passos com ferramentas de `bauer orchestrate` executam pelo Agno.
+- No Agno, uma chamada de ferramenta que o modelo escreve como texto é executada, e não
+  mais entregue como resposta. Vale para todos os caminhos.
+- Correção: um passo parado pelo kill-switch ou pelo orçamento era repetido.
+
 ### Sprint 91 — proteção contra repetição no Agno
 
 - No motor Agno, uma leitura idêntica devolve o resultado anterior sem executar,

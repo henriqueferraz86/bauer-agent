@@ -36,6 +36,9 @@ def turno(tmp_path, monkeypatch, modelo_agno):
     def roda(*chamadas, tools=("read_file", "write_file", "list_dir"), run_id="r1"):
         passos = []
         for n, lote in enumerate(chamadas):
+            if isinstance(lote, str):
+                passos.append(ModelResponse(role="assistant", content=lote))
+                continue
             lote = lote if isinstance(lote, list) else [lote]
             passos.append(ModelResponse(role="assistant", tool_calls=[
                 {"id": f"c{n}_{k}", "type": "function",
@@ -191,3 +194,70 @@ def test_execucao_assincrona_e_copia_do_agente():
 
     asyncio.run(duas())
     assert n == [1]
+
+
+# ─── Chamada de ferramenta escrita como texto ───
+
+
+@pytest.mark.parametrize("texto", [
+    'python\nfunction<｜tool▁sep｜>read_file\njson\n{"path": "a.txt"}\n',
+    'Vou ler.\n<｜tool▁call▁begin｜>function<｜tool▁sep｜>read_file\n```json\n{"path": "a.txt"}\n```<｜tool▁call▁end｜>',
+    '```json\n{"name": "read_file", "arguments": {"path": "a.txt"}}\n```',
+    '{"id": "x", "function": {"name": "read_file"}, "arguments": {}}'.replace(
+        '"read_file"}', '"read_file", "arguments": {"path": "a.txt"}}'),
+])
+def test_chamada_escrita_como_texto_e_executada(turno, texto):
+    result = turno(texto)
+    assert turno.reais == ["read_file"]
+    assert result["final_text"] == "fim"
+    assert "primeiro" in _resultados(turno)[0]
+
+
+@pytest.mark.parametrize("texto", [
+    'Use assim: {"name": "read_file", "arguments": {"path": "a.txt"}} e pronto.',
+    'function<｜tool▁sep｜>apagar_tudo\njson\n{"path": "a.txt"}',
+    'function<｜tool▁sep｜>read_file\njson\n{"path": ',
+    "Resposta comum.",
+])
+def test_texto_que_nao_e_chamada_valida_nao_executa(texto):
+    from bauer.core.runtime.agno_models import textual_tool_calls
+
+    assert textual_tool_calls(texto, {"read_file"}) == []
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_chamada_escrita_como_texto_vale_no_agentos(monkeypatch, stream):
+    """O AgentOS usa os caminhos assíncronos do Agno, com e sem stream."""
+    from agno.agent import Agent
+
+    from bauer.core.runtime.adapters.agno_adapter import OfflineAgnoModel
+    from bauer.core.runtime.agno_models import observe_model
+
+    lidos, respostas = [], ['{"name": "ler", "arguments": {}}', "fim"]
+    modelo = OfflineAgnoModel(id="x")
+
+    async def ainvoke(self, *a, **k):
+        return ModelResponse(role="assistant", content=respostas.pop(0))
+
+    async def ainvoke_stream(self, *a, **k):
+        yield ModelResponse(role="assistant", content=respostas.pop(0))
+
+    monkeypatch.setattr(type(modelo), "ainvoke", ainvoke)
+    monkeypatch.setattr(type(modelo), "ainvoke_stream", ainvoke_stream)
+
+    def ler() -> str:
+        """Lê."""
+        lidos.append(1)
+        return "ok"
+
+    agente = Agent(model=observe_model(modelo), tools=[ler], telemetry=False)
+
+    async def roda():
+        if stream:
+            async for _ in agente.arun("x", stream=True):
+                pass
+        else:
+            await agente.arun("x")
+
+    asyncio.run(roda())
+    assert lidos == [1] and respostas == []

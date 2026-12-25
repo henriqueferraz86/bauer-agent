@@ -1470,6 +1470,14 @@ class ToolRouter(
             return dict(_TOOL_SECURITY.get(name, _DEFAULT_SECURITY))
         return _effective_security(name)
 
+    @property
+    def policy_root(self) -> Path:
+        return self._policy_root
+
+    @property
+    def event_bus(self):
+        return self._event_bus
+
     def has_capability_tool(self, name: str) -> bool:
         """Whether an Agno capability action is registered on THIS router."""
         return name in _CAPABILITY_TOOLS and name in self._tools

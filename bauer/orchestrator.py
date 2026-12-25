@@ -24,13 +24,16 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 from rich.console import Console
 
-from .agent import _build_system_prompt, run_one_turn
+from .agent import _build_system_prompt
 from .indicators import show_header, show_step, spinning
 from .model_router import ModelRouter
 from .ollama_client import OllamaClient
+from .provider_retry import ProviderRetryInterrupted
 from .unicode_utils import safe_json_dumps as _safe_json_dumps
 from .tool_router import ToolRouter
 
@@ -208,6 +211,7 @@ class AgentOrchestrator:
         config: OrchestratorConfig | None = None,
         planner_client: OllamaClient | None = None,
         console: Console | None = None,
+        bauer_config: Any = None,
     ):
         self.client = client
         self.router = tool_router
@@ -217,6 +221,8 @@ class AgentOrchestrator:
         self._planner_client = planner_client or client
         # Console Rich para streaming de saida em tempo real
         self.console = console
+        # Config do Bauer: os passos com tools rodam pelo Agno e precisam dela.
+        self.bauer_config = bauer_config
 
     # ------------------------------------------------------------------
     # internos — chamadas de modelo
@@ -522,13 +528,15 @@ class AgentOrchestrator:
         # Execução usa self.client (provider principal: Groq, OpenAI, Ollama…).
         # self._planner_client é reservado exclusivamente para planejamento (qwen3:0.6b).
         if needs_tools:
-            base_system = _build_system_prompt(self.router, client=self.client)
+            from .runtime_capability import modo_do_motor_agno
+
+            base_system = _build_system_prompt(self.router, tool_mode=modo_do_motor_agno())
             if agent_system:
                 system_prompt = base_system + f"\n\n# ESPECIALIZACAO DO AGENT '{agent_name}'\n{agent_system}"
             else:
                 system_prompt = base_system
             ctx, _ = self._contexto_do_passo(system_prompt, goal, context_text)
-            response, tool_log = run_one_turn(ctx, self.router, self.client, model_name)
+            response, tool_log = self._turno_com_tools(ctx, model_name, agent_name)
         else:
             if agent_system:
                 system_prompt = agent_system
@@ -547,6 +555,26 @@ class AgentOrchestrator:
             response=response,
             tool_log=tool_log,
         )
+
+    def _turno_com_tools(self, ctx: Any, model_name: str, agent_name: str) -> tuple[str, list[dict]]:
+        from .core.runtime.agno_turn import run_agno_round
+
+        if self.bauer_config is None:
+            raise RuntimeError("orquestrador sem a config do Bauer: passo com ferramentas não pode rodar")
+        run_id = f"orch-{uuid4()}"
+        try:
+            return run_agno_round(
+                self.bauer_config, self.router, ctx,
+                provider=str(self.bauer_config.model.provider), model=model_name, fallbacks=[],
+                run_id=run_id, agent_id=agent_name or "orchestrator", user_id="cli",
+                runtime_root=self.router.policy_root, event_bus=self.router.event_bus,
+                chatgpt_client=self.client,
+            )
+        except ProviderRetryInterrupted as exc:
+            if exc.reason == "cancelled":
+                # O Agno absorve o Ctrl+C; quem orquestra espera o sinal original.
+                raise KeyboardInterrupt from exc
+            raise
 
     def _contexto_do_passo(self, system_prompt: str, goal: str, context_text: str):
         """Contexto de um passo, com as três fontes SEPARADAS.
@@ -587,6 +615,8 @@ class AgentOrchestrator:
         for attempt in range(max_attempts):
             try:
                 return self.execute_step(step, previous_results)
+            except ProviderRetryInterrupted:
+                raise  # kill-switch ou orçamento: repetir desobedeceria a parada
             except Exception as exc:
                 last_exc = exc
                 if attempt < self.config.max_retries:

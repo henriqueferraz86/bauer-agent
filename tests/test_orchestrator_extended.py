@@ -248,33 +248,80 @@ def test_execute_step_with_agent_system(tmp_path: Path):
     assert result.response == "resposta especializada"
 
 
-def test_execute_step_with_tools(tmp_path: Path):
-    """execute_step com tools=True usa run_one_turn."""
-    orch = _make_orch()
-    # Mocka run_one_turn para nao precisar de LLM real
-    with patch("bauer.orchestrator.run_one_turn") as mock_run:
-        mock_run.return_value = ("resultado com tools", [{"tool": "list_dir", "result": "ok"}])
-        step = _step(id=1, goal="liste arquivos", tools=True)
-        result = orch.execute_step(step, [])
-        assert result.response == "resultado com tools"
-        assert len(result.tool_log) == 1
-        assert result.tool_log[0]["tool"] == "list_dir"
+def _orch_agno(tmp_path: Path, **kwargs) -> AgentOrchestrator:
+    from bauer.config_loader import BauerConfig, ModelSection
+
+    orch = _make_orch(workspace=tmp_path, **kwargs)
+    orch.bauer_config = BauerConfig(model=ModelSection(provider="openrouter", name="m"))
+    orch.config.retry_delay_s = 0
+    return orch
 
 
-def test_execute_step_with_tools_and_agent(tmp_path: Path):
+def _chama(nome: str, args: dict):
+    from agno.models.response import ModelResponse
+
+    return ModelResponse(role="assistant", tool_calls=[{
+        "id": "c1", "type": "function", "function": {"name": nome, "arguments": json.dumps(args)}}])
+
+
+def _diz(texto: str):
+    from agno.models.response import ModelResponse
+
+    return ModelResponse(role="assistant", content=texto)
+
+
+def test_execute_step_with_tools(tmp_path: Path, modelo_agno):
+    """O passo com tools roda pelo Agno e vê o resultado dos anteriores."""
+    (tmp_path / "a.txt").write_text("oi", encoding="utf-8")
+    orch = _orch_agno(tmp_path)
+    modelo_agno.passos = [_chama("list_dir", {"path": "."}), _diz("resultado com tools")]
+    anterior = StepResult(id=0, goal="antes", model_used="m", response="VALOR-ANTERIOR")
+    result = orch.execute_step(_step(id=1, goal="liste arquivos", tools=True), [anterior])
+    assert result.response == "resultado com tools"
+    assert [t["tool"] for t in result.tool_log] == ["list_dir"]
+    assert "a.txt" in result.tool_log[0]["result"]
+    visto = "\n".join(str(m.content) for m in modelo_agno.mensagens[0])
+    assert "liste arquivos" in visto and "VALOR-ANTERIOR" in visto
+    assert modelo_agno.specs[0]["model"] == "phi4-mini"  # o modelo que o ModelRouter escolheu
+
+
+def test_execute_step_with_tools_and_agent(tmp_path: Path, modelo_agno):
     """execute_step com tools=True E agent especializado."""
     from bauer.agent_registry import AgentDef, AgentRegistry
     reg = AgentRegistry(path=str(tmp_path / "agents.yaml"))
     reg.save(AgentDef(name="dev", description="d", system="Especialista em codigo."))
 
-    orch = _make_orch()
+    orch = _orch_agno(tmp_path)
     orch.config.agents_file = str(tmp_path / "agents.yaml")
+    modelo_agno.passos = [_diz("codigo gerado")]
+    result = orch.execute_step(_step(id=1, goal="escreva codigo", tools=True, agent="dev"), [])
+    assert result.response == "codigo gerado"
+    assert "Especialista em codigo." in str(modelo_agno.mensagens[0][0].content)
 
-    with patch("bauer.orchestrator.run_one_turn") as mock_run:
-        mock_run.return_value = ("codigo gerado", [])
-        step = _step(id=1, goal="escreva codigo", tools=True, agent="dev")
-        result = orch.execute_step(step, [])
-        assert result.response == "codigo gerado"
+
+def test_passo_com_tools_repete_apos_falha_do_provider(tmp_path: Path, modelo_agno):
+    from agno.exceptions import ModelProviderError
+
+    modelo_agno.passos = [ModelProviderError("fora", status_code=400), _diz("agora foi")]
+    orch = _orch_agno(tmp_path, max_retries=1)
+    assert orch._execute_step_with_retry(_step(tools=True), []).response == "agora foi"
+
+
+def test_ctrl_c_no_passo_interrompe_sem_nova_tentativa(tmp_path: Path, modelo_agno):
+    modelo_agno.passos = [KeyboardInterrupt(), _diz("não deveria")]
+    with pytest.raises(KeyboardInterrupt):
+        _orch_agno(tmp_path, max_retries=2)._execute_step_with_retry(_step(tools=True), [])
+    assert len(modelo_agno.passos) == 1
+
+
+def test_parada_de_seguranca_nao_e_repetida(tmp_path: Path):
+    from bauer.provider_retry import ProviderRetryInterrupted
+
+    orch = _orch_agno(tmp_path, max_retries=2)
+    with patch.object(orch, "execute_step", side_effect=ProviderRetryInterrupted("kill_switch")) as passo:
+        with pytest.raises(ProviderRetryInterrupted):
+            orch._execute_step_with_retry(_step(tools=True), [])
+    assert passo.call_count == 1
 
 
 # ─── _execute_step_with_retry ─────────────────────────────────────────────────

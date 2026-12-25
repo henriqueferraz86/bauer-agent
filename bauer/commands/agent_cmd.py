@@ -450,6 +450,7 @@ def agent(
             orchestrator = AgentOrchestrator(
                 client, router, model_router, orch_cfg,
                 planner_client=_ollama,
+                bauer_config=cfg,
             )
             console.print(
                 f"[dim]Router ativo ({cfg.router.router_model}) -> "
