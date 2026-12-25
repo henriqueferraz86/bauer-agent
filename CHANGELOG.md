@@ -15,6 +15,8 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
   avisa quando o modelo não declara suporte. Uma resposta que é só a chamada escrita ainda é executada.
 - **Corrigido:** quando a proteção contra repetição encerrava uma rodada, o `/loop` abria outra, sem fim. Agora
   o da CLI para na hora; o do painel, do Telegram e do `bauer run` para na segunda rodada seguida.
+- **Corrigido:** o `/loop` da CLI pede confirmação também depois de uma rodada com ferramentas. Sem isso, um
+  trabalho pronto podia fechar como "resposta vazia persistente".
 - **Corrigido:** o teto somado de falhas de ferramenta volta a valer entre as rodadas do `/loop` da CLI.
 - A CLI volta a avisar quando comprime a conversa para caber na janela do modelo.
 

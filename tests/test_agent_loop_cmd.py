@@ -8,6 +8,7 @@ dispatch `/loop` dentro de `run_agent_session`.
 
 from __future__ import annotations
 
+import importlib
 import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -25,6 +26,10 @@ from bauer.config_loader import LoopSection
 from bauer.context_manager import ContextManager
 from bauer.performance_tracker import SessionStats
 from bauer.tool_router import ToolError, ToolRouter
+
+# Antes de qualquer patch: importado durante um, guardaria a classe falsa para os
+# testes seguintes do mesmo processo.
+importlib.import_module("bauer.core.runtime.agno_repetition")
 
 pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
@@ -942,3 +947,23 @@ def test_loop_para_quando_a_protecao_contra_repeticao_encerra_a_rodada(ws: Path)
 
     assert "loop de tool calls repetidas" in output
     assert client.chat_stream.call_count <= 10
+
+
+def test_loop_nao_chama_o_modelo_sem_mensagem_depois_de_rodada_com_tools(ws: Path):
+    """Modelos reais respondem vazio a uma conversa que já termina neles; o
+    trabalho pronto fechava como "resposta vazia persistente"."""
+    vistas: list[list[dict]] = []
+    respostas = ['{"action": "list_dir", "args": {"path": "."}}', "Pronto.", "Tudo feito."]
+
+    def modelo(_modelo, mensagens, **_k):
+        vistas.append(list(mensagens))
+        return iter([respostas.pop(0) if respostas else "Tudo feito."])
+
+    client = MagicMock()
+    client.chat_stream.side_effect = modelo
+    client.last_usage = {}
+
+    output, _, _ = _run_loop(client, ws)
+
+    assert "resposta vazia" not in output
+    assert all(m[-1]["role"] in {"user", "tool"} for m in vistas)

@@ -302,6 +302,8 @@ O que deu errado e foi corrigido:
 
 - O `/loop` não parava quando a proteção contra repetição encerrava a rodada (vinha da fase 3).
 - O teto somado de falhas não valia entre rodadas da CLI.
+- O `/loop` da CLI fechava trabalho pronto como "resposta vazia": a correção da sprint 91 só tinha ido para o
+  laço do painel. Apareceu no teste com modelo real.
 - `/stream` ficou importando um nome apagado, e o mypy não acusa corpo de função sem anotação. Há um teste
   que resolve todos os imports internos.
 
