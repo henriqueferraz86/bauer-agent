@@ -293,11 +293,14 @@ def run(
 
     router = _build_router(cfg, ws, llm_client=client)
 
-    from .agent_cmd import _build_fallback_clients
-    fallback_clients = _build_fallback_clients(cfg, console=console) or None
+    from ..core.runtime.agno_turn import fallback_targets, run_agno_round
+    from ..runtime_capability import modo_do_motor_agno
+    fallbacks = fallback_targets(cfg, (provider_efetivo, model_name))
+    if fallbacks:
+        console.print(f"[dim]Fallback: {len(fallbacks)} modelo(s).[/dim]")
 
     # Contexto do turno (mesmo padrão do serve): system prompt do router.
-    from ..agent import _build_system_prompt, run_one_turn_with_fallback
+    from ..agent import _build_system_prompt
     applied_context = int(getattr(cfg.model, "requested_context", 0) or 8192)
     # O contexto aplicado precisa CHEGAR ao Ollama: sem `options.num_ctx` na
     # requisição ele usa o próprio default (bem menor) e TRUNCA o prompt em
@@ -309,7 +312,7 @@ def run(
 
     ctx, _ = (ContextBuilder(applied_context=applied_context, bus=_bus,
                              run_id=_run_slug)
-              .instrucao("seguranca", _build_system_prompt(router, client=client))
+              .instrucao("seguranca", _build_system_prompt(router, tool_mode=modo_do_motor_agno()))
               .montar())
 
     # Kernel: governa quando ligado no config (mesma admissão da web). Flag
@@ -351,12 +354,34 @@ def run(
         kill_control = RuntimeControl(store=kernel.runs.store)
 
     def _turn_fn():
-        return run_one_turn_with_fallback(ctx, router, client, model_name, fallback_clients)
+        return run_agno_round(
+            cfg, router, ctx, provider=provider_efetivo, model=model_name, fallbacks=fallbacks,
+            run_id=run_id_ativo, agent_id="cli.run", user_id="cli",
+            runtime_root=_root_gov, event_bus=_bus, chatgpt_client=client,
+        )
 
     def _should_stop():
         if kill_control is not None and kill_control.kill_switch_enabled():
             return "kill_switch"
         return None
+
+    # O laço confere os limites entre rodadas; o controle os confere também
+    # DENTRO da rodada (cada evento do Agno e cada tool), senão uma rodada longa
+    # passaria do tempo ou do teto de tools sem ninguém olhar.
+    from ..autonomous_budget import limit_or_none
+    from ..execution_control import ExecutionControl
+    run_id_ativo = _run_slug
+
+    def _motivo_de_parada() -> str | None:
+        _flush_cost_to_budget()
+        return _should_stop() or ("budget_exhausted" if budget.is_exhausted else None)
+
+    controle = ExecutionControl(
+        workspace=ws,
+        check_callback=_motivo_de_parada,
+    )
+    controle.tool_timeout_cancels = False
+    controle.max_tool_calls = limit_or_none(budget.max_tool_calls)
 
     # Custo REAL por rodada → budget. Sem este sink, budget.consume_cost() nunca
     # era chamado: o guardrail --max-cost não disparava e o display mostrava
@@ -420,7 +445,8 @@ def run(
         sobrou (o ``budget`` é o mesmo objeto, então replan não ganha crédito
         novo: se acabou, a passada seguinte encerra no topo).
         """
-        nonlocal stop_reason, rounds
+        nonlocal stop_reason, rounds, run_id_ativo
+        run_id_ativo = str((payload or {}).get("run_id") or _run_slug)
         before_cost, before_calls = _cost.total_usd, _cost.calls
         before_unknown = _cost.unknown_usage_calls
         before_tools = budget.snapshot().tool_calls
@@ -441,11 +467,12 @@ def run(
                     "elapsed_seconds": round(time.monotonic() - started, 3)}
 
         try:
-            stop_reason, rounds, last_text, _tool_log = run_loop_rounds(
-                goal=task, ctx=ctx, turn_fn=_turn_fn, budget=budget,
-                should_stop=_should_stop, on_round=_on_round,
-                max_rounds=limits.max_rounds,
-            )
+            with controle.activate():
+                stop_reason, rounds, last_text, _tool_log = run_loop_rounds(
+                    goal=task, ctx=ctx, turn_fn=_turn_fn, budget=budget,
+                    should_stop=_should_stop, on_round=_on_round,
+                    max_rounds=limits.max_rounds,
+                )
         except KeyboardInterrupt as exc:
             stop_reason = "interrupted"
             exc.partial_metrics = metrics("")  # type: ignore[attr-defined]
@@ -454,6 +481,10 @@ def run(
             stop_reason = "executor_error"
             return {**metrics(""), "status": "failed", "error": str(exc)}
         out = metrics(last_text)
+        if stop_reason == "cancelled":
+            # O Agno captura o Ctrl+C e o devolve como run cancelado.
+            stop_reason = "interrupted"
+            return {**out, "status": CANCELLED, "error": "interrompido pelo usuário (Ctrl+C)"}
         if stop_reason == "kill_switch":
             # cancelamento, não falha — o Kernel trata terminal sem retry/replan
             return {**out, "status": CANCELLED, "error": "runtime kill switch ativo"}
@@ -477,7 +508,7 @@ def run(
                 ],
             }
         gov = run_governed(kernel, _rodar_loop, agent_id="cli.run", task=task,
-                           input=run_input,
+                           input=run_input, runtime_adapter="agno",
                            # Laço sem supervisão: ninguém entre os turnos.
                            # Ver KernelRequest.autonomous.
                            autonomous=True)
@@ -496,6 +527,7 @@ def run(
             console.print(notice("Validação reprovou", str(gov.error or ""), kind="warning"))
     finally:
         cost_sink.reset(_cost_token)
+        controle.close()
         router._approval_callback = None
         if _iso.isolado:
             from ..core.workspace import finalizar as _finalizar_ambiente

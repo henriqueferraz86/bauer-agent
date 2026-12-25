@@ -243,9 +243,9 @@ def modelo_agno(monkeypatch):
         modelo = OfflineAgnoModel(id="roteiro")
 
         def passo(*args, **kwargs):
-            visto.mensagens.append(kwargs.get("messages") or args[0])
+            visto.mensagens.append(list(kwargs.get("messages") or args[0]))
             item = visto.passos.pop(0)
-            if isinstance(item, Exception):
+            if isinstance(item, BaseException):
                 raise item
             return item
 

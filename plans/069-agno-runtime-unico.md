@@ -139,7 +139,8 @@ Um PR por caminho, do menor para o maior risco: benchmarks e `tools/media.py` �
 `agent run-one` → `bauer run` → `orchestrator.py` → `/loop` da web → `/loop` do
 Telegram. O Kernel ainda envolve tudo nesta fase.
 
-**Andamento:** benchmark migrado na sprint 88 e `agent run-one` na 89. `tools/media.py` não usa o laço
+**Andamento:** benchmark migrado na sprint 88, `agent run-one` na 89 e
+`bauer run` na 90. `tools/media.py` não usa o laço
 nativo (só chamadas avulsas ao provider) e sai desta lista.
 
 **Aceite:** os loops preservam limites de tempo, custo e rodadas, o veredito

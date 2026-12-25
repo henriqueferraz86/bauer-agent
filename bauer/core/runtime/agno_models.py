@@ -65,6 +65,32 @@ def ollama_context(config: Any, model_name: str) -> int | None:
     return int(valor) if isinstance(valor, int) and valor > 0 else None
 
 
+def observe_model(model: Any) -> Any:
+    """Guarda no modelo o que os eventos do Agno não trazem.
+
+    - ``bauer_last_error``: a exceção do provider. ``RunError`` só traz o texto;
+      429, 503 e 400 chegam iguais, e sem o status HTTP não há como decidir
+      entre trocar de provider e desistir.
+    - ``bauer_messages``: a lista viva da conversa. A última mensagem tem o custo
+      da chamada, que ``ModelRequestCompleted`` omite.
+    """
+    original = getattr(model, "response_stream", None)
+    if not callable(original):
+        return model
+
+    def response_stream(*args: Any, **kwargs: Any) -> Any:
+        model.bauer_messages = kwargs.get("messages")
+        try:
+            yield from original(*args, **kwargs)
+        except Exception as exc:
+            model.bauer_last_error = exc
+            raise
+
+    model.bauer_last_error = model.bauer_messages = None
+    model.response_stream = response_stream
+    return model
+
+
 def build_agno_model(config: Any, provider: str, model_name: str) -> Any:
     """Modelo Agno para ``provider``; erro explícito se a conexão não resolve."""
     from ...anthropic_client import AnthropicClient

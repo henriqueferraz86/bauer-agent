@@ -196,39 +196,64 @@ def test_loop_cancellation_preserves_every_round_tool(turn_kit, client_type, can
     assert budget.snapshot().tool_calls == cancel_round
 
 
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-def test_cli_real_loop_persists_tools_before_provider_failure(tmp_path, monkeypatch, client_type):
-    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, client_type())
+def _roteiro(cancel_round=None):
+    """Agno: cada rodada lê o arquivo e responde; a última chamada falha.
+
+    A chamada interrompida não tem uso conhecido, então só as concluídas contam.
+    """
+    from agno.exceptions import ModelProviderError
+    from agno.metrics import MessageMetrics
+    from agno.models.response import ModelResponse
+
+    def passo(**kwargs):
+        resposta = ModelResponse(role="assistant", **kwargs)
+        resposta.response_usage = MessageMetrics(input_tokens=10, output_tokens=1, total_tokens=11, cost=0.4)
+        return resposta
+
+    def tool(n):
+        return passo(tool_calls=[{"id": f"call_{n}", "type": "function", "function": {
+            "name": "read_file", "arguments": json.dumps({"path": "marker.txt"})}}])
+
+    if cancel_round is None:
+        return [tool(1), ModelProviderError("controlled failure after tool", status_code=400)]
+    passos = [item for n in range(1, cancel_round) for item in (tool(n), passo(content="done"))]
+    return [*passos, tool(cancel_round), KeyboardInterrupt("controlled cancellation after tool")]
+
+
+def test_cli_real_loop_persists_tools_before_provider_failure(tmp_path, monkeypatch, modelo_agno):
+    modelo_agno.passos = _roteiro()
+    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, NativeClient())
     assert result.exit_code == 2, result.output
     run = kernel.runs.list_runs()[0]
     assert run.status == "failed"
     assert run.tool_calls_count == 1
-    assert run.llm_calls_count == 2
-    assert run.cost_estimate == pytest.approx(0.8)
+    assert run.llm_calls_count == 1
+    assert run.cost_estimate == pytest.approx(0.4)
     assert budget.status()["daily"]["used_usd"] == pytest.approx(run.cost_estimate)
 
 
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
 @pytest.mark.parametrize("cancel_round", [1, 2])
-def test_cli_cancellation_persists_partial_usage_and_tools(tmp_path, monkeypatch, client_type, cancel_round):
-    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, client_type(cancel_round=cancel_round))
+def test_cli_cancellation_persists_partial_usage_and_tools(tmp_path, monkeypatch, modelo_agno, cancel_round):
+    modelo_agno.passos = _roteiro(cancel_round)
+    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, NativeClient())
     assert result.exit_code == 130, result.output
     run = kernel.runs.list_runs()[0]
+    concluidas = cancel_round * 2 - 1
     assert run.status == "cancelled"
     assert run.tool_calls_count == cancel_round
-    assert run.llm_calls_count == cancel_round * 2
-    assert run.cost_estimate == pytest.approx(cancel_round * 0.8)
+    assert run.llm_calls_count == concluidas
+    assert run.cost_estimate == pytest.approx(concluidas * 0.4)
     assert run.elapsed_seconds > 0
     assert budget.status()["daily"]["used_usd"] == pytest.approx(run.cost_estimate)
 
 
-@pytest.mark.parametrize("client_type", [NativeClient, BridgeClient])
-def test_cli_round_callback_failure_persists_completed_usage(tmp_path, monkeypatch, client_type):
+def test_cli_round_callback_failure_persists_completed_usage(tmp_path, monkeypatch, modelo_agno):
     def fail_callback(*_args, **_kwargs):
         raise OSError("controlled round callback failure")
 
     monkeypatch.setattr("bauer.progress_signals.SinaisDeProgresso.rodada", fail_callback)
-    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, client_type(cancel_round=2))
+    modelo_agno.passos = _roteiro(cancel_round=2)
+    result, kernel, budget = _invoke_cli(tmp_path, monkeypatch, NativeClient())
     assert result.exit_code == 2
     run = kernel.runs.list_runs()[0]
     assert run.status == "failed"
@@ -244,7 +269,8 @@ def _invoke_cli(tmp_path, monkeypatch, client):
     root = tmp_path / "memory" / "runtime"
     budget = BudgetManager(root=root)
     kernel = BauerKernel(runs=RunManager(root=root), budget=budget, heartbeat_interval_s=0)
-    config = BauerConfig(model=ModelSection(provider="ollama", name="controlled"))
+    # Nuvem: provider local tem custo zero por definição.
+    config = BauerConfig(model=ModelSection(provider="openrouter", name="controlled"))
     monkeypatch.setattr("bauer.commands._runtime._load_or_die", lambda *_a: (config, MagicMock()))
     monkeypatch.setattr("bauer.commands._runtime._build_client", lambda *_a: client)
     router = ToolRouter(workspace=tmp_path)
