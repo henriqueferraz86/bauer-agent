@@ -282,6 +282,15 @@ def _registered_functions(cls: ast.ClassDef) -> set[str]:
     methods = {item.name for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
     found: set[str] = set()
     for item in cls.body:
+        # Agno 3.3: GithubTools declares ``tool_access = {"<method>": "read"|"write"}``
+        # at class level and registers from it, not from ``self.<method>``.
+        if isinstance(item, (ast.Assign, ast.AnnAssign)) and isinstance(item.value, ast.Dict):
+            targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+            if any(_base_name(target) == "tool_access" for target in targets):
+                found.update(
+                    key.value for key in item.value.keys
+                    if isinstance(key, ast.Constant) and key.value in methods
+                )
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if any(_base_name(dec.func if isinstance(dec, ast.Call) else dec) == "tool" for dec in item.decorator_list):
                 found.add(item.name)
