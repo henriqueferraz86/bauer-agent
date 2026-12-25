@@ -60,6 +60,17 @@ def modo_de_tool_calling(client: Any) -> str:
     return NATIVO if _client_supports_native_tools(client) else BRIDGE
 
 
+def modo_do_motor_agno() -> str:
+    """O modo que o motor Agno usa: sempre nativo, seja qual for o cliente.
+
+    O Agno entrega as tools pela API e só executa tool calls estruturados; não
+    existe bridge por prompt ali (``agno_models.reject_textual_tool_call``
+    recusa chamada escrita como texto). Perguntar ao cliente Bauer descreveria
+    o laço nativo, que não é quem executa.
+    """
+    return NATIVO
+
+
 def modo_por_provider(provider: str) -> str:
     """O modo que o cliente DESTE provider vai produzir, sem construí-lo.
 

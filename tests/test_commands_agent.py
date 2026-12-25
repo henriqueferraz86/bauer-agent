@@ -129,93 +129,87 @@ def test_agent_missing_config_exits_cleanly(tmp_path: Path, monkeypatch):
 # "especialização" não fazia diferença nenhuma na resposta.
 
 
-def test_run_one_without_agent_uses_bare_user_message(monkeypatch, tmp_path: Path):
-    """Sem --agent: comportamento de sempre — só a mensagem do usuário, sem system."""
-    captured = {}
+@pytest.fixture
+def run_one(monkeypatch, tmp_path, modelo_agno):
+    """Invoca o comando com config real e modelo roteirizado, em pasta própria."""
+    from agno.models.response import ModelResponse
 
-    class _FakeClient:
-        default_model = "fake-model"
+    config = tmp_path / "config.yaml"
+    config.write_text("model:\n  provider: openrouter\n  name: m1\n", encoding="utf-8")
+    models = tmp_path / "models.yaml"
+    models.write_text("models: {}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    modelo_agno.passos = [ModelResponse(role="assistant", content="resposta final")]
 
-        def chat_stream(self, model, messages):
-            captured["model"] = model
-            captured["messages"] = messages
-            return iter(["ok"])
+    def invoca(*args):
+        return runner.invoke(app, ["agent", "run-one", *args, "--config", str(config), "--models", str(models)])
 
-    import bauer.commands.agent_cmd as agent_cmd_mod
-    monkeypatch.setattr(agent_cmd_mod, "_build_client", lambda cfg: _FakeClient())
-    monkeypatch.setattr(agent_cmd_mod, "_load_or_die", lambda config, models: (_FakeCfg(), None))
-
-    result = runner.invoke(app, ["agent", "run-one", "faca algo"])
-    assert result.exit_code == 0
-    assert captured["messages"] == [{"role": "user", "content": "faca algo"}]
+    invoca.modelo, invoca.pasta = modelo_agno, tmp_path
+    return invoca
 
 
-def test_run_one_with_agent_prepends_system_prompt(monkeypatch, tmp_path: Path):
-    """Com --agent: system prompt do especialista vai como primeira mensagem."""
+def _papeis(run_one):
+    return {m.role: str(m.content) for m in run_one.modelo.mensagens[0]}
+
+
+def test_run_one_sem_agent_nao_recebe_especialista(run_one):
+    result = run_one("faca algo")
+    assert result.exit_code == 0, result.output
+    assert "resposta final" in result.output
+    papeis = _papeis(run_one)
+    assert papeis["user"] == "faca algo"
+    assert "INSTRUCOES DO ESPECIALISTA" not in papeis["system"]
+    # Agno usa function calling nativo: o protocolo JSON de texto não pode ir junto.
+    assert "via function calling nativo" in papeis["system"]
+
+
+def test_run_one_com_agent_usa_system_e_modelo_do_especialista(run_one):
     import yaml as _yaml
 
-    agents_file = tmp_path / "agents.yaml"
-    agents_file.write_text(
-        _yaml.dump({"agents": [{
-            "name": "devops-specialist",
-            "description": "DevOps",
-            "system": "Voce e um especialista DevOps.",
-        }]}, allow_unicode=True),
-        encoding="utf-8",
-    )
-
-    captured = {}
-
-    class _FakeClient:
-        default_model = "fake-model"
-
-        def chat_stream(self, model, messages):
-            captured["model"] = model
-            captured["messages"] = messages
-            return iter(["ok"])
-
-    import bauer.commands.agent_cmd as agent_cmd_mod
-    monkeypatch.setattr(agent_cmd_mod, "_build_client", lambda cfg: _FakeClient())
-    monkeypatch.setattr(agent_cmd_mod, "_load_or_die", lambda config, models: (_FakeCfg(), None))
-
-    result = runner.invoke(app, [
-        "agent", "run-one", "configure um pipeline",
-        "--agent", "devops-specialist", "--agents", str(agents_file),
-    ])
-    assert result.exit_code == 0
-    assert captured["messages"][0] == {"role": "system", "content": "Voce e um especialista DevOps."}
-    assert captured["messages"][1] == {"role": "user", "content": "configure um pipeline"}
+    agents_file = run_one.pasta / "agents.yaml"
+    agents_file.write_text(_yaml.dump({"agents": [{
+        "name": "devops-specialist", "description": "DevOps",
+        "system": "Voce e um especialista DevOps.", "model": "m-especialista",
+    }]}, allow_unicode=True), encoding="utf-8")
+    result = run_one("configure um pipeline", "--agent", "devops-specialist", "--agents", str(agents_file))
+    assert result.exit_code == 0, result.output
+    papeis = _papeis(run_one)
+    assert "Voce e um especialista DevOps." in papeis["system"]
+    assert papeis["user"] == "configure um pipeline"
+    assert run_one.modelo.specs[0]["model"] == "m-especialista"
 
 
-def test_run_one_unknown_agent_falls_back_to_bare_message(monkeypatch, tmp_path: Path):
-    """--agent apontando pra um nome que não existe no registry não deve quebrar
-    — degrada pro comportamento sem especialização."""
-    agents_file = tmp_path / "agents.yaml"  # vazio/inexistente
-
-    captured = {}
-
-    class _FakeClient:
-        default_model = "fake-model"
-
-        def chat_stream(self, model, messages):
-            captured["messages"] = messages
-            return iter(["ok"])
-
-    import bauer.commands.agent_cmd as agent_cmd_mod
-    monkeypatch.setattr(agent_cmd_mod, "_build_client", lambda cfg: _FakeClient())
-    monkeypatch.setattr(agent_cmd_mod, "_load_or_die", lambda config, models: (_FakeCfg(), None))
-
-    result = runner.invoke(app, [
-        "agent", "run-one", "tarefa",
-        "--agent", "nao-existe", "--agents", str(agents_file),
-    ])
-    assert result.exit_code == 0
-    assert captured["messages"] == [{"role": "user", "content": "tarefa"}]
+def test_run_one_agent_desconhecido_segue_generico(run_one):
+    result = run_one("tarefa", "--agent", "nao-existe", "--agents", str(run_one.pasta / "agents.yaml"))
+    assert result.exit_code == 0, result.output
+    assert "INSTRUCOES DO ESPECIALISTA" not in _papeis(run_one)["system"]
 
 
-class _FakeCfg:
-    class model:
-        name = "fake-model"
+def test_run_one_executa_tool_e_registra_o_run_como_agno(run_one, monkeypatch):
+    import json as _json
+
+    from agno.models.response import ModelResponse
+
+    from bauer.core import kernel as kernel_mod
+
+    criados = []
+    original = kernel_mod.build_kernel
+    monkeypatch.setattr(kernel_mod, "build_kernel", lambda *a, **k: criados.append(original(*a, **k)) or criados[-1])
+    run_one.modelo.passos.insert(0, ModelResponse(role="assistant", tool_calls=[{
+        "id": "c1", "type": "function",
+        "function": {"name": "write_file", "arguments": _json.dumps({"path": "ola.txt", "content": "oi"})}}]))
+    result = run_one("crie ola.txt")
+    assert result.exit_code == 0, result.output
+    assert (run_one.pasta / "ola.txt").read_text(encoding="utf-8") == "oi"
+    run = criados[0].runs.list_runs()[0]
+    assert (run.status, run.runtime_adapter, run.tool_calls_count) == ("completed", "agno", 1)
+
+
+def test_run_one_falha_do_modelo_sai_com_codigo_1_e_motivo(run_one):
+    run_one.modelo.passos = [RuntimeError("provider caiu")]
+    result = run_one("tarefa")
+    assert result.exit_code == 1
+    assert "provider caiu" in result.output
 
 
 # ─── _resolve_cwd_project (detecção/adoção da pasta atual como workspace) ─────
