@@ -102,6 +102,11 @@ fase deve ser rejeitada na revisão.**
 
 ## Fases
 
+**Regra de fechamento (operador, 2026-12-25).** Uma fase só fecha depois de registrar
+o que deu errado, o que ficou sem cobertura, os bugs novos e as melhorias
+necessárias. Cada item vira tarefa planejada, com aceite, dentro da fase seguinte.
+O registro é feito ao longo da fase, para nada se perder até o fechamento.
+
 ### Fase 0 — Provas e ADR (M)
 
 Antes de tudo, alinhar a versão do Agno entre `uv.lock` e Dockerfile (risco 4).
@@ -149,7 +154,31 @@ por decisão do operador, em vez de portar o laço antigo. Vale para todos os ca
 **Aceite:** os loops preservam limites de tempo, custo e rodadas, o veredito
 `RESULTADO:` e o cancelamento.
 
+**Registro da fase (parcial; fecha com o `/loop` do Telegram)**
+
+Deu errado e já foi corrigido:
+
+- O evento de erro do Agno perde o status HTTP, o que desligaria o fallback de provider.
+- Run que falhava não contava custo, e várias chamadas contavam como uma.
+- Chave de API da OpenAI era tratada como login do ChatGPT. **Segue em produção até a
+  próxima atualização da imagem.**
+- Timeout de uma tool cancelava o run inteiro quando havia limites ativos.
+- O reuso de resultados antigo podia responder "feito" por uma tool externa sem executá-la.
+
+O que ficou em aberto está em "Herdado da fase 2", na fase 3.
+
 ### Fase 3 — Agno como padrão e período de observação (S + uso real)
+
+**Herdado da fase 2** (lista parcial; resolver antes de trocar os padrões)
+
+| Tarefa | Tipo | Aceite |
+|---|---|---|
+| Rodar benchmark, `agent run-one`, `bauer run` e a proteção contra repetição com modelo real | cobertura | cada um conclui com tools, custo registrado e limite respeitado; gasto autorizado pelo operador |
+| Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
+| AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |
+| Contagem de repetição entre rodadas de um laço | melhoria | ciclo que atravessa rodadas é detectado, sem reusar leitura antiga |
+| Custo de Team que falha: hoje só soma tokens, sem o custo do provider | melhoria | custo do run parcial igual à soma das chamadas concluídas |
+| Uso da chamada em voo quando há cancelamento ou falha | limite do SDK | valor obtido do provider, ou limite documentado no painel |
 
 - `default_adapter`, `cli_default_adapter` e `telegram_default_adapter` = `agno`.
 - Nativo continua disponível por config, só para reversão.
