@@ -32,8 +32,11 @@ class ProviderRetryInterrupted(RuntimeError):
 
 
 def is_retryable_provider_error(error: Exception) -> bool:
-    if not isinstance(error, _PROVIDER_ERRORS):
-        return False
+    return isinstance(error, _PROVIDER_ERRORS) and is_transient_failure(error)
+
+
+def is_transient_failure(error: Exception) -> bool:
+    """Falha que costuma passar sozinha: vale esperar e repetir a chamada."""
     classified = classify_api_error(error)
     return classified.retryable and classified.reason in _RETRY_REASONS
 

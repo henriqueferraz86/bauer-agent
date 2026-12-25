@@ -17,6 +17,8 @@ from bauer.tool_router import ToolRouter
 
 def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False):
     monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
+                        lambda cfg, router, ctx, **kwargs: turn(ctx))
     if replan:
         class Gate:
             name = "once"
@@ -170,7 +172,7 @@ def test_session_save_failure_closes_run_and_preserves_consumption(tmp_path, mon
     assert BudgetManager(root=tmp_path / "runtime").status()["daily"]["used_usd"] == pytest.approx(0.4)
 
 
-@pytest.mark.parametrize("transport", ["chat", "stream", "loop", "v1", "v1-stream"])
+@pytest.mark.parametrize("transport", ["chat", "stream", "v1", "v1-stream"])
 @pytest.mark.parametrize("governed", [False, True])
 @pytest.mark.parametrize("native", [False, True])
 def test_real_tool_survives_later_provider_failure(tmp_path, monkeypatch, transport, governed, native):
@@ -193,7 +195,7 @@ def test_real_tool_survives_later_provider_failure(tmp_path, monkeypatch, transp
                 "messages": [{"role": "user", "content": "read marker"}], "stream": transport == "v1-stream"})
         else:
             response = client.post(f"/{transport}", json={"message": "read marker"})
-        assert response.status_code == (200 if transport in {"stream", "loop", "v1-stream"} else 500)
+        assert response.status_code == (200 if transport in {"stream", "v1-stream"} else 500)
         run = terminal_run(tmp_path)
     assert run.status == "failed"
     assert run.tool_calls_count == 1

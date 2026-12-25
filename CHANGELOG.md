@@ -5,6 +5,16 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 93 — `/loop` da web e do Telegram pelo Agno
+
+- O `/loop` do painel e o do Telegram executam pelo Agno. Limites, cancelamento e
+  kill-switch param também no meio de uma rodada.
+- Correção: no Agno, um provider sobrecarregado encerrava ou trocava o modelo na hora.
+  Agora espera e repete até duas vezes, sem refazer ações, e a espera pode ser cancelada.
+- Correção: no Agno, uma chamada ao modelo que falhava não entrava na contagem do run.
+- Com o teto de custo atingido, a ferramenta que o modelo acabou de pedir não executa.
+- `/loop` com `serve --local` recusa um provider do `config.yaml` que não seja local.
+
 ### Sprint 92 — orquestrador pelo Agno
 
 - Os passos com ferramentas de `bauer orchestrate` executam pelo Agno.

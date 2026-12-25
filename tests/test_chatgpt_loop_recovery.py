@@ -240,7 +240,7 @@ def test_loop_stop_during_responses_cooldown_does_not_send_retry(native, tmp_pat
     assert (router.workspace / "effect.txt").read_text(encoding="utf-8") == "performed once\n"
 
 
-def test_loop_cost_cap_stops_before_next_native_request_with_preserved_effect(native, tmp_path, monkeypatch):
+def test_loop_cost_cap_stops_before_next_native_request(native, tmp_path, monkeypatch):
     client, router, _ctx, waits = native
     requests = install_responses(monkeypatch, [[append_event(), completed()]])
     with TestClient(make_loop_app(tmp_path, monkeypatch, router, client)) as http:
@@ -253,5 +253,7 @@ def test_loop_cost_cap_stops_before_next_native_request_with_preserved_effect(na
     assert run.status == "completed", run.error
     assert len(requests) == run.llm_calls_count == 1
     assert waits == []
-    assert run.tool_calls_count == state["tool_calls"] == 1
+    # O teto age antes da ferramenta que a chamada pediu.
+    assert run.tool_calls_count == state["tool_calls"] == 0
+    assert not (router.workspace / "effect.txt").exists()
     assert run.cost_estimate == pytest.approx(0.00075)

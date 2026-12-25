@@ -141,6 +141,7 @@ def web_app(request, tmp_path):
 
     with patch("bauer.projects_registry._DEFAULT_REGISTRY", tmp_path / "p.json"), \
          patch("bauer.agent.run_one_turn_with_fallback", side_effect=fake_turn), \
+         patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=lambda cfg, router, ctx, **k: fake_turn(ctx)), \
          patch("bauer.agent.run_one_turn", side_effect=fake_turn):
         from bauer.server import create_app
         app = create_app("fake", 4096, ToolRouter(workspace=ws, audit_enabled=False), llm, "s",

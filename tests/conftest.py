@@ -257,4 +257,44 @@ def modelo_agno(monkeypatch):
         return modelo
 
     monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)
+    # A espera por provider sobrecarregado continua sendo exercida, sem o relógio.
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda tentativa: 0.0)
     return visto
+
+
+@pytest.fixture
+def modelo_do_cliente(monkeypatch):
+    """O Agno conversa com o cliente falso que o teste entregou ao servidor.
+
+    Aceita ``chat_stream`` (texto) e, em clientes de verdade, ``chat_with_tools``.
+    """
+    from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter, OfflineAgnoModel
+
+    def constroi(self, spec):
+        from agno.metrics import MessageMetrics
+        from agno.models.response import ModelResponse
+
+        cliente = self.chatgpt_client
+        modelo = OfflineAgnoModel(id="cliente")
+
+        def responde(*args, **kwargs):
+            mensagens = [{"role": m.role, "content": m.content} for m in kwargs.get("messages") or args[0]]
+            if not callable(getattr(type(cliente), "chat_with_tools", None)):
+                return ModelResponse(role="assistant", content="".join(cliente.chat_stream(spec["model"], mensagens)))
+            r = cliente.chat_with_tools(spec["model"], mensagens)
+            uso = getattr(cliente, "last_usage", None) or {}
+            return ModelResponse(
+                role="assistant", content=r.get("content") or None, tool_calls=r.get("tool_calls") or [],
+                response_usage=MessageMetrics(
+                    input_tokens=uso.get("prompt_tokens", 0), output_tokens=uso.get("completion_tokens", 0),
+                    total_tokens=uso.get("prompt_tokens", 0) + uso.get("completion_tokens", 0),
+                    cost=uso.get("cost")))
+
+        def em_stream(*args, **kwargs):
+            yield responde(*args, **kwargs)
+
+        monkeypatch.setattr(type(modelo), "invoke", lambda self, *a, **k: responde(*a, **k))
+        monkeypatch.setattr(type(modelo), "invoke_stream", lambda self, *a, **k: em_stream(*a, **k))
+        return modelo
+
+    monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)

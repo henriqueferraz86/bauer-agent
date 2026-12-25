@@ -13,6 +13,8 @@ from bauer.openai_client import OpenAIClient, OpenAIClientError
 from tests.test_serve_loop import _app, _cfg, _wait_done
 from tests._deadlines import ANTI_HANG  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 class OverloadedClient(OpenAIClient):
     def __init__(self, *, tool_first=False):
@@ -22,7 +24,7 @@ class OverloadedClient(OpenAIClient):
 
     def chat_with_tools(self, model, messages, **kwargs):
         self.calls += 1
-        self.last_usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.4}
+        self.last_usage = {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.8}
         if self.tool_first and self.calls == 1:
             return {"content": "", "tool_calls": [{"id": "write-once", "type": "function", "function": {
                 "name": "write_file", "arguments": json.dumps({"path": "once.txt", "content": "done"}),
@@ -64,7 +66,7 @@ def test_stop_during_cooldown_never_makes_another_provider_call(tmp_path, monkey
         assert provider.calls == 1
 
 
-def test_failed_request_cost_exhaustion_stops_before_retry(tmp_path, monkeypatch):
+def test_cost_exhaustion_stops_before_the_next_call(tmp_path, monkeypatch):
     def unexpected_wait(*args, **kwargs):
         pytest.fail("must not wait or retry after cost exhaustion")
 
@@ -79,11 +81,29 @@ def test_failed_request_cost_exhaustion_stops_before_retry(tmp_path, monkeypatch
         final = _wait_done(client, run_id)
     assert final["state"] == "limit"
     assert "custo" in final["stop_reason"]
-    assert final["tool_calls"] == 1
+    assert final["tool_calls"] == 0
     assert final["cost_usd"] == pytest.approx(0.8)
-    assert provider.calls == 2
-    assert (tmp_path / "ws" / "once.txt").read_text() == "done"
+    assert provider.calls == 1
+    assert not (tmp_path / "ws" / "once.txt").exists()
     run = RunManager(root=tmp_path / "runtime").get_run(run_id)
     assert run.status == "completed"
-    assert run.tool_calls_count == 1
-    assert run.llm_calls_count == 2
+    assert run.tool_calls_count == 0
+    assert run.llm_calls_count == 1
+
+
+def test_local_loop_refuses_a_cloud_provider(tmp_path):
+    from unittest.mock import MagicMock
+
+    from bauer.server import create_app
+    from bauer.tool_router import ToolRouter
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cliente = MagicMock()
+    cliente._provider = "ollama"
+    app = create_app("m", 4096, ToolRouter(workspace=ws), cliente, "s", tmp_path / "sessions",
+                     rate_limit_requests=0, config_path=_cfg(tmp_path), profile_set="local")
+    with TestClient(app) as client:
+        resposta = client.post("/loop", json={"message": "x"})
+    assert resposta.status_code == 503 and "--local" in resposta.json()["detail"]
+    cliente.chat_stream.assert_not_called()

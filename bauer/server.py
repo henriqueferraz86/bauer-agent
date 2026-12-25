@@ -2455,8 +2455,16 @@ def create_app(
     def _start_loop_impl(req: LoopStartRequest, _workspace_override: Path | None = None):
         import threading as _threading
 
+        from .config_loader import load_config
+        from .core.runtime.agno_turn import fallback_targets, loop_control, run_agno_round
         from .serve_loop import LoopState, loop_registry, run_loop_rounds
 
+        if config_path is None:
+            raise HTTPException(status_code=503, detail="/loop requer um config.yaml no Bauer Server.")
+        loop_cfg = load_config(config_path)
+        if _state["client"] is client and not _provider_allowed(str(loop_cfg.model.provider)):
+            # O laço lê o provider do config: sob --local ele não pode sair da máquina.
+            raise HTTPException(status_code=503, detail="--local: o provider do config.yaml não é desta máquina.")
         sid = req.session_id or store.new_id()
         if _workspace_override is not None:
             active_router = _build_project_router(_workspace_override)
@@ -2482,7 +2490,7 @@ def create_app(
                 input=run_input,
                 # /loop da web: o usuário dispara e sai. Ver
                 # KernelRequest.autonomous.
-                autonomous=True,
+                autonomous=True, runtime_adapter="agno",
             ))
             if _early is not None:
                 if _early.status == "waiting_approval":
@@ -2501,12 +2509,20 @@ def create_app(
         else:
             run = run_manager.create_run(
                 session_id=sid, agent_id=request_agent_id,
-                runtime_adapter="bauer_native", input=run_input, status="running",
+                runtime_adapter="agno", input=run_input, status="running",
             )
 
         ctx = _new_context(active_router)
         _turn_client, _turn_model, _route = _resolve_turn_model(req.message, sid)
         _publish_route(run.id, sid, request_agent_id, _route)
+        # O cliente do boot é o do config. Adivinhar pelo host tomaria o login do
+        # ChatGPT, ou um endpoint próprio, por Ollama.
+        _turn_provider = str(
+            (_route.provider if _route is not None else "")
+            or (loop_cfg.model.provider if _turn_client is client else _state["provider"])
+            or loop_cfg.model.provider)
+        _turn_fallbacks = [alvo for alvo in fallback_targets(loop_cfg, (_turn_provider, _turn_model))
+                           if _provider_allowed(alvo[0])]
 
         from .autonomous_budget import loop_budget
         budget = loop_budget(
@@ -2574,9 +2590,11 @@ def create_app(
             sink_token = set_sink(_LoopLiveSink())
 
             def _turn():
-                return run_one_turn_with_fallback(
-                    ctx, active_router, _turn_client, _turn_model, _fallback_clients,
-                    budget=budget, interrupt_check=_should_stop,
+                return run_agno_round(
+                    loop_cfg, active_router, ctx, provider=_turn_provider, model=_turn_model,
+                    fallbacks=_turn_fallbacks, run_id=run.id, agent_id=request_agent_id,
+                    user_id="web", runtime_root=runtime_root, event_bus=event_bus,
+                    chatgpt_client=_turn_client,
                 )
 
             def _should_stop():
@@ -2632,11 +2650,12 @@ def create_app(
                     ctx.add_user(f"A validação reprovou o resultado anterior: {feedback}\n"
                                  f"Corrija isso e conclua.")
                 try:
-                    stop_reason, _r, last_text, all_tools = run_loop_rounds(
-                        goal=req.message, ctx=ctx, turn_fn=_turn, budget=budget,
-                        should_stop=_should_stop, on_round=_on_round,
-                        max_rounds=limits.get("max_rounds"),
-                    )
+                    with loop_control(active_router.workspace, _should_stop, budget).activate():
+                        stop_reason, _r, last_text, all_tools = run_loop_rounds(
+                            goal=req.message, ctx=ctx, turn_fn=_turn, budget=budget,
+                            should_stop=_should_stop, on_round=_on_round,
+                            max_rounds=limits.get("max_rounds"),
+                        )
                 except Exception as exc:
                     stop_reason, last_text, all_tools = "error", redact_text(str(exc)), getattr(exc, "partial_tool_log", [])
                 total_tool_calls += len(all_tools)

@@ -90,7 +90,7 @@ def test_telegram_loop_kill_switch_entre_admissao_e_worker(tmp_path: Path, monke
         turnos.append(1)
         return "trabalho", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", _turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", _turn)
     recebidos: list[tuple[str, str]] = []
     channel_execution.register_delivery_channel(
         "tg:", lambda sid, text: recebidos.append((sid, text)) or True)

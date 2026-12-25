@@ -22,6 +22,8 @@ ANTI_HANG = 30.0
 
 def make_app(tmp_path, monkeypatch, turn, *, governed=False):
     monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
+                        lambda cfg, router, ctx, **kwargs: turn(ctx))
     config = tmp_path / "config.yaml"
     config.write_text(
         f"model:\n  name: controlled\n  provider: ollama\nkernel:\n  enabled: {str(governed).lower()}\n",
