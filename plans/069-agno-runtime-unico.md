@@ -189,14 +189,15 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 | `mini-api` com o deepseek-chat: o motor conclui, mas o modelo nem sempre roda `pytest` nem usa a raiz | cobertura | comparar com outro modelo configurado antes de culpar o motor |
 | Repetir os testes reais com outros modelos além do deepseek-chat | cobertura | todo modelo configurado conclui a mesma tarefa com tools |
 | Recuperação de chamada escrita como texto só foi vista em teste automatizado | cobertura | observada com modelo real que escreve a chamada no texto |
-| Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
-| AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |
-| Contagem de repetição entre rodadas de um laço | melhoria | ciclo que atravessa rodadas é detectado, sem reusar leitura antiga |
-| Custo de Team que falha: hoje só soma tokens, sem o custo do provider | melhoria | custo do run parcial igual à soma das chamadas concluídas |
 | Uso da chamada em voo quando há cancelamento ou falha | limite do SDK | valor obtido do provider, ou limite documentado no painel |
 
 **Andamento:** a sprint 94 resolveu a espera por provider em todos os caminhos, o
-provider do boot, o `orchestrate` sem terminal, o cenário `mini-api` e o teste instável.
+provider do boot, o `orchestrate` sem terminal e o cenário `mini-api`. A sprint 95
+resolveu os times (repetição, custo, falha por erro de ferramenta), o motivo da parada
+no AgentOS e a causa real do teste instável: uma thread de outro teste com o mesmo id.
+
+**Decisão:** não contar repetição entre rodadas de um laço. Rodar o mesmo teste a cada
+rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
 
 - `default_adapter`, `cli_default_adapter` e `telegram_default_adapter` = `agno`.
 - Nativo continua disponível por config, só para reversão.

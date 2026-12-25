@@ -13,6 +13,7 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -58,7 +59,9 @@ class FakeRunManager:
 
     def create(self, status: str = "queued") -> FakeRun:
         self._seq += 1
-        run = FakeRun(f"run-{self._seq}", status)
+        # Único entre testes: o registro de entregas é global, e uma thread de
+        # outro teste com o mesmo id marcaria este relatório como já entregue.
+        run = FakeRun(f"run-{self._seq}-{uuid4().hex[:8]}", status)
         self._runs[run.id] = run
         return run
 
@@ -207,9 +210,12 @@ def test_record_file_has_restrictive_permissions(tmp_path, monkeypatch):
     kernel = FakeKernel()
     install_kernel(backend, kernel)
     fake_turn_completes_in_two_rounds(monkeypatch)
-    channel_execution.register_delivery_channel("tg:", lambda sid, text: True)
-
+    received: list = []
+    channel_execution.register_delivery_channel(
+        "tg:", lambda sid, text: received.append((sid, text)) or True,
+    )
     telegram_loop.start_loop(backend, message(), update_id=10, goal="faça algo")
+    wait_for_delivery(received)  # a thread não pode sobreviver ao teste
 
     store = telegram_loop._store_for(backend)
     mode = os.stat(store.path).st_mode & 0o777

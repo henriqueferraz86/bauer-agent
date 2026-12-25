@@ -67,7 +67,7 @@ def ollama_context(config: Any, model_name: str) -> int | None:
     return int(valor) if isinstance(valor, int) and valor > 0 else None
 
 
-def observe_model(model: Any, on_failed_call: Any = None) -> Any:
+def observe_model(model: Any, on_failed_call: Any = None, on_call: Any = None) -> Any:
     """Guarda no modelo o que os eventos do Agno não trazem.
 
     - ``bauer_last_error``: a exceção do provider. ``RunError`` só traz o texto;
@@ -75,6 +75,8 @@ def observe_model(model: Any, on_failed_call: Any = None) -> Any:
       entre trocar de provider e desistir.
     - ``on_failed_call``: chamado a cada chamada ao provider que falhou; ela não
       vira evento nem tem uso informado.
+    - ``on_call``: recebe as métricas de cada chamada concluída. Num time é o
+      único ponto que vê o custo de cada membro, com o modelo de cada um.
     - ``bauer_messages``: a lista viva da conversa. A última mensagem tem o custo
       da chamada, que ``ModelRequestCompleted`` omite.
     """
@@ -92,7 +94,8 @@ def observe_model(model: Any, on_failed_call: Any = None) -> Any:
 
     model.bauer_last_error = model.bauer_messages = None
     model.response_stream = response_stream
-    _retry_transient_calls(model, on_failed_call)
+    model.bauer_reports_calls = False
+    _retry_transient_calls(model, on_failed_call, on_call)
     _recover_textual_calls(model)
     return model
 
@@ -119,7 +122,7 @@ def _wait_provider(exc: Exception, attempt: int) -> bool:
     return True
 
 
-def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
+def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None) -> None:
     """Repete a CHAMADA ao provider, nunca o turno: nenhuma ação roda de novo.
 
     Só repete enquanto nada da resposta saiu; depois disso repetir duplicaria o
@@ -135,6 +138,11 @@ def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
         if on_failed_call is not None:
             on_failed_call()
 
+    def done(kwargs: dict[str, Any]) -> None:
+        if on_call is not None:
+            model.bauer_reports_calls = True
+            on_call(getattr(kwargs.get("assistant_message"), "metrics", None))
+
     def visible(delta: Any) -> bool:
         return any(getattr(delta, field, None) for field in ("content", "tool_calls", "reasoning_content"))
 
@@ -146,6 +154,7 @@ def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
                     for delta in original(*args, **kwargs):
                         started = started or visible(delta)
                         yield delta
+                    done(kwargs)
                     return
                 except interrupted:
                     raise
@@ -164,6 +173,7 @@ def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
                     async for delta in original(*args, **kwargs):
                         started = started or visible(delta)
                         yield delta
+                    done(kwargs)
                     return
                 except interrupted:
                     raise
@@ -180,7 +190,9 @@ def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
             attempt = 0
             while True:
                 try:
-                    return original(*args, **kwargs)
+                    result = original(*args, **kwargs)
+                    done(kwargs)
+                    return result
                 except interrupted:
                     raise
                 except Exception as exc:
@@ -195,7 +207,9 @@ def _retry_transient_calls(model: Any, on_failed_call: Any) -> None:
             attempt = 0
             while True:
                 try:
-                    return await original(*args, **kwargs)
+                    result = await original(*args, **kwargs)
+                    done(kwargs)
+                    return result
                 except interrupted:
                     raise
                 except Exception as exc:

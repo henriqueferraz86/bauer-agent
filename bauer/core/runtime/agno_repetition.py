@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from inspect import isawaitable
+from inspect import isasyncgen, isawaitable, isgenerator
 from typing import Any, Callable
 
 from ...tool_dedup import ToolCallDeduper
@@ -26,6 +26,8 @@ from ...tool_loop import _args_sig, _detect_loop, _is_failed_result
 
 LOOP_STOPPED = "[Loop detectado — tarefa interrompida automaticamente]"
 _MAX_RUNS = 64
+#: Delegação idêntica seguida: na terceira avisa; ``_detect_loop`` para na quinta.
+_WARN_DELEGATIONS = 3
 
 #: Leituras cujo valor muda sem que o agente faça nada: repetir é legítimo.
 _VOLATILE = frozenset({
@@ -62,6 +64,13 @@ class RepetitionGuard:
         with self._lock:
             state = self._runs.get(run_id)
             return state.stopped if state is not None else ""
+
+    def explain_stop(self, run_output: Any) -> None:
+        """post_hook: sem ele, quem lê a resposta do Agno (AgentOS) recebe texto vazio."""
+        reason = self.stop_reason(str(getattr(run_output, "run_id", "") or ""))
+        content = getattr(run_output, "content", None)
+        if reason and (content is None or isinstance(content, str)) and reason not in (content or ""):
+            run_output.content = f"{content}\n\n{reason}" if content else reason
 
     def __call__(self, function_name: str, function: Callable[..., Any],
                  arguments: dict[str, Any], run_context: Any = None) -> Any:
@@ -120,9 +129,44 @@ class RepetitionGuard:
         state.guardrail.after_call(name, args, original, failed=False)
         return self._annotate(state, name, args, original, cached)
 
+    def _stream(self, state: _RunState, name: str, args: dict[str, Any], stream: Any) -> Any:
+        """Delegação de Team: o resultado é um fluxo. Conta antes de consumir, para
+        o membro não trabalhar de novo quando o turno vai parar."""
+        with self._lock:
+            state.deduper.clear()  # o membro pode ter mudado qualquer coisa
+            try:
+                self._annotate(state, name, args, "<fluxo>", "")
+            except BaseException:
+                if isgenerator(stream):
+                    stream.close()
+                raise
+            sig, equal = _args_sig(args), 0
+            for entry in reversed(state.log):
+                if entry["tool"] != name or entry["args_sig"] != sig:
+                    break
+                equal += 1
+        if equal < _WARN_DELEGATIONS:
+            return stream
+        warning = (f"\n\n[AVISO DO SISTEMA] Esta mesma tarefa já foi delegada {equal} vezes seguidas. "
+                   "Use as respostas recebidas, mude a tarefa ou conclua.")
+
+        if isgenerator(stream):
+            def warned() -> Any:
+                yield from stream
+                yield warning
+            return warned()
+
+        async def awarned() -> Any:
+            async for item in stream:
+                yield item
+            yield warning
+        return awarned()
+
     def _after(self, state: _RunState, name: str, args: dict[str, Any], result: Any) -> Any:
+        if isgenerator(result) or isasyncgen(result):
+            return self._stream(state, name, args, result)
         if not isinstance(result, str):
-            # Tool própria do Agno: conta para o ciclo, mas o valor não é tocado.
+            # Outro valor de tool própria do Agno: segue sem ser tocado nem contado.
             result_text, texto = f"<{type(result).__name__}>", False
         else:
             result_text, texto = result, True

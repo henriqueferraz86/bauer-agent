@@ -320,3 +320,162 @@ def test_falha_depois_de_texto_mostrado_nao_repete(monkeypatch):
     with pytest.raises(ModelProviderError):
         list(observe_model(Modelo()).process_response_stream())
     assert chamadas == [1]
+
+
+# ── Times (sprint 95) ────────────────────────────────────────────────────────
+
+def _time(tmp_path, monkeypatch, lider, membro):
+    """Time de verdade; cada modelo segue a função do seu papel."""
+    from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter, OfflineAgnoModel
+
+    def constroi(self, spec):
+        fn = lider if spec["model"] == "lider" else membro
+        modelo = OfflineAgnoModel(id=spec["model"])
+
+        async def ainvoke_stream(self, *a, **k):
+            yield fn(k["messages"])
+
+        monkeypatch.setattr(type(modelo), "invoke", lambda self, *a, **k: fn(k["messages"]))
+        monkeypatch.setattr(type(modelo), "invoke_stream", lambda self, *a, **k: iter([fn(k["messages"])]))
+        monkeypatch.setattr(type(modelo), "ainvoke_stream", ainvoke_stream)
+        return modelo
+
+    monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)
+    monkeypatch.setattr("bauer.provider_retry.retry_delay_s", lambda n: 0.0)
+    adapter = AgnoRuntimeAdapter(adapter_config={"db_file": str(tmp_path / "time.db")})
+    spec = {"id": "t", "supervisor": {"provider": "openai", "model": "lider"},
+            "members": [{"id": "m1", "name": "m1", "provider": "openrouter", "model": "membro"}]}
+    return adapter, spec
+
+
+def _delega(n, tarefa="some 2+2", custo=None):
+    import json
+
+    from agno.metrics import MessageMetrics
+
+    return ModelResponse(
+        role="assistant",
+        response_usage=MessageMetrics(input_tokens=10, output_tokens=1, total_tokens=11, cost=custo),
+        tool_calls=[{"id": f"c{n}", "type": "function", "function": {
+            "name": "delegate_task_to_member",
+            "arguments": json.dumps({"member_id": "m1", "task": tarefa})}}])
+
+
+@pytest.mark.parametrize("assincrono", [False, True])
+def test_lider_que_repete_a_mesma_delegacao_e_avisado_e_parado(tmp_path, monkeypatch, assincrono):
+    vistas, membro = [], []
+
+    def lider(mensagens):
+        vistas.append(str(mensagens[-1].content))
+        return _delega(len(vistas)) if len(vistas) < 12 else ModelResponse(role="assistant", content="fim")
+
+    def responde(mensagens):
+        membro.append(1)
+        return ModelResponse(role="assistant", content="4")
+
+    adapter, spec = _time(tmp_path, monkeypatch, lider, responde)
+    time = adapter._build_team(adapter._normalize_team_spec(spec))
+
+    async def roda():
+        return [e async for e in time.arun("x", stream=True, stream_events=True, run_id="r")]
+
+    eventos = asyncio.run(roda()) if assincrono else list(
+        time.run("x", stream=True, stream_events=True, run_id="r"))
+    assert len(membro) == 4  # a quinta delegação não chega ao membro
+    assert "3 vezes seguidas" in vistas[3] and "vezes seguidas" not in vistas[2]
+    assert "Loop detectado" in str(eventos[-1].content)
+
+
+def test_time_parado_devolve_o_motivo(tmp_path, monkeypatch):
+    adapter, spec = _time(tmp_path, monkeypatch, lambda m: _delega(len(m)),
+                          lambda m: ModelResponse(role="assistant", content="4"))
+    resultado = adapter.run_team({"run_id": "r", "task": "x", "team_spec": spec,
+                                  "agent_specs": spec["members"], "supervisor_spec": spec["supervisor"]})
+    assert resultado.get("error") is None
+    assert "Loop detectado" in resultado["output"]
+
+
+def test_erro_de_ferramenta_do_lider_nao_derruba_o_time(tmp_path, monkeypatch):
+    from bauer.core.runtime.agno_repetition import RepetitionGuard as Guarda
+
+    vistas, original = [], Guarda.__call__
+
+    def quebra_a_primeira(self, function_name, function, arguments, run_context=None):
+        if len(vistas) == 1:
+            raise RuntimeError("ferramenta quebrou")
+        return original(self, function_name, function, arguments, run_context)
+
+    def lider(mensagens):
+        vistas.append(str(mensagens[-1].content))
+        n = len(vistas)
+        return _delega(n) if n < 3 else ModelResponse(role="assistant", content="fim")
+
+    monkeypatch.setattr(Guarda, "__call__", quebra_a_primeira)
+    adapter, spec = _time(tmp_path, monkeypatch, lider, lambda m: ModelResponse(role="assistant", content="4"))
+    resultado = adapter.run_team({"run_id": "r", "task": "x", "team_spec": spec,
+                                  "agent_specs": spec["members"], "supervisor_spec": spec["supervisor"]})
+    assert "ferramenta quebrou" in vistas[1]
+    assert resultado["status"] == "completed" and resultado["output"].endswith("fim")
+
+
+def test_lider_que_muda_a_tarefa_nao_e_parado(tmp_path, monkeypatch):
+    vistas = []
+
+    def lider(mensagens):
+        vistas.append(1)
+        n = len(vistas)
+        return _delega(n, f"parte {n}") if n < 8 else ModelResponse(role="assistant", content="fim")
+
+    adapter, spec = _time(tmp_path, monkeypatch, lider,
+                          lambda m: ModelResponse(role="assistant", content="ok"))
+    resultado = adapter.run_team({"run_id": "r", "task": "x", "team_spec": spec,
+                                  "agent_specs": spec["members"], "supervisor_spec": spec["supervisor"]})
+    assert len(vistas) == 8 and resultado["output"].strip().endswith("fim")
+
+
+@pytest.mark.parametrize("falha", [False, True])
+def test_custo_do_time_soma_cada_chamada_com_o_modelo_certo(tmp_path, monkeypatch, falha):
+    from agno.exceptions import ModelProviderError
+    from agno.metrics import MessageMetrics
+
+    from bauer.cost_meter import cost_sink
+
+    vistas = []
+
+    def lider(mensagens):
+        vistas.append(1)
+        if len(vistas) == 1:
+            return _delega(1, custo=0.5)
+        if falha:
+            raise ModelProviderError("chave recusada", status_code=401)
+        return ModelResponse(role="assistant", content="fim", response_usage=MessageMetrics(input_tokens=1, cost=0.25))
+
+    def membro(mensagens):
+        return ModelResponse(role="assistant", content="4", response_usage=MessageMetrics(input_tokens=1, cost=2.0))
+
+    adapter, spec = _time(tmp_path, monkeypatch, lider, membro)
+    custos = []
+    token = cost_sink.set(lambda provider, model, usage, custo: custos.append((provider, model, custo if usage else None)))
+    try:
+        resultado = adapter.run_team({"run_id": "r", "task": "x", "team_spec": spec,
+                                      "agent_specs": spec["members"], "supervisor_spec": spec["supervisor"]})
+    finally:
+        cost_sink.reset(token)
+    assert resultado["status"] == ("failed" if falha else "completed")
+    assert custos == [("openai", "lider", 0.5), ("openrouter", "membro", 2.0),
+                      ("openai", "lider", None if falha else 0.25)]
+
+
+def test_agentos_le_o_motivo_da_parada():
+    from types import SimpleNamespace
+
+    from bauer.core.runtime.agno_repetition import LOOP_STOPPED
+
+    guard = RepetitionGuard()
+    guard._state("r").stopped = LOOP_STOPPED
+    vazio, parcial, normal = (SimpleNamespace(run_id=r, content=c)
+                              for r, c in (("r", None), ("r", "metade"), ("outro", "ok")))
+    for saida in (vazio, parcial, normal):
+        guard.explain_stop(saida)
+    assert (vazio.content, parcial.content, normal.content) == (
+        LOOP_STOPPED, f"metade\n\n{LOOP_STOPPED}", "ok")

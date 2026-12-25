@@ -303,7 +303,8 @@ class AgnoRuntimeAdapter:
                 event_run_id = getattr(event, "run_id", None)
                 root_event = (str(event_run_id) == run_id if event_run_id
                               else not getattr(event, "parent_run_id", None))
-                if root_event and ("error" in event_name or "cancel" in event_name):
+                # Nome exato: erro de UMA ferramenta (TeamToolCallError) não é falha do time.
+                if root_event and agno_event in {"RunError", "TeamRunError", "RunCancelled", "TeamRunCancelled"}:
                     failed = {
                         "event": "run.failed" if "error" in event_name else "run.cancelled",
                         "status": "failed" if "error" in event_name else "cancelled",
@@ -327,7 +328,7 @@ class AgnoRuntimeAdapter:
                         "runtime_adapter": self.name,
                         "content": str(content),
                     }
-                if root_event and agno_event == "TeamRunCompleted":
+                if root_event and agno_event == "TeamRunCompleted" and not _reports_calls(team):
                     team_spec = request.get("team_spec") or {}
                     supervisor: dict[str, Any] = (team_spec.get("supervisor") or request.get("supervisor_spec")
                                   or next(iter(request.get("agent_specs") or []), {}))
@@ -348,6 +349,16 @@ class AgnoRuntimeAdapter:
             self._runs[run_id] = failed
             yield failed
             return
+
+        reason = _stop_reason(team, run_id)
+        if reason:
+            notice = f"\n\n{reason}" if final_content else reason
+            final_content += notice
+            emit_delta(notice)
+            yield {
+                "event": "message.delta", "status": "running", "run_id": run_id,
+                "session_id": session_id, "runtime_adapter": self.name, "content": notice,
+            }
 
         completed = {
             "event": "run.completed",
@@ -505,13 +516,13 @@ class AgnoRuntimeAdapter:
 
                 if (not is_member_event and agno_event in {"RunCompleted", "TeamRunCompleted"}
                         and str(getattr(event, "run_id", None) or run_id) == run_id
-                        and not calls_reported):
+                        and not calls_reported and not _reports_calls(agent)):
                     self._report_run_cost(event, request)
         except Exception as exc:  # noqa: BLE001 — normalize cancellation at the adapter boundary
             cancelled = isinstance(exc, ProviderRetryInterrupted) or _is_agno_cancellation(exc)
             provider_error = None if cancelled else getattr(
                 getattr(agent, "model", None), "bauer_last_error", None)
-            if calls_reported:
+            if calls_reported or _reports_calls(agent):
                 pass  # só a chamada em voo se perde
             elif any(partial_usage.values()):
                 # Só o evento final traz o total do run. As chamadas já
@@ -544,10 +555,7 @@ class AgnoRuntimeAdapter:
             yield failed
             return
 
-        from ..agno_repetition import guard_of
-
-        guard = guard_of(agent)
-        interrupted = guard.stop_reason(run_id) if guard is not None else ""
+        interrupted = _stop_reason(agent, run_id)
         if interrupted:
             # O Agno encerra o turno sem texto: o motivo é a resposta.
             notice = f"\n\n{interrupted}" if final_content else interrupted
@@ -834,7 +842,7 @@ class AgnoRuntimeAdapter:
     def _call_metrics(agent: Any, team_request: bool) -> Any:
         """Métricas da chamada que acabou de terminar; ``None`` se não observável.
 
-        Em Team a conversa observada seria só a do líder: segue o total do run.
+        Em Team cada modelo informa a própria chamada (``_report_call``).
         """
         messages = getattr(getattr(agent, "model", None), "bauer_messages", None)
         if team_request or not messages or getattr(messages[-1], "role", "") != "assistant":
@@ -844,6 +852,9 @@ class AgnoRuntimeAdapter:
     def _report_failed_call(self, spec: dict[str, Any]) -> None:
         """A chamada existiu e o provider não disse quanto usou: uso desconhecido."""
         self._report_run_cost(SimpleNamespace(metrics=None), {"agent_spec": spec})
+
+    def _report_call(self, metrics: Any, spec: dict[str, Any]) -> None:
+        self._report_run_cost(SimpleNamespace(metrics=metrics), {"agent_spec": spec})
 
     def _report_run_cost(self, event: Any, request: dict[str, Any]) -> None:
         """Feed Agno's RunMetrics to the active cost_sink, same accounting as bauer_native.
@@ -964,7 +975,7 @@ class AgnoRuntimeAdapter:
                         "run_id": run_id, "session_id": session_id, "data": data}
         return None
 
-    def _build_agent(self, spec: dict[str, Any]) -> Any:
+    def _build_agent(self, spec: dict[str, Any], *, team_member: bool = False) -> Any:
         Agent, _, _ = self._require_agno()
         instructions = self._instructions_from_spec(spec)
         model = self._build_model(spec)
@@ -975,15 +986,17 @@ class AgnoRuntimeAdapter:
         # stateless: o caller entrega o histórico inteiro a cada turno. Gravar
         # também na sessão do Agno repetiria a conversa toda a cada rodada.
         stateless = bool(spec.get("stateless"))
+        guard = RepetitionGuard(self.runtime_event_bus)
         return Agent(
             id=str(spec.get("id") or spec.get("name") or f"agno-agent-{uuid4()}"),
             name=str(spec.get("name") or "Agno Bauer Agent"),
-            model=observe_model(model, lambda: self._report_failed_call(spec)),
+            model=observe_model(model, lambda: self._report_failed_call(spec),
+                                (lambda metrics: self._report_call(metrics, spec)) if team_member else None),
             db=None if stateless else self._build_db(),
             tools=tools,
             tool_call_limit=spec.get("tool_call_limit"),
-            tool_hooks=[RepetitionGuard(self.runtime_event_bus)] if tools else None,
-            post_hooks=[reject_textual_tool_call] if tools else None,
+            tool_hooks=[guard] if tools else None,
+            post_hooks=[guard.explain_stop, reject_textual_tool_call] if tools else None,
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
             instructions=instructions or None,
@@ -1001,14 +1014,17 @@ class AgnoRuntimeAdapter:
         except (ImportError, ModuleNotFoundError) as exc:
             raise RuntimeAdapterError("Agno Team support requires a current 'agno' installation.") from exc
 
-        members = [self._build_agent(member) for member in spec.get("members", [])]
+        members = [self._build_agent(member, team_member=True) for member in spec.get("members", [])]
         supervisor = dict(spec.get("supervisor") or {})
         mode = str(spec.get("mode") or "coordinate").strip().lower()
         team_mode = getattr(TeamMode, mode, TeamMode.coordinate)
         instructions = self._instructions_from_spec(supervisor)
         from ..agno_models import observe_model
+        from ..agno_repetition import RepetitionGuard
 
-        team_model = observe_model(self._build_model(supervisor), lambda: self._report_failed_call(supervisor))
+        team_model = observe_model(self._build_model(supervisor), lambda: self._report_failed_call(supervisor),
+                                   lambda metrics: self._report_call(metrics, supervisor))
+        guard = RepetitionGuard(self.runtime_event_bus)
         return Team(
             id=str(spec.get("id") or f"agno-team-{uuid4()}"),
             name=str(spec.get("name") or "Bauer Agno Team"),
@@ -1016,6 +1032,8 @@ class AgnoRuntimeAdapter:
             mode=team_mode,
             members=members,
             model=team_model,
+            tool_hooks=[guard],
+            post_hooks=[guard.explain_stop],
             db=self._build_db(),
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
@@ -1466,6 +1484,19 @@ def _is_api_key_client(client: Any) -> bool:
     from ....openai_client import OpenAIClient
 
     return isinstance(client, OpenAIClient) and not isinstance(client, ChatGPTBackendClient)
+
+
+def _stop_reason(agent: Any, run_id: str) -> str:
+    """Por que a proteção contra repetição encerrou o turno; vazio se não encerrou."""
+    from ..agno_repetition import guard_of
+
+    guard = guard_of(agent)
+    return guard.stop_reason(run_id) if guard is not None else ""
+
+
+def _reports_calls(agent: Any) -> bool:
+    """O líder do time já informou custo por chamada; somar o total contaria duas vezes."""
+    return bool(getattr(getattr(agent, "model", None), "bauer_reports_calls", False))
 
 
 class OfflineAgnoModel:  # pragma: no cover - exercised through Agno integration tests

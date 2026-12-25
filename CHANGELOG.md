@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 95 — times do Agno: repetição, custo e motivo da parada
+
+- Líder de time que delega a mesma tarefa em ciclo é avisado na terceira vez e parado
+  na quinta, antes de o membro trabalhar de novo.
+- O custo de um time é informado por chamada, com o modelo de cada membro. Time que
+  falha ou é cancelado conta tudo o que já foi concluído.
+- Correção: erro em uma ferramenta do líder encerrava o time inteiro como falha.
+- O AgentOS mostra por que o turno parou, em vez de uma resposta vazia.
+
 ### Sprint 94 — espera por provider em todo o Agno e pendências da fase 2
 
 - A espera por provider sobrecarregado passou para a chamada ao modelo: vale também no
