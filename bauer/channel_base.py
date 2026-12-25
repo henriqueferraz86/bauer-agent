@@ -31,6 +31,7 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from .channel_projects import (
     ChannelProjectContext, ChannelProjectError, ChannelProjectStore,
@@ -1179,7 +1180,7 @@ class AgentBackend:
         return texto
 
     def _turno_cru(self, ctx: Any, key: str, client: Any, model: str,
-                   text: str, on_delta: Any = None, *, metrics: Any = None) -> str:
+                   text: str, on_delta: Any = None, *, metrics: Any = None, agno: bool = False) -> str:
         """One turn in the existing worker, retaining partial history and cost."""
         from .agent import run_one_turn_with_fallback
         from .execution_control import current_control
@@ -1196,9 +1197,10 @@ class AgentBackend:
             from .core.runtime.team_registry import TeamRegistry
             team_choice = resolve_team_intent(text, TeamRegistry())
             if team_choice is None:
-                response, tool_log = run_one_turn_with_fallback(
-                    ctx, self._effective_router(), client, model, self._fallback_clients,
-                )
+                response, tool_log = (
+                    self._rodada_agno(ctx, key, client, model) if agno else run_one_turn_with_fallback(
+                        ctx, self._effective_router(), client, model, self._fallback_clients,
+                    ))
                 note = unexecuted_tool_calls_note(
                     response, tool_log, self._effective_router().available_tools(),
                 )
@@ -1253,119 +1255,29 @@ class AgentBackend:
 
     def _turno_agno(self, ctx: Any, key: str, client: Any, model: str,
                     text: str, on_delta: Any = None, *, metrics: Any = None) -> str:
-        """One turn via AgnoRuntimeAdapter — mesmo contrato de `_turno_cru`.
+        """O mesmo turno de ``_turno_cru`` (times, memória, sessão), pelo Agno."""
+        return self._turno_cru(ctx, key, client, model, text, on_delta, metrics=metrics, agno=True)
 
-        Constrói o adapter combinando `_run_chat_team` (resolução de
-        cfg/adapter_cfg/runtime_root) com `server.py::_run_agno_turn`
-        (`tool_router=` explícito, sem o qual as tools do canal não ficariam
-        disponíveis pro Agno). O SDK do Agno devolve cancelamento/kill-switch
-        como um resultado estruturado (`status: "cancelled"`), não como uma
-        exceção que atravessa `run_agent` — sem traduzir isso de volta pra
-        `ProviderRetryInterrupted` aqui, o `_executar` que envolve este método
-        nunca cairia no branch que marca o Run do Kernel como `cancelled`
-        (ver sprint 34/plano 061). Esta tradução é a única peça de lógica de
-        cancelamento desta sprint; nada em `AgnoRuntimeAdapter`/
-        `execution_control.py` foi alterado.
-        """
+    def _rodada_agno(self, ctx: Any, key: str, client: Any, model: str) -> tuple[str, list[dict[str, Any]]]:
         from .config_loader import load_config
-        from .core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
+        from .core.runtime.agno_turn import fallback_targets, run_agno_round
         from .execution_control import current_control
-        from .provider_retry import ProviderRetryInterrupted
 
-        token = None
-        if on_delta is not None:
-            from .delta_stream import set_sink
-            token = set_sink(on_delta)
-        recorded_tools = False
-        response = ""
-        try:
-            self._attach_memory(ctx)
-            ctx.add_user(text)
-            kernel = self._resolver_kernel()
-            cfg = load_config(self.config_path)
-            adapter_cfg = AgnoRuntimeAdapter._adapter_config_from(cfg)
-            adapter_cfg.setdefault("tool_context", "chat")
-            adapter_cfg["workspace"] = str(self._effective_router().workspace)
-            run_store = getattr(getattr(kernel, "runs", None), "store", None) if kernel is not None else None
-            runtime_root = getattr(run_store, "root", self.sessions_dir.parent / "runtime")
-            control = current_control()
-            adapter = AgnoRuntimeAdapter(
-                config=cfg, adapter_config=adapter_cfg,
-                chatgpt_client=client,
-                tool_router=self._effective_router(),
-                runtime_event_bus=kernel.bus if kernel is not None else None,
-                runtime_policy_root=runtime_root,
-            )
-            instructions = "\n\n".join(
-                str(item.get("content") or "") for item in ctx.get_payload()
-                if item.get("role") == "system"
-            )
-            request: dict[str, Any] = {
-                "run_id": control.run_id if control is not None else None,
-                "session_id": key,
-                "user_id": f"telegram:{key}",
-                "task": text,
-                "agent_spec": {
-                    "id": f"channel.{key}",
-                    "name": "Bauer",
-                    "provider": self._provider,
-                    "model": model,
-                    "instructions": instructions,
-                    "tools": self._effective_router().available_tools(),
-                    "session_id": key,
-                    "user_id": f"telegram:{key}",
-                },
-            }
-            result = adapter.run_agent(request)
-            if result.get("status") == "cancelled":
-                error_text = str(result.get("error") or "")
-                reason = next(
-                    (candidate for candidate in ("kill_switch", "budget_exhausted", "cancelled")
-                     if candidate in error_text),
-                    "cancelled",
-                )
-                raise ProviderRetryInterrupted(reason)
-            if result.get("status") != "completed":
-                raise RuntimeError(str(result.get("error") or "Agno não concluiu o turno"))
-            metadata = result.get("metadata", {}) or {}
-            raw_tools = metadata.get("tools", []) or []
-            tool_log = [
-                {
-                    "tool": str(item.get("tool_name") or "agno.tool"),
-                    "result": str(item.get("result") or item.get("status") or "completed"),
-                }
-                for item in raw_tools
-                if isinstance(item, dict)
-            ]
-            response = str(result.get("output") or "")
-            note = unexecuted_tool_calls_note(
-                response, tool_log, request["agent_spec"]["tools"],
-            )
-            if note:
-                response = f"{response.rstrip()}\n\n{note}"
-            # O adapter Agno não escreve em `ctx` (ao contrário de
-            # `run_one_turn_with_fallback`, que já grava internamente) —
-            # mesmo padrão dos sprints 38/39.
-            ctx.add_assistant(response)
-            if metrics is not None:
-                metrics.record_tools(tool_log)
-                recorded_tools = True
-            if control is not None:
-                control.checkpoint()
-        except BaseException as exc:
-            if metrics is not None and not recorded_tools:
-                metrics.record_tools(getattr(exc, "partial_tool_log", []))
-            raise
-        finally:
-            try:
-                self._store.save(key, ctx.messages, workspace=self._memory_workspace())
-            except Exception:
-                logger.warning("Falha ao persistir sessão %s", key)
-            if token is not None:
-                from .delta_stream import reset_sink
-                reset_sink(token)
-        self.msgs_processed += 1
-        return (response or "").strip() or "🤔 O modelo não retornou resposta. Tente reformular."
+        cfg = load_config(self.config_path)
+        # O modelo escolhido na conversa pode ser de outro provider.
+        override = self._session_overrides.get(key)
+        provider = str((override[2] if override else self._provider) or cfg.model.provider)
+        kernel = self._resolver_kernel()
+        run_store = getattr(getattr(kernel, "runs", None), "store", None)
+        control = current_control()
+        return run_agno_round(
+            cfg, self._effective_router(), ctx, provider=provider, model=model,
+            fallbacks=fallback_targets(cfg, (provider, model)),
+            run_id=str(getattr(control, "run_id", None) or f"run-{uuid4()}"),
+            session_id=key, agent_id=f"channel.{key}", user_id=f"telegram:{key}",
+            runtime_root=getattr(run_store, "root", self.sessions_dir.parent / "runtime"),
+            event_bus=getattr(kernel, "bus", None), chatgpt_client=client,
+        )
 
     def _run_chat_team(self, team_id: str, task: str, session_id: str) -> str:
         """Run a formal team inside the channel's already-governed Kernel run."""

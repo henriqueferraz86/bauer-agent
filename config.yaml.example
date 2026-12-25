@@ -632,9 +632,8 @@ runtime:
   safety_margin_mb: 1024
 
   # Adapter default do Agent Runtime.
-  # Use bauer_native para execucao local simples ou agno para validar o
-  # Runtime Adapter contra Agno.
-  default_adapter: bauer_native
+  # agno e o padrao; bauer_native existe so para voltar atras e sera removido.
+  default_adapter: agno
 
   # Adapters disponiveis. Campos omitidos usam os defaults do Bauer, entao
   # configs antigas sem esta secao continuam validas.

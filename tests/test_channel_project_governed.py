@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.core.runtime.autonomy import BudgetManager
@@ -61,7 +62,7 @@ def test_project_worker_preserves_run_ids_cost_and_tool_policy_root(tmp_path, mo
         ctx.add_assistant("Trabalho concluído")
         return "Trabalho concluído", [{"tool": "write_file"}]
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
     assert backend.process(msg) == "Trabalho concluído"
     runs = RunManager(root=root).list_runs()
     assert len(runs) == 1
@@ -86,7 +87,7 @@ def test_daily_zero_blocks_project_worker_before_provider(tmp_path, monkeypatch)
     def forbidden(*args, **kwargs):
         pytest.fail("A zero daily budget must prevent the model call")
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", forbidden)
+    troca_turno(monkeypatch, forbidden)
     result = backend.process(msg)
     assert "budget" in result.lower()
     assert not (project / "result.txt").exists()
@@ -142,6 +143,7 @@ def test_memory_symlink_cannot_cross_project_workspace(tmp_path, action):
 
 
 @pytest.mark.parametrize("stop", ["cancel", "daily_budget"])
+@pytest.mark.usefixtures("modelo_do_cliente")
 def test_stop_after_native_request_prevents_tools_and_keeps_final_cost(tmp_path, monkeypatch, stop):
     import json
     import threading
@@ -165,6 +167,7 @@ def test_stop_after_native_request_prevents_tools_and_keeps_final_cost(tmp_path,
 
     backend, msg, project = setup_backend(tmp_path, monkeypatch)
     backend._client = client = Client()
+    backend._provider = "openai"  # no Agno o preço vem do provider, não do cliente
     root = backend.sessions_dir.parent / "runtime"
     budget = BudgetManager(root=root)
     budget.set_profile(daily_budget_usd=1000)

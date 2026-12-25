@@ -196,6 +196,10 @@ provider do boot, o `orchestrate` sem terminal e o cenário `mini-api`. A sprint
 resolveu os times (repetição, custo, falha por erro de ferramenta), o motivo da parada
 no AgentOS e a causa real do teste instável: uma thread de outro teste com o mesmo id.
 
+A sprint 96 levou painel, `/v1` e canais ao turno comum (`run_agno_round`) e trocou o
+padrão deles. O caminho antigo perdia histórico, provider reserva e times por texto. A
+CLI tem o mesmo problema e troca de padrão na sprint 97.
+
 **Decisão:** não contar repetição entre rodadas de um laço. Rodar o mesmo teste a cada
 rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
 

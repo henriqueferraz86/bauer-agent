@@ -5,7 +5,7 @@ o ``ToolRouter`` são os do caller, então política, workspace e eventos de too
 são os mesmos do motor nativo.
 
 - ``run_agno_turn``: um turno, contexto com uma única mensagem de usuário.
-- ``run_agno_round``: uma rodada de laço. O ``ContextManager`` do Bauer é o dono
+- ``run_agno_round``: um turno de conversa ou uma rodada de laço. O ``ContextManager`` do Bauer é o dono
   do histórico; ele vai inteiro ao modelo e recebe de volta o que aconteceu.
 """
 
@@ -50,8 +50,17 @@ def _executa(
     run_id: str, session_id: str, agent_id: str, user_id: str,
     runtime_root: str | Path | None, event_bus: Any | None, chatgpt_client: Any | None,
     entrada: dict[str, Any], spec_extra: dict[str, Any] | None = None,
+    adapter_extra: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """(resposta, tools cruas). Falha leva as tools já executadas em ``agno_tools``."""
+    extra = dict(adapter_extra or {})
+    ao_evento = extra.pop("event_sink", None)
+
+    def evento(item: dict[str, Any]) -> None:
+        _mostra_atividade(item)
+        if ao_evento is not None:
+            ao_evento(item)
+
     adapter = AgnoRuntimeAdapter(
         config=config,
         adapter_config={**AgnoRuntimeAdapter._adapter_config_from(config), "workspace": str(router.workspace)},
@@ -59,7 +68,8 @@ def _executa(
         tool_router=router,
         runtime_event_bus=event_bus,
         runtime_policy_root=runtime_root,
-        event_sink=_mostra_atividade,
+        event_sink=evento,
+        **extra,
     )
     result = adapter.run_agent({
         "run_id": run_id,
@@ -203,14 +213,20 @@ def run_agno_round(
     runtime_root: str | Path | None = None,
     event_bus: Any | None = None,
     chatgpt_client: Any | None = None,
+    session_id: str = "",
+    adapter_extra: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Uma rodada de laço, com o contrato de ``run_one_turn_with_fallback``.
+    """Um turno de conversa ou uma rodada de laço, com o contrato de
+    ``run_one_turn_with_fallback``: o histórico é o do ``context``.
+
+    ``adapter_extra`` vai para o ``AgnoRuntimeAdapter`` (eventos do painel e
+    modo de política).
 
     Limites de tempo, tools e kill-switch dentro da rodada vêm do
     ``ExecutionControl`` ativo. A exceção sobe com ``partial_tool_log``.
     """
     from ...agent import MAX_TOOL_TURNS
-    from ...error_classifier import classify_api_error
+    from ...error_classifier import FailReason, classify_api_error
 
     alvos = [(provider, model), *fallbacks]
     feitas: list[dict[str, Any]] = []
@@ -221,19 +237,23 @@ def run_agno_round(
         try:
             texto, tools = _executa(
                 config, router, provider=provider, model=model, instrucoes=instrucoes,
-                run_id=run_id, session_id=f"{run_id}-loop", agent_id=agent_id, user_id=user_id,
+                run_id=run_id, session_id=session_id or f"{run_id}-loop", agent_id=agent_id, user_id=user_id,
                 runtime_root=runtime_root, event_bus=event_bus,
                 # O cliente vivo é o do provider principal.
                 chatgpt_client=chatgpt_client if indice == 0 else None,
                 entrada={"history": conversa},
                 spec_extra={"stateless": True, "tool_call_limit": MAX_TOOL_TURNS},
+                adapter_extra=adapter_extra,
             )
         except Exception as exc:
             parciais = getattr(exc, "agno_tools", [])
             _registra_no_contexto(context, parciais, "")
             feitas.extend(parciais)
-            if (isinstance(exc, AgnoTurnError) and indice < len(alvos) - 1
-                    and classify_api_error(exc).should_fallback):
+            falha = classify_api_error(exc)
+            # Falha de conexão só chega aqui depois das novas tentativas: o
+            # provider está fora do ar.
+            troca = falha.should_fallback or falha.reason is FailReason.TIMEOUT
+            if isinstance(exc, AgnoTurnError) and indice < len(alvos) - 1 and troca:
                 indice += 1
                 logging.getLogger("bauer.agno_turn").info(
                     "provider %s falhou; fallback %d/%d", provider, indice, len(alvos) - 1)

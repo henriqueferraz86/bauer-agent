@@ -17,6 +17,9 @@ from bauer.tool_router import ToolRouter
 # os gates de qualidade (subprocessos git) antes de liberar a sessão, e no
 # runner Windows isso passou dos 5s. O 0.1s negativo abaixo continua: ele
 # prova que o segundo turno NÃO entra enquanto o primeiro é dono da sessão.
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 ANTI_HANG = 30.0
 
 

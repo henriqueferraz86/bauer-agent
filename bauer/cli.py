@@ -411,9 +411,9 @@ def doctor(
 
         _runtime_mode_file = Path.cwd() / "memory" / "runtime" / "serve-runtime-mode.json"
         _saved = _json.loads(_runtime_mode_file.read_text(encoding="utf-8"))
-        _web_executor = str(_saved.get("mode") or "bauer_native")
+        _web_executor = str(_saved.get("mode") or "agno")
     except (OSError, ValueError, AttributeError):
-        _web_executor = "bauer_native (default — nenhum bauer serve detectado neste diretório)"
+        _web_executor = "agno (default — nenhum bauer serve detectado neste diretório)"
     table.add_row(
         "Executor (web):",
         f"{_web_executor} [dim](toggle único para /chat, /stream e /v1/chat/completions; "

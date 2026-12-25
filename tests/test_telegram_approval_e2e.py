@@ -16,6 +16,7 @@ import time
 
 import httpx
 import pytest
+from tests.turnos import troca_turno
 
 from bauer import projects_registry as registry
 from bauer.channel_base import AgentBackend, ChannelMessage
@@ -123,7 +124,7 @@ def _native_turn(monkeypatch):
         ctx.add_assistant(result)
         return result, [{"tool": "run_command", "result": result}]
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
 
 
 def _agno_turn(monkeypatch):

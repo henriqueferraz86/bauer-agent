@@ -18,6 +18,9 @@ from bauer.server import create_app  # noqa: E402
 from bauer.tool_router import ToolRouter  # noqa: E402
 
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 def _cfg(tmp_path: Path, *, enabled: bool, profiles: bool = True) -> Path:
     prof = ""
     if profiles:

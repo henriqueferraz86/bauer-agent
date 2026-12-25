@@ -20,6 +20,9 @@ from bauer.tools.base import ToolError
 # ─── Transporte falso ─────────────────────────────────────────────────────────
 
 
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
+
 class _FakeTransport:
     """Responde em sequência; grava (method, url, kwargs) de cada request."""
 
@@ -375,19 +378,20 @@ def test_local_mode_oauth_does_not_select_cloud_model(tmp_path):
 
 
 def test_local_mode_drops_cloud_fallback_clients(tmp_path):
-    local_fb = _llm()
     seen = {}
+    config = ("model:\n  provider: ollama\n  name: fake\n  fallback_models:\n"
+              "    - {provider: openai, name: gpt}\n    - {provider: ollama, name: small}\n"
+              "kernel:\n  enabled: false\n")
 
-    def _turn(ctx, router, client, model, fallbacks, *a, **k):
+    def _turn(cfg, router, ctx, *, fallbacks, **k):
         seen["fallbacks"] = list(fallbacks)
         ctx.add_assistant("ok")
         return "ok", []
 
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=_turn):
-        client = TestClient(_app(tmp_path, profile_set="local",
-                                 fallback_clients=[(_cloud(), "gpt"), (local_fb, "small")]))
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=_turn):
+        client = TestClient(_app(tmp_path, profile_set="local", config=config))
         assert client.post("/chat", json={"message": "oi"}).status_code == 200
-    assert [m for _c, m in seen["fallbacks"]] == ["small"]
+    assert seen["fallbacks"] == [("ollama", "small")]
 
 
 def test_local_mode_routing_never_builds_cloud_profile_client(tmp_path):
@@ -403,15 +407,15 @@ def test_local_mode_routing_never_builds_cloud_profile_client(tmp_path):
     )
     seen = {}
 
-    def _turn(ctx, router, client, model, fallbacks, *a, **k):
-        seen["client"], seen["model"] = client, model
+    def _turn(cfg, router, ctx, *, chatgpt_client, model, **k):
+        seen["client"], seen["model"] = chatgpt_client, model
         ctx.add_assistant("ok")
         return "ok", []
 
     from types import SimpleNamespace
 
     route = SimpleNamespace(provider="openai", model="gpt-cloud", profile="fast")
-    with patch("bauer.agent.run_one_turn_with_fallback", side_effect=_turn), \
+    with patch("bauer.core.runtime.agno_turn.run_agno_round", side_effect=_turn), \
             patch("bauer.routing_runtime.decide_route", return_value=route) as decide, \
             patch("bauer.commands._runtime._build_client", return_value=_cloud()) as build:
         client = TestClient(_app(tmp_path, profile_set="local", config=config))

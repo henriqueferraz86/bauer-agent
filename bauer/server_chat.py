@@ -67,7 +67,7 @@ class ChatRouteDependencies:
     public_tool_log: Callable[[list[dict] | None], list[dict]]
     run_one_turn_with_fallback: Callable[[Any, Any, Any, str, list[Any]], tuple[str, list[Any]]]
     runtime_mode: Callable[[], str]
-    run_agno_turn: Callable[[str, str, str, str, Any, str, dict[str, Any]], dict[str, Any]]
+    run_agno_turn: Callable[..., tuple[str, list[dict[str, Any]]]]
     logger: logging.Logger
     new_project_context: Callable[[Any], Any] | None = None
     shell_approvals: Any | None = None
@@ -101,7 +101,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
 
     router = APIRouter()
 
-    def run_chat_turn(req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, message=None):
+    def run_chat_turn(req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, route, message=None):
         approvals = deps.shell_approvals
         if message is None:
             message = approvals.resolve(session_id, req.message, active_router) if approvals else req.message
@@ -110,19 +110,11 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         capture = approvals.capture(session_id, deps.effective_workspace(active_router), message) if approvals else nullcontext()
         with capture:
             if deps.runtime_mode() == "agno":
-                result = deps.run_agno_turn(
-                    message, session_id, run_id, resolved.get("agent_id") or "serve.chat",
-                    active_router, turn_model, resolved,
+                response, tool_log = deps.run_agno_turn(
+                    ctx, active_router, turn_client, turn_model, route,
+                    session_id=session_id, run_id=run_id,
+                    agent_id=resolved.get("agent_id") or "serve.chat",
                 )
-                response, tool_log = result["response"], result["tool_log"]
-                # O adapter Agno mantém seu próprio contexto interno e nunca
-                # escreve em `ctx` — diferente do caminho nativo, cujo
-                # `run_one_turn` já grava a resposta em `ctx.messages` como
-                # parte do laço de tools. Sem isto, `/chat` com Agno nunca
-                # persistia a resposta do assistente na sessão: o próximo
-                # turno carregava o histórico sem o que o modelo disse antes
-                # (`/stream` já faz este append no worker de `bauer/server.py`).
-                ctx.add_assistant(deps.format_response(response))
             else:
                 response, tool_log = deps.run_one_turn_with_fallback(
                     ctx, active_router, turn_client, turn_model, deps.fallback_clients,
@@ -193,7 +185,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                         if deps.shell_approvals else req.message
                     )
                 response, tool_log = run_chat_turn(
-                    req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client,
+                    req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, route,
                     captured["effective_message"],
                 )
                 formatted = deps.format_response(response)
@@ -322,7 +314,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         tool_log = []
         try:
             response, tool_log = run_chat_turn(
-                req, session_id, run.id, active_router, turn_model, resolved, ctx, turn_client,
+                req, session_id, run.id, active_router, turn_model, resolved, ctx, turn_client, route,
             )
             response = deps.format_response(response)
             deps.store.save(

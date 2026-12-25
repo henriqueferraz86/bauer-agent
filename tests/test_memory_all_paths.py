@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.turnos import troca_turno
 from fastapi.testclient import TestClient
 
 from bauer import projects_registry as pr
@@ -42,6 +43,9 @@ from bauer.tool_router import ToolRouter
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
+
 
 def approve_directive(workspace: Path, marker: str) -> str:
     """Cria uma diretiva APROVADA (via feedback real + approve) com ``marker``."""
@@ -421,7 +425,7 @@ def channel(tmp_path, monkeypatch):
         ctx.add_assistant("ok")
         return "ok", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
     return backend, entries, paths, default, sessions, seen
 
 

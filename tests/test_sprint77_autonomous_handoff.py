@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer import channel_execution, telegram_loop
 from bauer.channel_autonomous_handoff import TOOL_NAME, handoff_available, take_goal_from
@@ -122,7 +123,7 @@ def _turn_that_hands_off(monkeypatch, *, call_tool=True):
         ctx.add_assistant(reply)
         return reply, [{"tool": TOOL_NAME, "result": "ok"}] if call_tool else []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", fake_turn)
+    troca_turno(monkeypatch, fake_turn)
 
 
 def test_channel_turn_hands_off_the_goal_once(tmp_path, monkeypatch):
@@ -312,7 +313,7 @@ def test_queued_message_cannot_take_the_handoff(tmp_path, monkeypatch):
         ctx.add_assistant("ok")
         return "ok", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", fake_turn)
+    troca_turno(monkeypatch, fake_turn)
     first, queued = _message(update_id=10), _message(text="e isso?", update_id=11)
     out = {}
     worker = threading.Thread(target=lambda: out.update(reply=backend.process(first)))
@@ -342,7 +343,7 @@ def test_handoff_from_a_queued_turn_is_dropped_with_a_notice(tmp_path, monkeypat
         ctx.add_assistant("ok")
         return "ok", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", fake_turn)
+    troca_turno(monkeypatch, fake_turn)
     first, queued = _message(update_id=20), _message(text="faça tudo", update_id=21)
     worker = threading.Thread(target=lambda: backend.process(first))
     worker.start()
@@ -377,7 +378,7 @@ def test_timed_out_turn_never_starts_a_loop_later(tmp_path, monkeypatch):
         ctx.add_assistant("ok")
         return "ok", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", slow_turn)
+    troca_turno(monkeypatch, slow_turn)
     msg = _message(update_id=40)
     sent: list = []
     reply = backend.process(msg, send_fn=sent.append)

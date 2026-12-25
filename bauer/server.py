@@ -751,7 +751,8 @@ def create_app(
         # O operador escolhe globalmente qual executor atende o chat deste
         # processo. Bauer nativo preserva o comportamento histórico; Agno é
         # opt-in e passa pelo mesmo Kernel/políticas.
-        "runtime_mode": "bauer_native",
+        # Sem config não há provider para o Agno; aí só o cliente recebido serve.
+        "runtime_mode": "agno" if config_path is not None else "bauer_native",
         # Contexto MORA no _state, não mais numa closure imutável do boot: ele
         # muda junto com o modelo (ver `resolver_contexto_aplicado`).
         "applied_context": applied_context,
@@ -801,7 +802,7 @@ def create_app(
         if _saved_runtime_mode.get("mode") in {"bauer_native", "agno"}:
             _state["runtime_mode"] = _saved_runtime_mode["mode"]
     except (OSError, ValueError, AttributeError):
-        _state["runtime_mode"] = "bauer_native"
+        _log.debug("sem escolha de runtime salva; fica o padrão")
     try:
         _saved_model_state = json.loads(_model_state_file.read_text(encoding="utf-8"))
         if (_saved_model_state.get("provider") and _saved_model_state.get("model")
@@ -882,93 +883,45 @@ def create_app(
             _log.warning("runtime mode persistence failed: %s", exc)
         return {"runtime_mode": normalized}
 
-    def _run_agno_turn(
-        message: str,
-        session_id: str,
-        run_id: str,
-        request_agent_id: str,
-        active_router: Any,
-        turn_model: str,
-        resolved: dict[str, Any],
-        on_event: Any | None = None,
-    ) -> dict[str, Any]:
-        """Executa um turno pelo adapter Agno escolhido no Server.
+    def _agno_targets(cfg: Any, route: Any, model: str) -> tuple[str, list[tuple[str, str]]]:
+        """(provider, fallbacks) do turno; sob ``--local`` só entram os locais."""
+        from .core.runtime.agno_turn import fallback_targets
 
-        O adapter recebe somente capabilities Bauer registradas; a política e
-        o Kernel continuam sendo a fronteira de governança do endpoint.
+        provider = str((route.provider if route is not None else "")
+                       or _state["provider"] or cfg.model.provider)
+        return provider, [alvo for alvo in fallback_targets(cfg, (provider, model))
+                          if _provider_allowed(alvo[0])]
+
+    def _run_agno_turn(
+        ctx: Any, active_router: Any, turn_client: Any, turn_model: str, route: Any,
+        *, session_id: str, run_id: str, agent_id: str, on_event: Any | None = None,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Turno do chat pelo Agno, com o contrato de ``run_one_turn_with_fallback``.
+
+        O histórico é o da sessão do Bauer (``ctx``), que volta com a resposta e
+        as ferramentas do turno.
         """
         if config_path is None:
             raise RuntimeError("Agno requer config_path no Bauer Server")
         from .config_loader import load_config
+        from .core.runtime.agno_turn import run_agno_round
 
         cfg = load_config(config_path)
-        from .core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
-        # This adapter is invoked by the interactive Server chat.  Keep its
-        # tool policy context aligned with the native chat router; the worker
-        # context intentionally denies network tools such as web_search.
-        adapter_cfg = AgnoRuntimeAdapter._adapter_config_from(cfg)
-        adapter_cfg.setdefault("tool_context", "chat")
-        adapter_cfg["workspace"] = str(_effective_ws(active_router))
-        adapter = AgnoRuntimeAdapter(
-            config=cfg,
-            adapter_config=adapter_cfg,
-            chatgpt_client=_state["client"],
-            runtime_event_bus=event_bus,
-            runtime_policy_root=runtime_root,
-            runtime_policy_mode=_SERVE_POLICY_MODE,
-            tool_router=active_router,
-            activity_sink=_publish_agno_activity,
-            event_sink=on_event,
+        provider, fallbacks = _agno_targets(cfg, route, turn_model)
+        response, tool_log = run_agno_round(
+            cfg, active_router, ctx, provider=provider, model=turn_model, fallbacks=fallbacks,
+            run_id=run_id, session_id=session_id, agent_id=agent_id, user_id="serve-user",
+            runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=turn_client,
+            adapter_extra={"runtime_policy_mode": _SERVE_POLICY_MODE,
+                           "activity_sink": _publish_agno_activity, "event_sink": on_event},
         )
-        tools = active_router.available_tools()
-        turn_context = _new_context(active_router)
-        _apply_request_context(turn_context, resolved)
-        instructions = "\n\n".join(
-            str(item.get("content") or "") for item in turn_context.get_payload()
-            if item.get("role") == "system"
-        )
-        request: dict[str, Any] = {
-            "run_id": run_id,
-            "session_id": session_id,
-            "user_id": "serve-user",
-            "task": message,
-            "agent_id": request_agent_id,
-            "agent_spec": {
-                "id": request_agent_id,
-                "name": "Bauer",
-                "provider": _state["provider"],
-                "model": turn_model,
-                "instructions": instructions,
-                "tools": tools,
-                "session_id": session_id,
-                "user_id": "serve-user",
-            },
-            "resolved": resolved,
-        }
-
-        result = adapter.run_agent(request)
         current_run = run_manager.get_run(run_id)
         if current_run is not None and (
             current_run.status == "cancelled"
             or (current_run.status == "failed" and current_run.error != "stream turn timeout")
         ):
             raise RuntimeError(f"Execução encerrada: {current_run.status}")
-        if result.get("status") != "completed":
-            raise RuntimeError(str(result.get("error") or "Agno não concluiu o turno"))
-        metadata = result.get("metadata", {}) or {}
-        raw_tools = metadata.get("tools", []) or []
-        tool_log = [
-            {
-                "tool": str(item.get("tool_name") or "agno.tool"),
-                "result": str(item.get("result") or item.get("status") or "completed"),
-            }
-            for item in raw_tools
-            if isinstance(item, dict)
-        ]
-        return {
-            "response": str(result.get("output") or ""),
-            "tool_log": tool_log,
-        }
+        return response, tool_log
 
     # ── Roteamento por-turno (Fase 12 / Sprint 34c) — opt-in ──────────────────
     # Quando model.router_enabled=True e há profiles, cada turno escolhe o modelo
@@ -1914,19 +1867,16 @@ def create_app(
                 agent_name = _safe_event_value(data.get("agent_name"), limit=96)
                 team_id = _safe_event_value(data.get("team_id"), limit=96)
                 status = _safe_event_value(event.get("status"), limit=32)
-                tool_name = _safe_event_value(event.get("tool_name"), limit=64)
 
                 publishable = {
                     "agent.started", "agent.message.sent", "agent.completed",
                     "agent.cancelled", "agent.failed", "task.delegated",
-                    "tool.call.requested", "tool.call.completed", "tool.call.failed",
                 }
                 if event_type not in publishable:
                     return
 
-                if event_type == "tool.call.requested" and tool_name:
-                    events.put(("tool", tool_name))
-                elif event_type.startswith("agent.") or event_type == "task.delegated":
+                # Ferramentas chegam pelo sink de texto, como no motor nativo.
+                if event_type.startswith("agent.") or event_type == "task.delegated":
                     events.put(("agent", _json.dumps({
                         "internal": True,
                         "event": event_type,
@@ -1966,13 +1916,11 @@ def create_app(
                         ctx.add_ephemeral_system(effective_message)
                     with shell_approvals.capture(sid, _effective_ws(active_router), effective_message):
                         if _runtime_mode() == "agno":
-                            agno_result = _run_agno_turn(
-                                effective_message, sid, run.id, request_agent_id, active_router,
-                                _turn_model, resolved, on_event=_on_agno_event,
+                            resp, tool_log = _run_agno_turn(
+                                ctx, active_router, _turn_client, _turn_model, _route,
+                                session_id=sid, run_id=run.id, agent_id=request_agent_id,
+                                on_event=_on_agno_event,
                             )
-                            resp = agno_result["response"]
-                            tool_log = agno_result["tool_log"]
-                            ctx.add_assistant(_format_server_response(str(resp)))
                         else:
                             resp, tool_log = run_one_turn_with_fallback(
                                 ctx, active_router, _turn_client, _turn_model, _fallback_clients,
@@ -2469,7 +2417,7 @@ def create_app(
         import threading as _threading
 
         from .config_loader import load_config
-        from .core.runtime.agno_turn import fallback_targets, loop_control, run_agno_round
+        from .core.runtime.agno_turn import loop_control, run_agno_round
         from .serve_loop import LoopState, loop_registry, run_loop_rounds
 
         if config_path is None:
@@ -2528,10 +2476,7 @@ def create_app(
         ctx = _new_context(active_router)
         _turn_client, _turn_model, _route = _resolve_turn_model(req.message, sid)
         _publish_route(run.id, sid, request_agent_id, _route)
-        _turn_provider = str((_route.provider if _route is not None else "")
-                             or _state["provider"] or loop_cfg.model.provider)
-        _turn_fallbacks = [alvo for alvo in fallback_targets(loop_cfg, (_turn_provider, _turn_model))
-                           if _provider_allowed(alvo[0])]
+        _turn_provider, _turn_fallbacks = _agno_targets(loop_cfg, _route, _turn_model)
 
         from .autonomous_budget import loop_budget
         budget = loop_budget(

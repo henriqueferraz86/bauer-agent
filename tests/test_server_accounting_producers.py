@@ -15,10 +15,11 @@ from bauer.session_store import SessionStore
 from bauer.tool_router import ToolRouter
 
 
-def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False):
-    monkeypatch.setattr("bauer.agent.run_one_turn", turn)
-    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
-                        lambda cfg, router, ctx, **kwargs: turn(ctx))
+def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False, client=None):
+    if turn is not None:
+        monkeypatch.setattr("bauer.agent.run_one_turn", turn)
+        monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round",
+                            lambda cfg, router, ctx, **kwargs: turn(ctx))
     if replan:
         class Gate:
             name = "once"
@@ -31,8 +32,9 @@ def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False):
         monkeypatch.setattr("bauer.core.kernel.kernel.evaluator_from_config",
                             lambda *_a, **_k: Evaluator([Gate()], max_replans=1))
     config = tmp_path / "config.yaml"
-    config.write_text(f"model:\n  provider: ollama\n  name: controlled\nkernel:\n  enabled: {str(governed).lower()}\n")
-    return create_app(model_name="controlled", applied_context=4096, client=object(),
+    provider = "ollama" if client is None else "openai"
+    config.write_text(f"model:\n  provider: {provider}\n  name: controlled\nkernel:\n  enabled: {str(governed).lower()}\n")
+    return create_app(model_name="controlled", applied_context=4096, client=client or object(),
                       router=ToolRouter(workspace=tmp_path), system_prompt="",
                       sessions_dir=tmp_path / "sessions", config_path=config, rate_limit_requests=0)
 
@@ -175,18 +177,13 @@ def test_session_save_failure_closes_run_and_preserves_consumption(tmp_path, mon
 @pytest.mark.parametrize("transport", ["chat", "stream", "v1", "v1-stream"])
 @pytest.mark.parametrize("governed", [False, True])
 @pytest.mark.parametrize("native", [False, True])
+@pytest.mark.usefixtures("modelo_do_cliente")
 def test_real_tool_survives_later_provider_failure(tmp_path, monkeypatch, transport, governed, native):
-    from bauer.agent import run_one_turn
     from tests.test_turn_partial_accounting import BridgeClient, NativeClient
 
-    # Exercise attempts without real retry sleeps; streamed 400 is classified
-    # UNKNOWN by the existing classifier and legitimately retries twice.
-    monkeypatch.setattr("bauer.retry_utils.jittered_backoff", lambda *_a, **_k: 0)
     controlled = NativeClient() if native else BridgeClient()
     (tmp_path / "marker.txt").write_text("marker", encoding="utf-8")
-    app = build_app(tmp_path, monkeypatch,
-                    lambda ctx, router, _client, model, **kw: run_one_turn(ctx, router, controlled, model, **kw),
-                    governed=governed)
+    app = build_app(tmp_path, monkeypatch, None, governed=governed, client=controlled)
     with TestClient(app) as client:
         if transport == "stream":
             response = client.get("/stream", params={"message": "read marker"})
@@ -201,7 +198,7 @@ def test_real_tool_survives_later_provider_failure(tmp_path, monkeypatch, transp
     assert run.tool_calls_count == 1
     assert run.llm_calls_count == controlled.calls
     assert run.llm_calls_count >= 2
-    assert run.usage_known is True
+    assert run.usage_known is False  # o Agno não informa o uso da chamada que falhou
     assert run.cost_estimate > 0
     assert BudgetManager(root=tmp_path / "runtime").status()["daily"]["used_usd"] == pytest.approx(run.cost_estimate)
 

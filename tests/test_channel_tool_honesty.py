@@ -9,6 +9,7 @@ disparados, e o painel corretamente não mostrava nada em execução.
 from __future__ import annotations
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.channel_tool_honesty import textual_tool_calls, unexecuted_tool_calls_note
@@ -116,10 +117,37 @@ def test_native_channel_turn_warns_and_keeps_one_assistant_message(tmp_path, mon
         ctx.add_assistant(FAKE_DELEGATION)
         return FAKE_DELEGATION, []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", fake_turn)
+    troca_turno(monkeypatch, fake_turn)
     reply = backend.process(_message())
     assert "nenhuma ferramenta foi executada" in reply
     stored = backend._store.load("tg:42")
     assert stored[-1]["role"] == "assistant"
     assert stored[-2]["role"] != "assistant"
     assert "nenhuma ferramenta foi executada" in stored[-1]["content"]
+
+
+def test_agno_channel_runs_the_team_asked_in_text(tmp_path, monkeypatch):
+    """O caminho antigo do Agno mandava o pedido ao agente comum."""
+    from types import SimpleNamespace
+
+    backend = _backend(tmp_path, adapter="agno")
+    troca_turno(monkeypatch, lambda *a: pytest.fail("devia ir para o time"))
+    monkeypatch.setattr("bauer.chat_team_routing.resolve_team_intent",
+                        lambda text, registry: SimpleNamespace(team_id="dev"))
+    monkeypatch.setattr(backend, "_run_chat_team", lambda team_id, task, key: f"time {team_id} respondeu")
+    assert backend.process(_message()) == "time dev respondeu"
+
+
+def test_agno_channel_uses_the_provider_of_the_chosen_model(tmp_path, monkeypatch):
+    backend = _backend(tmp_path, adapter="agno")
+    visto = {}
+
+    def rodada(cfg, router, ctx, **kwargs):
+        visto.update(kwargs)
+        ctx.add_assistant("ok")
+        return "ok", []
+
+    monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", rodada)
+    backend._session_overrides[backend.session_key(_message())] = (object(), "m2", "openai")
+    assert backend.process(_message()) == "ok"
+    assert (visto["provider"], visto["model"]) == ("openai", "m2")

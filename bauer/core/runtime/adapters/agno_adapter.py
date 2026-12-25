@@ -431,7 +431,6 @@ class AgnoRuntimeAdapter:
         sdk_events_seen = 0
         agent: Any = None
         partial_usage: dict[str, int] = {}
-        calls_reported = 0
         try:
             agent = self._runtime_for_request(request, session_id=session_id, user_id=user_id)
             prompt = self._input_from_request(request)
@@ -448,13 +447,9 @@ class AgnoRuntimeAdapter:
                 agno_event = self._agno_event_name(event)
                 if agno_event == "ModelRequestStarted":
                     final_text = ""  # o que veio antes era narração entre ferramentas
-                call_metrics = self._call_metrics(agent, team_request) if agno_event == "ModelRequestCompleted" else None
-                if call_metrics is not None:
-                    # Por chamada, como o motor nativo: conta certo e deixa o
-                    # orçamento agir no meio do turno.
-                    calls_reported += 1
-                    self._report_run_cost(SimpleNamespace(metrics=call_metrics), request)
-                elif agno_event.endswith("ModelRequestCompleted"):
+                # O custo sai de cada chamada (``observe_model``); isto só serve a
+                # um modelo não observado.
+                if agno_event.endswith("ModelRequestCompleted"):
                     for field in _USAGE_FIELDS:
                         partial_usage[field] = partial_usage.get(field, 0) + int(getattr(event, field, 0) or 0)
                 singular_tool = getattr(event, "tool", None)
@@ -516,13 +511,13 @@ class AgnoRuntimeAdapter:
 
                 if (not is_member_event and agno_event in {"RunCompleted", "TeamRunCompleted"}
                         and str(getattr(event, "run_id", None) or run_id) == run_id
-                        and not calls_reported and not _reports_calls(agent)):
+                        and not _reports_calls(agent)):
                     self._report_run_cost(event, request)
         except Exception as exc:  # noqa: BLE001 — normalize cancellation at the adapter boundary
             cancelled = isinstance(exc, ProviderRetryInterrupted) or _is_agno_cancellation(exc)
             provider_error = None if cancelled else getattr(
                 getattr(agent, "model", None), "bauer_last_error", None)
-            if calls_reported or _reports_calls(agent):
+            if _reports_calls(agent):
                 pass  # só a chamada em voo se perde
             elif any(partial_usage.values()):
                 # Só o evento final traz o total do run. As chamadas já
@@ -838,17 +833,6 @@ class AgnoRuntimeAdapter:
         }
         return aliases.get(raw.lower(), raw)
 
-    @staticmethod
-    def _call_metrics(agent: Any, team_request: bool) -> Any:
-        """Métricas da chamada que acabou de terminar; ``None`` se não observável.
-
-        Em Team cada modelo informa a própria chamada (``_report_call``).
-        """
-        messages = getattr(getattr(agent, "model", None), "bauer_messages", None)
-        if team_request or not messages or getattr(messages[-1], "role", "") != "assistant":
-            return None
-        return getattr(messages[-1], "metrics", None)
-
     def _report_failed_call(self, spec: dict[str, Any]) -> None:
         """A chamada existiu e o provider não disse quanto usou: uso desconhecido."""
         self._report_run_cost(SimpleNamespace(metrics=None), {"agent_spec": spec})
@@ -975,7 +959,7 @@ class AgnoRuntimeAdapter:
                         "run_id": run_id, "session_id": session_id, "data": data}
         return None
 
-    def _build_agent(self, spec: dict[str, Any], *, team_member: bool = False) -> Any:
+    def _build_agent(self, spec: dict[str, Any]) -> Any:
         Agent, _, _ = self._require_agno()
         instructions = self._instructions_from_spec(spec)
         model = self._build_model(spec)
@@ -991,7 +975,7 @@ class AgnoRuntimeAdapter:
             id=str(spec.get("id") or spec.get("name") or f"agno-agent-{uuid4()}"),
             name=str(spec.get("name") or "Agno Bauer Agent"),
             model=observe_model(model, lambda: self._report_failed_call(spec),
-                                (lambda metrics: self._report_call(metrics, spec)) if team_member else None),
+                                lambda metrics: self._report_call(metrics, spec)),
             db=None if stateless else self._build_db(),
             tools=tools,
             tool_call_limit=spec.get("tool_call_limit"),
@@ -1014,7 +998,7 @@ class AgnoRuntimeAdapter:
         except (ImportError, ModuleNotFoundError) as exc:
             raise RuntimeAdapterError("Agno Team support requires a current 'agno' installation.") from exc
 
-        members = [self._build_agent(member, team_member=True) for member in spec.get("members", [])]
+        members = [self._build_agent(member) for member in spec.get("members", [])]
         supervisor = dict(spec.get("supervisor") or {})
         mode = str(spec.get("mode") or "coordinate").strip().lower()
         team_mode = getattr(TeamMode, mode, TeamMode.coordinate)
@@ -1495,7 +1479,7 @@ def _stop_reason(agent: Any, run_id: str) -> str:
 
 
 def _reports_calls(agent: Any) -> bool:
-    """O líder do time já informou custo por chamada; somar o total contaria duas vezes."""
+    """O custo já foi informado por chamada; somar o total contaria duas vezes."""
     return bool(getattr(getattr(agent, "model", None), "bauer_reports_calls", False))
 
 

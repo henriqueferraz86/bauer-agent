@@ -11,12 +11,20 @@ from bauer.openai_client import OpenAIClient, OpenAIClientError
 from bauer.server import create_app
 from bauer.session_store import SessionStore
 from bauer.tool_router import ToolRouter
+from tests.turnos import RESERVAS
+
+
+pytestmark = pytest.mark.usefixtures("modelo_do_cliente")
 
 
 def make_app(tmp_path, client, *, governed=False, fallback_clients=None):
     config = tmp_path / "config.yaml"
+    reservas = ""
+    if fallback_clients:
+        RESERVAS["openrouter"], modelo = fallback_clients[0]
+        reservas = f"  fallback_models:\n    - {{provider: openrouter, name: openai/{modelo}}}\n"
     config.write_text(
-        f"model:\n  name: gpt-4o\n  provider: openai\nkernel:\n  enabled: {str(governed).lower()}\n",
+        f"model:\n  name: gpt-4o\n  provider: openai\n{reservas}kernel:\n  enabled: {str(governed).lower()}\n",
         encoding="utf-8",
     )
     return create_app(
@@ -91,14 +99,12 @@ def test_openai_transport_uses_shared_provider_fallback(tmp_path, stream):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("partial", [False, True])
-def test_fallback_counts_current_partial_usage_without_reusing_stale_usage(tmp_path, monkeypatch, stream, partial):
+def test_fallback_counts_failed_calls_without_reusing_stale_usage(tmp_path, monkeypatch, stream):
     from bauer import provider_retry
 
     monkeypatch.setattr(provider_retry, "wait_provider_retry",
                         lambda _delay, **kwargs: provider_retry.check_provider_retry_interrupt(**kwargs))
-    usage = {"prompt_tokens": 100, "completion_tokens": 0} if partial else None
-    primary, fallback = ControlledClient(failure=True, failure_usage=usage), ControlledClient()
+    primary, fallback = ControlledClient(failure=True), ControlledClient()
     primary_attempts = []
     original_request = primary.chat_with_tools
 
@@ -117,9 +123,9 @@ def test_fallback_counts_current_partial_usage_without_reusing_stale_usage(tmp_p
     run = RunManager(root=tmp_path / "runtime").get_run(response.headers["X-Bauer-Run-ID"])
     assert len(primary_attempts) == 3  # Original request and two bounded retries.
     assert len(fallback.calls) == 1
-    assert run.cost_estimate == pytest.approx(0.0035 + (3 * 0.00025 if partial else 0))
+    assert run.cost_estimate == pytest.approx(0.0014)  # preço padrão: o reserva não informou custo
     assert run.llm_calls_count == 4
-    assert run.usage_known is partial
+    assert run.usage_known is False
 
 
 class ControlledBridgeClient:

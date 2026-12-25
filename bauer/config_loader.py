@@ -722,24 +722,15 @@ class RuntimeSection(_StrictSection):
     profile: Literal["low", "medium", "high"] = "low"
     ram_limit_mb: int = Field(ge=512, default=4096)
     safety_margin_mb: int = Field(ge=0, default=1024)
-    # Agno is the governed default for both individual agents and formal teams.
-    # Bauer native remains registered as an explicit compatibility adapter.
+    # Agno é o padrão (plano 069, fase 3). `bauer_native` continua disponível em
+    # cada chave só para reversão, até ser removido.
     default_adapter: str = "agno"
-    # Chave independente de `default_adapter`: controla SÓ o caminho
-    # interativo da CLI (sprint 37, plano 062). `default_adapter` já tem seu
-    # próprio default ("agno") e outros consumidores (scheduler, painel,
-    # `bauer runtime`/`bauer kernel`) esperam esse valor — não é alterado
-    # aqui. A CLI continua em `bauer_native` por padrão até o operador optar
-    # explicitamente por `agno` nesta chave específica.
+    # Só o chat interativo da CLI. Continua no nativo: o caminho do Agno ali
+    # ainda não recebe o histórico nem as ferramentas da sessão.
     cli_default_adapter: str = "bauer_native"
-    # Chave independente de `default_adapter`/`cli_default_adapter` (sprint 40,
-    # plano 062): controla SÓ o caminho do canal Telegram (`ChannelBase`). O
-    # Telegram roda como processo de gateway próprio, nem sempre o mesmo
-    # processo do `bauer serve` — herdar silenciosamente o `runtime_mode()` do
-    # painel web (toggle de `/api/runtime/mode`) seria o mesmo erro que o
-    # sprint 37 corrigiu para a CLI. Default `bauer_native`: esta sprint só
-    # entrega a capacidade testada, atrás de opt-in explícito do operador.
-    telegram_default_adapter: Literal["bauer_native", "agno", "agentos_http"] = "bauer_native"
+    # Só o canal Telegram, que roda em processo próprio e não enxerga a escolha
+    # feita no painel (`/api/runtime/mode`).
+    telegram_default_adapter: Literal["bauer_native", "agno", "agentos_http"] = "agno"
     adapters: dict[str, dict[str, Any]] = Field(default_factory=_adapters_padrao)
 
     @field_validator("telegram_default_adapter", mode="before")

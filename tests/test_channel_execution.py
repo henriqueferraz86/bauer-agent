@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 
 import pytest
+from tests.turnos import troca_turno
 
 from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.channel_execution import ChannelExecution, ChannelExecutionRegistry, SessionWorker
@@ -88,7 +89,7 @@ def start_blocked_turn(backend, monkeypatch, *, cost_before=0, cost_after=0):
         ctx.add_assistant("partial result")
         return "partial result", [{"tool": "read_file"}]
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
     caller = threading.Thread(target=lambda: output.update(reply=backend.process(message())))
     caller.start()
     assert entered.wait(timeout=_ANTI_HANG)
@@ -179,7 +180,7 @@ def test_human_approval_wait_pauses_gateway_generation_timeout(tmp_path, monkeyp
         assert release.wait(timeout=_ANTI_HANG)
         return "done", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", waiting_turn)
+    troca_turno(monkeypatch, waiting_turn)
     caller = threading.Thread(target=lambda: output.update(reply=backend.process(message())))
     caller.start()
     assert entered.wait(timeout=_ANTI_HANG)
@@ -370,7 +371,7 @@ def test_cancel_during_quality_gate_reports_validation_without_false_stop(tmp_pa
         ctx.add_assistant("done")
         return "done", []
 
-    monkeypatch.setattr("bauer.agent.run_one_turn_with_fallback", turn)
+    troca_turno(monkeypatch, turn)
     result = {}
     caller = threading.Thread(target=lambda: result.update(reply=backend.process(message())))
     caller.start()
