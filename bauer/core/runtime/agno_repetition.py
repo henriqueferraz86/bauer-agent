@@ -75,8 +75,10 @@ class RepetitionGuard:
         try:
             result = function(**arguments)
         except Exception as exc:  # noqa: BLE001 — a falha segue para o Agno
-            self._failed(state, function_name, args, exc)
-            raise
+            expected = self._failed(state, function_name, args, exc)
+            if expected is None:
+                raise
+            return expected
         if isawaitable(result):
             return self._finish_async(state, function_name, args, result)
         return self._after(state, function_name, args, result)
@@ -85,8 +87,10 @@ class RepetitionGuard:
         try:
             result = await pending
         except Exception as exc:  # noqa: BLE001 — a falha segue para o Agno
-            self._failed(state, name, args, exc)
-            raise
+            expected = self._failed(state, name, args, exc)
+            if expected is None:
+                raise
+            return expected
         return self._after(state, name, args, result)
 
     def _state(self, run_id: str) -> _RunState:
@@ -135,15 +139,16 @@ class RepetitionGuard:
             shown = f"{result}\n\n{decision.message}" if decision.action == "warn" else result
             return self._annotate(state, name, args, result_text, shown)
 
-    def _failed(self, state: _RunState, name: str, args: dict[str, Any], exc: Exception) -> None:
-        """Conta a falha; troca a exceção se houver aviso ou fim de turno."""
+    def _failed(self, state: _RunState, name: str, args: dict[str, Any], exc: Exception) -> Any:
+        """Conta a falha. Recusa esperada do ToolRouter volta como resultado de
+        erro: levantada, o Agno imprimiria um rastro inteiro para cada uma."""
         if type(exc).__module__.partition(".")[0] == "agno":
-            return  # cancelamento, pausa e parada são sinais do Agno, não falhas
+            return None  # cancelamento, pausa e parada são sinais do Agno, não falhas
         from ...provider_retry import ProviderRetryInterrupted
         from ...tool_router import ToolError
 
         if isinstance(exc, ProviderRetryInterrupted):
-            return
+            return None
         with self._lock:
             # Uma gravação que falhou no meio pode ter mudado algo.
             if name == "execute_code" or call_has_side_effects(name, args):
@@ -151,8 +156,13 @@ class RepetitionGuard:
             decision = state.guardrail.after_call(name, args, str(exc), failed=True)
             shown = f"{exc}\n\n{decision.message}" if decision.action == "warn" else str(exc)
             shown = self._annotate(state, name, args, f"[Erro: {exc}]", shown)
+        if isinstance(exc, ToolError):
+            from agno.tools.function import ToolResult
+
+            return ToolResult(content=shown, is_error=True)
         if shown != str(exc):
             raise ToolError(shown) from exc
+        return None
 
     def _annotate(self, state: _RunState, name: str, args: dict[str, Any], result: str, shown: str) -> str:
         """Registra a chamada e aplica a detecção de ciclo."""

@@ -163,6 +163,10 @@ Deu errado e já foi corrigido:
 - Chave de API da OpenAI era tratada como login do ChatGPT. **Segue em produção até a
   próxima atualização da imagem.**
 - Timeout de uma tool cancelava o run inteiro quando havia limites ativos.
+- Só com modelo real apareceu: depois de uma rodada com ferramentas e texto, o laço
+  chamava o modelo sem mensagem nova e recebia resposta vazia. Vale para todos os laços.
+- Cada recusa comum de ferramenta imprimia um rastro inteiro de erro no terminal.
+- A resposta final vinha misturada com a narração entre ferramentas.
 - O reuso de resultados antigo podia responder "feito" por uma tool externa sem executá-la.
 
 O que ficou em aberto está em "Herdado da fase 2", na fase 3.
@@ -173,7 +177,9 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 
 | Tarefa | Tipo | Aceite |
 |---|---|---|
-| Rodar benchmark, `agent run-one`, `bauer run` e a proteção contra repetição com modelo real | cobertura | cada um conclui com tools, custo registrado e limite respeitado; gasto autorizado pelo operador |
+| Repetir os testes reais com outros modelos além do deepseek-chat | cobertura | todo modelo configurado conclui a mesma tarefa com tools |
+| deepseek-chat às vezes escreve a chamada como texto (`<｜tool▁sep｜>`), sem recusa nem recuperação | bug | a chamada é recusada ou recuperada, nunca entregue como resposta |
+| `test_replay_same_update_id_does_not_readmit` falhou uma vez sob carga e passou isolado | teste instável | passa 20 vezes seguidas com a máquina ocupada |
 | Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
 | AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |
 | Contagem de repetição entre rodadas de um laço | melhoria | ciclo que atravessa rodadas é detectado, sem reusar leitura antiga |

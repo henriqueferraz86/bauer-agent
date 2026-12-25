@@ -423,7 +423,7 @@ class AgnoRuntimeAdapter:
         try:
             agent = self._runtime_for_request(request, session_id=session_id, user_id=user_id)
             prompt = self._input_from_request(request)
-            final_content = ""
+            final_content = final_text = ""
             agno_run_id = None
             team_request = self._is_team_request(request)
             observed_member_messages: set[str] = set()
@@ -434,6 +434,8 @@ class AgnoRuntimeAdapter:
                 sdk_events_seen += 1
                 agno_run_id = getattr(event, "run_id", agno_run_id)
                 agno_event = self._agno_event_name(event)
+                if agno_event == "ModelRequestStarted":
+                    final_text = ""  # o que veio antes era narração entre ferramentas
                 call_metrics = self._call_metrics(agent, team_request) if agno_event == "ModelRequestCompleted" else None
                 if call_metrics is not None:
                     # Por chamada, como o motor nativo: conta certo e deixa o
@@ -489,6 +491,7 @@ class AgnoRuntimeAdapter:
                 is_final_content = is_team_content if team_request else agno_event == "RunContent"
                 if content and (not is_member_event) and is_final_content:
                     final_content += str(content)
+                    final_text += str(content)
                     emit_delta(str(content))
                     yield {
                         "event": "message.delta",
@@ -546,6 +549,7 @@ class AgnoRuntimeAdapter:
             # O Agno encerra o turno sem texto: o motivo é a resposta.
             notice = f"\n\n{interrupted}" if final_content else interrupted
             final_content += notice
+            final_text = interrupted
             emit_delta(notice)
             yield {
                 "event": "message.delta", "status": "running", "run_id": run_id,
@@ -559,6 +563,7 @@ class AgnoRuntimeAdapter:
             "session_id": session_id,
             "runtime_adapter": self.name,
             "output": final_content,
+            "final_text": final_text,
             "metadata": {
                 "agno_run_id": agno_run_id or run_id,
                 "mode": self.mode,

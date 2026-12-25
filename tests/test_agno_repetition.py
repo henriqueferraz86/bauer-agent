@@ -103,6 +103,14 @@ def test_falha_repetida_avisa_o_modelo(turno):
     assert "[WARN]" in segunda
 
 
+def test_recusa_esperada_chega_ao_modelo_sem_rastro_na_tela(turno, capfd):
+    result = turno(("read_file", {"path": "nao-existe.txt"}))
+    assert result["status"] == "completed"
+    assert "nao-existe.txt" in _resultados(turno)[0]
+    saida = capfd.readouterr()
+    assert "Traceback" not in saida.out + saida.err
+
+
 def test_alternancia_sem_progresso_avisa(turno):
     listar = ("list_dir", {"path": "."})
     turno(LER, listar, LER, listar, LER, listar)
@@ -124,8 +132,7 @@ def test_falha_que_varia_os_argumentos_tambem_encerra():
         raise ToolError("requer 'command'")
 
     for n in range(4):
-        with pytest.raises(ToolError):
-            guard("run_command", falha, {"x": n}, _ctx())
+        assert guard("run_command", falha, {"x": n}, _ctx()).is_error
     with pytest.raises(StopAgentRun):
         guard("run_command", falha, {"x": 4}, _ctx())
     assert len(tentativas) == 5
@@ -139,8 +146,7 @@ def test_mesma_falha_intercalada_e_bloqueada():
         raise ToolError("não")
 
     for n in range(5):
-        with pytest.raises(ToolError):
-            guard("run_command", falha, {"command": "x"}, _ctx())
+        assert guard("run_command", falha, {"command": "x"}, _ctx()).is_error
         guard("read_file", lambda n=n, **_: f"r{n}", {"path": f"{n}"}, _ctx())
     assert guard("run_command", falha, {"command": "x"}, _ctx()).startswith("[BLOCKED]")
 

@@ -80,7 +80,9 @@ def _executa(
     })
     tools = [t for t in (result.get("metadata") or {}).get("tools") or [] if isinstance(t, dict)]
     if result.get("status") == "completed":
-        return str(result.get("output") or ""), tools
+        # Como no motor nativo: a resposta é o texto da última chamada, sem a
+        # narração entre ferramentas.
+        return str(result.get("final_text") or result.get("output") or ""), tools
 
     erro = str(result.get("error") or "")
     exc: Exception
