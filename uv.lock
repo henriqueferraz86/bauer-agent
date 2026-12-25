@@ -223,6 +223,26 @@ wheels = [
 ]
 
 [[package]]
+name = "anthropic"
+version = "2.25.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "docstring-parser" },
+    { name = "httpx2" },
+    { name = "jiter" },
+    { name = "opentelemetry-api" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "truststore", marker = "sys_platform == 'darwin' or sys_platform == 'win32'" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/31/94/a4b57d2f5cf40b4c63b06320da3e382cd7c663b1ebcbdc572916ee46b5cb/anthropic-2.25.0.tar.gz", hash = "sha256:9e0c638dd9a94676220197762e23d85757c2e176e58100b8a3d46d1e99dcd6b5", size = 2526677, upload-time = "2026-12-22T18:34:01.62Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e6/8a/7ac63290666f8aaa5899d4dee6e89cf8d75076160d3c593a8af5c31b89f7/anthropic-2.25.0-py3-none-any.whl", hash = "sha256:59470fb899e8312fccb0b63314d97787f8b5ac2b2298cf4c8c21afd29a010f2e", size = 3326000, upload-time = "2026-12-22T18:33:59.467Z" },
+]
+
+[[package]]
 name = "anyascii"
 version = "0.3.3"
 source = { registry = "https://pypi.org/simple" }
@@ -418,6 +438,7 @@ version = "0.9.0b1"
 source = { editable = "." }
 dependencies = [
     { name = "agno" },
+    { name = "anthropic" },
     { name = "argon2-cffi" },
     { name = "beautifulsoup4" },
     { name = "cryptography" },
@@ -426,6 +447,7 @@ dependencies = [
     { name = "google-auth" },
     { name = "httpx" },
     { name = "keyring" },
+    { name = "ollama" },
     { name = "openai" },
     { name = "pillow" },
     { name = "playwright" },
@@ -530,6 +552,7 @@ web = [
 requires-dist = [
     { name = "agno", specifier = ">=3.3.6,<3.4" },
     { name = "agno", marker = "extra == 'agno'" },
+    { name = "anthropic", specifier = ">=0.40" },
     { name = "argon2-cffi", specifier = ">=25.1" },
     { name = "argon2-cffi", marker = "extra == 'all'", specifier = ">=25.1" },
     { name = "argon2-cffi", marker = "extra == 'dev'", specifier = ">=25.1" },
@@ -566,6 +589,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
     { name = "numpy", marker = "extra == 'all'", specifier = ">=1.24" },
     { name = "numpy", marker = "extra == 'voice'", specifier = ">=1.24" },
+    { name = "ollama", specifier = ">=0.4" },
     { name = "openai", specifier = ">=1.0" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "playwright", specifier = ">=1.50" },
@@ -3467,6 +3491,19 @@ wheels = [
 ]
 
 [[package]]
+name = "ollama"
+version = "0.6.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2b/27/5be700d820dc5e429519777bb97102576042e1168ccd138c61774b7eb6d2/ollama-0.6.5.tar.gz", hash = "sha256:0d1eb35e5ed7ab98c87a08b2f9012abb491ce96cedfcc06ee3985f384d5284cd", size = 59995, upload-time = "2026-12-03T22:42:47.785Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/8a/5566abb4bd6c283be2c1bf10f9d2a82cca1634bb4a98461f7abef0b4e5b6/ollama-0.6.5-py3-none-any.whl", hash = "sha256:0f728db8cfe36eb84e7b0cecdc320033dd6a9ccd4444fd0fdb82fd06c07fca8c", size = 16955, upload-time = "2026-12-03T22:42:46.76Z" },
+]
+
+[[package]]
 name = "onnxruntime"
 version = "1.27.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3519,6 +3556,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/1b/7b/a960e698f7126f31113764d7b441d7fe73caada32b6e65c6ca42c5343265/openai-3.18.0.tar.gz", hash = "sha256:780946991bc825f110ddde12c8c84885dd012ae64143d56d494922b7bb879b78", size = 1711178, upload-time = "2026-09-22T18:26:31.81Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5e/c3/262e12d6dc544e215c3f4f76525b0fadf749f8092e525772b9f868d89ea9/openai-3.18.0-py3-none-any.whl", hash = "sha256:31f170b59865cbf35ceb15699bd33b190fa660eb2f36591c74a161afc67152e7", size = 2068693, upload-time = "2026-09-22T18:26:29.518Z" },
+]
+
+[[package]]
+name = "opentelemetry-api"
+version = "1.46.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ce/34/4c10355ecd42186c1b6585ec1bb8515e7ea2b62aa271664feb60f723e9e1/opentelemetry_api-1.46.2.tar.gz", hash = "sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16", size = 86882, upload-time = "2026-12-17T10:11:16.518Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl", hash = "sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e", size = 66146, upload-time = "2026-12-17T10:10:55.957Z" },
 ]
 
 [[package]]
@@ -5263,11 +5312,11 @@ wheels = [
 
 [[package]]
 name = "truststore"
-version = "0.10.4"
+version = "0.10.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/53/a3/1585216310e344e8102c22482f6060c7a6ea0322b63e026372e6dcefcfd6/truststore-0.10.4.tar.gz", hash = "sha256:9d91bd436463ad5e4ee4aba766628dd6cd7010cf3e2461756b3303710eebc301", size = 26169, upload-time = "2025-08-12T18:49:02.73Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/97/56608b2249fe206a67cd573bc93cd9896e1efb9e98bce9c163bcdc704b88/truststore-0.10.4-py3-none-any.whl", hash = "sha256:adaeaecf1cbb5f4de3b1959b42d41f6fab57b2b1666adb59e89cb0b53361d981", size = 18660, upload-time = "2025-08-12T18:49:01.46Z" },
+    { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
 ]
 
 [[package]]

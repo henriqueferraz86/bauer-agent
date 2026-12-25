@@ -54,24 +54,31 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
                 converted.append(converted_message)
             return converted
 
+        def _iter_events(
+            self,
+            messages: list[Message],
+            tools: list[dict[str, Any]] | None = None,
+            tool_choice: Any | None = None,
+        ) -> Iterator[dict[str, Any]]:
+            event_stream = getattr(client, "chat_stream_events", None)
+            if callable(event_stream):
+                yield from event_stream(
+                    self.id,
+                    self._messages(messages),
+                    tools=tools,
+                    tool_choice=tool_choice,
+                )
+                return
+            for delta in client.chat_stream(self.id, self._messages(messages)):
+                yield {"type": "text_delta", "delta": delta}
+
         def _events(
             self,
             messages: list[Message],
             tools: list[dict[str, Any]] | None = None,
             tool_choice: Any | None = None,
         ) -> list[dict[str, Any]]:
-            event_stream = getattr(client, "chat_stream_events", None)
-            if callable(event_stream):
-                return list(event_stream(
-                    self.id,
-                    self._messages(messages),
-                    tools=tools,
-                    tool_choice=tool_choice,
-                ))
-            return [
-                {"type": "text_delta", "delta": delta}
-                for delta in client.chat_stream(self.id, self._messages(messages))
-            ]
+            return list(self._iter_events(messages, tools, tool_choice))
 
         @staticmethod
         def _response_from_events(events: list[dict[str, Any]]) -> ModelResponse:
@@ -120,7 +127,7 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
             tool_choice: Any | None = None,
             **_: Any,
         ) -> Iterator[ModelResponse]:
-            for event in self._events(messages, tools, tool_choice):
+            for event in self._iter_events(messages, tools, tool_choice):
                 if event.get("type") == "text_delta" and event.get("delta"):
                     yield ModelResponse(role="assistant", content=str(event["delta"]))
                 elif event.get("type") == "tool_call" and event.get("tool_call"):
