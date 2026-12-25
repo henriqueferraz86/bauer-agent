@@ -5,6 +5,22 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 85 — críticos da auditoria
+
+- **Segurança:** `.env` fora do `BAUER_HOME` não define mais variáveis que
+  executam código (`MCP_SERVER_*`, `LD_PRELOAD`…). `bauer doctor` numa pasta de
+  terceiros executava o comando declarado ali. Opt-in:
+  `BAUER_TRUST_PROJECT_ENV=1`.
+- **Segurança:** o filtro de SSRF resolve IPv4 embutido em IPv6
+  (`::ffff:127.0.0.1`, 6to4, NAT64, Teredo) e bloqueia multicast e reservados.
+- **Segurança:** `bauer config set` grava segredos no `.env` ao lado do config
+  em uso, com permissão 0600, e não mais no `.env` da pasta atual.
+- `regex_search` roda em processo separado, com prazo de 10 s: um padrão ruim
+  congelava o Bauer inteiro.
+- O padrão do `/loop` continua sem limite, agora como `0`; README e banner
+  dizem isso. `loop.*: 0` não zera mais o orçamento do autopilot. Ver
+  [specs/sprint-85-audit-criticals](specs/sprint-85-audit-criticals/SPEC.md).
+
 ### Sprint 83 — rebuild Docker pelo agente
 
 - A imagem traz o plugin `docker compose` (e `buildx`); `tools.timeout_seconds`

@@ -856,15 +856,15 @@ class LoopSection(_StrictSection):
 
     NB: max_tool_calls é o orçamento do LOOP INTEIRO e precisa ser
     confortavelmente MAIOR que tools.max_tool_turns (teto por rodada, default
-    150). O default operacional é deliberadamente muito alto. Desde a sprint
-    79, ``0`` em ``max_minutes``, ``max_tool_calls``, ``max_cost_usd`` ou
-    ``max_rounds`` significa sem limite, e o loop não tem mais teto escondido
+    150). O default é ``0`` = sem limite nos quatro campos, por decisão do
+    operador (sprint 79); antes o default era um número enorme, que o banner
+    mostrava como se fosse um teto (sprint 85). Também não há teto escondido
     de chamadas ao modelo ou de tokens de saída.
     """
     # 0 = sem limite (sprint 79), nos quatro campos abaixo.
-    max_minutes: int = Field(ge=0, default=525_600)
-    max_tool_calls: int = Field(ge=0, default=100_000_000)
-    max_cost_usd: float = Field(ge=0.0, default=1_000_000.0)
+    max_minutes: int = Field(ge=0, default=0)
+    max_tool_calls: int = Field(ge=0, default=0)
+    max_cost_usd: float = Field(ge=0.0, default=0.0)
     max_rounds: int = Field(ge=0, default=0)
     approval_mode: Literal["threshold", "deny_all", "yolo"] = "threshold"
     approval_risk_threshold: float = Field(ge=0.0, le=1.0, default=0.4)

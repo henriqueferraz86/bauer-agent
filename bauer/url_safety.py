@@ -85,13 +85,46 @@ _BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("203.0.113.0/24"),
     # Benchmarking (RFC 2544)
     ipaddress.ip_network("198.18.0.0/15"),
+    # Multicast + reserved
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("ff00::/8"),
+    # Site-local IPv6 (deprecated, still routed internally)
+    ipaddress.ip_network("fec0::/10"),
+    # Local-use NAT64 (RFC 8215): the embedded IPv4 position is site-defined
+    ipaddress.ip_network("64:ff9b:1::/48"),
 )
+
+_NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV4_COMPATIBLE_PREFIX = ipaddress.IPv6Network("::/96")
+
+
+def unwrap_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Return the IPv4 address an IPv6 literal really reaches, if any.
+
+    ``::ffff:127.0.0.1`` connects to 127.0.0.1 but belongs to no IPv4 network,
+    so every CIDR check must run on the unwrapped address. Covers IPv4-mapped,
+    IPv4-compatible, 6to4, Teredo and NAT64.
+    """
+    if not isinstance(addr, ipaddress.IPv6Address):
+        return addr
+    if addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    if addr.sixtofour is not None:
+        return addr.sixtofour
+    if addr.teredo is not None:
+        return addr.teredo[1]
+    if addr in _NAT64_PREFIX or (addr in _IPV4_COMPATIBLE_PREFIX and int(addr) > 1):
+        return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    return addr
 
 
 def _is_blocked_ip(ip_str: str) -> tuple[bool, str]:
     """Return (blocked, reason) for a raw IP string."""
     try:
-        addr = ipaddress.ip_address(ip_str)
+        addr = unwrap_ip(ipaddress.ip_address(ip_str))
     except ValueError:
         return False, ""
 
@@ -175,7 +208,7 @@ def check_url(
             f"(allowed: {sorted(cfg.allowed_schemes)})"
         )
 
-    hostname = (parsed.hostname or "").lower().strip("[]")
+    hostname = (parsed.hostname or "").lower().strip("[]").rstrip(".")
     if not hostname:
         raise UrlSafetyError("URL has no hostname")
 
@@ -231,7 +264,7 @@ def _check_extra_networks(
 ) -> None:
     """Block *ip_or_host* if it falls in any of the extra networks."""
     try:
-        addr = ipaddress.ip_address(ip_or_host)
+        addr = unwrap_ip(ipaddress.ip_address(ip_or_host))
     except ValueError:
         return  # not a raw IP; hostname already covered by extra_blocked_hosts
     for net in networks:

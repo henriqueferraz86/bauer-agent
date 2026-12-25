@@ -749,37 +749,29 @@ class AutopilotController:
     # Goal selection and guards
     # ------------------------------------------------------------------
 
+    def _loop_cap(self, name: str, limit: float) -> float:
+        """Stricter of *limit* and ``loop.<name>``, where 0 means no loop limit."""
+        loop = getattr(self.root_config, "loop", None)
+        cap = getattr(loop, name, None) if loop is not None else None
+        return min(limit, cap) if cap else limit
+
     def _build_budget(self) -> AutonomousBudget:
         """Apply the stricter of autopilot and global loop limits."""
-        loop = getattr(self.root_config, "loop", None)
-        max_minutes = int(self.config.max_minutes)
-        max_tool_calls = int(self.config.max_tool_calls)
-        if loop is not None:
-            max_minutes = min(max_minutes, int(getattr(loop, "max_minutes", max_minutes)))
-            max_tool_calls = min(max_tool_calls, int(getattr(loop, "max_tool_calls", max_tool_calls)))
         return AutonomousBudget(
-            max_wall_seconds=max_minutes * 60,
-            max_tool_calls=max_tool_calls,
+            max_wall_seconds=self._effective_max_minutes() * 60,
+            max_tool_calls=self._effective_max_tool_calls(),
             max_cost_usd=self._effective_max_cost_usd(),
         )
 
     def _effective_max_cost_usd(self) -> float:
         """Return the stricter configured cost cap for this mission's workers."""
-        autopilot_cap = float(getattr(self.config, "max_cost_usd", 1_000_000.0))
-        loop = getattr(self.root_config, "loop", None)
-        if loop is None:
-            return autopilot_cap
-        return min(autopilot_cap, float(getattr(loop, "max_cost_usd", autopilot_cap)))
+        return float(self._loop_cap("max_cost_usd", float(getattr(self.config, "max_cost_usd", 1_000_000.0))))
 
     def _effective_max_minutes(self) -> int:
-        limit = int(getattr(self.config, "max_minutes", 525_600))
-        loop = getattr(self.root_config, "loop", None)
-        return min(limit, int(getattr(loop, "max_minutes", limit))) if loop is not None else limit
+        return int(self._loop_cap("max_minutes", int(getattr(self.config, "max_minutes", 525_600))))
 
     def _effective_max_tool_calls(self) -> int:
-        limit = int(getattr(self.config, "max_tool_calls", 100_000_000))
-        loop = getattr(self.root_config, "loop", None)
-        return min(limit, int(getattr(loop, "max_tool_calls", limit))) if loop is not None else limit
+        return int(self._loop_cap("max_tool_calls", int(getattr(self.config, "max_tool_calls", 100_000_000))))
 
     def _current_goal(self) -> GoalRecord | None:
         goal_id = self._status.goal_id

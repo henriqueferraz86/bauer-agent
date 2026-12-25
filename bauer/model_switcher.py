@@ -244,7 +244,8 @@ def _write_env_key(env_path: Path, key: str, value: str) -> None:
     if not updated:
         lines.append(f"{key}={value}")
 
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    from .config_admin import write_env_file
+    write_env_file(env_path, "\n".join(lines) + "\n")
 
 
 def _patch_config(config_path: Path, provider: str, model_name: str, extra: dict | None = None) -> None:

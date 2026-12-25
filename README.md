@@ -175,10 +175,22 @@ pasta do projeto. Na UI web, o equivalente é digitar `/loop tarefa` no chat.
 
 #### Limites de uma execução autônoma (`bauer run` / `/loop`)
 
-Três guardrails, o que vier primeiro encerra: **tempo** (`loop.max_minutes`,
-30 min), **nº de ferramentas** (`loop.max_tool_calls`, 120) e **custo
-ESTIMADO** (`loop.max_cost_usd`, US$2). Sobrescreva por execução com
-`--max-minutes` / `--max-tool-calls` / `--max-cost`.
+**Por padrão não há limite**: a execução vai até concluir ou até você parar
+(Ctrl+C, `/cancelar` ou o kill-switch). Há três guardrails opcionais, e o que
+vier primeiro encerra: **tempo** (`loop.max_minutes`), **nº de ferramentas**
+(`loop.max_tool_calls`) e **custo ESTIMADO** (`loop.max_cost_usd`). `0` = sem
+limite. Defina no config ou por execução, com `--max-minutes` /
+`--max-tool-calls` / `--max-cost`:
+
+```yaml
+loop:
+  max_minutes: 30
+  max_tool_calls: 120
+  max_cost_usd: 2.0
+```
+
+> 💸 Com provider pago, defina ao menos um limite: sem ele, uma tarefa que
+> entra em loop continua gastando até alguém parar.
 
 > ⚠️ O **custo é uma estimativa** (depende dos dados de uso do provider e da
 > tabela de preços; modelos de nuvem desconhecidos usam preço genérico). **Tempo
@@ -609,7 +621,13 @@ recua automaticamente para a validação pela transcrição.
 As variáveis podem ser definidas em um arquivo `.env` (recomendado para um
 projeto) ou no ambiente do sistema. Nunca coloque chaves reais no Git. O Bauer
 carrega o `.env` automaticamente a partir da pasta do `config.yaml` ou da pasta
-atual.
+atual. `bauer config set CHAVE valor` grava no `.env` ao lado do config em uso
+(em geral `~/.bauer/.env`), legível só por você.
+
+Variáveis que fazem o Bauer executar código (`MCP_SERVER_*`, `LD_PRELOAD`,
+`PYTHONPATH`…) só valem no ambiente do sistema ou no `~/.bauer/.env`. No `.env`
+de uma pasta elas são ignoradas, com aviso, porque a pasta pode ser um
+repositório de terceiros. Para liberar, exporte `BAUER_TRUST_PROJECT_ENV=1`.
 
 Exemplo mínimo para usar **Deepgram no STT** e **Google Cloud Standard no TTS**:
 

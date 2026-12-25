@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator
 
 from .....logging_config import log_suppressed
+from .....url_safety import unwrap_ip
 from .....tools.base import ToolError
 from ..bridge import ActionImpl, register_factory
 from ..catalog import enable_approval_flow
@@ -104,7 +105,7 @@ def _is_internal_host(host: str) -> bool:
     if host in _METADATA_HOSTS or host == "localhost" or host.endswith(".localhost"):
         return True
     try:
-        address = ipaddress.ip_address(host.strip("[]"))
+        address = unwrap_ip(ipaddress.ip_address(host.strip("[]")))
     except ValueError:
         return False
     return (

@@ -364,8 +364,10 @@ class SearxngSettings(StrictSettings):
 
 
 def _always_blocked_ip(host: str) -> bool:
+    from .....url_safety import unwrap_ip
+
     try:
-        address = ipaddress.ip_address(host.strip("[]"))
+        address = unwrap_ip(ipaddress.ip_address(host.strip("[]")))
     except ValueError:
         return False
     return any(address in network for network in _ALWAYS_BLOCKED_NETWORKS)
