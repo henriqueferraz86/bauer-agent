@@ -130,6 +130,7 @@ class AgnoRuntimeAdapter:
         runtime_event_bus: Any | None = None,
         runtime_policy_root: str | Path | None = None,
         runtime_policy_mode: str | None = None,
+        tool_sink: Callable[[dict[str, Any]], None] | None = None,
     ):
         self.config = config
         self.adapter_config = adapter_config or self._adapter_config_from(config)
@@ -168,6 +169,9 @@ class AgnoRuntimeAdapter:
         self._tool_router = tool_router
         self._activity_sink = activity_sink
         self._event_sink = event_sink
+        # Ferramenta concluída, com argumentos e resultado: só para a tela de
+        # quem pediu o turno. Os eventos publicados não levam esse conteúdo.
+        self._tool_sink = tool_sink
         # The server creates a short-lived Agno adapter per turn. Keep the
         # governance objects explicit so routers created lazily for Agno tools
         # use the same approval store and event stream as /stream.
@@ -455,6 +459,9 @@ class AgnoRuntimeAdapter:
                 singular_tool = getattr(event, "tool", None)
                 if singular_tool is not None and agno_event in {"ToolCallCompleted", "ToolCallError"}:
                     remember_tools([singular_tool], error=str(getattr(event, "error", "") or "") or None)
+                    if self._tool_sink is not None and tools:
+                        duration = getattr(getattr(singular_tool, "metrics", None), "duration", None)
+                        self._tool_sink({**tools[-1], "elapsed_ms": int(duration * 1000) if duration else None})
                 event_tools = getattr(event, "tools", None)
                 if event_tools and agno_event != "ToolCallStarted":
                     remember_tools(event_tools)

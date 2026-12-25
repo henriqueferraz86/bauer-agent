@@ -40,7 +40,7 @@ def parse_loop_args(rest: str) -> tuple[str, dict[str, str]]:
     return task.strip(), overrides
 
 
-def resolve_loop_config(overrides: dict[str, Any]) -> LoopSection:
+def resolve_loop_config(overrides: dict[str, Any], config_path: Any = None) -> LoopSection:
     """Resolve limites: flags > config > defaults seguros.
 
     Falha ao carregar a configuração usa os defaults de ``LoopSection``;
@@ -49,7 +49,7 @@ def resolve_loop_config(overrides: dict[str, Any]) -> LoopSection:
     try:
         from .config_loader import load_config
 
-        base = load_config().loop
+        base = (load_config(config_path) if config_path else load_config()).loop
     except Exception:  # noqa: BLE001 - fallback de configuração do CLI
         base = LoopSection()
 

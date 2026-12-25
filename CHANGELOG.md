@@ -5,6 +5,19 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 97 — chat interativo da CLI pelo Agno
+
+- `bauer agent` e o `/loop` dele rodam pelo Agno por padrão, com o histórico, as
+  ferramentas, o modelo escolhido, a voz e o provider reserva da sessão. Para voltar:
+  `runtime.cli_default_adapter: bauer_native`.
+- O run de cada turno da CLI registra chamadas ao modelo e custo; antes ficavam vazios. O
+  custo da sessão soma todas as chamadas, não só a última do turno.
+- Correção: conversa maior que a janela do provider é comprimida e reenviada em todos os
+  caminhos do Agno.
+- Correção: depois de trocar para o provider reserva, a CLI mandava a ele o modelo antigo.
+- Correção: `/loop` e o limite de ferramentas ignoravam o `--config` da sessão.
+- Correção: a linha de cada ferramenta mostrava marcações como `[dim]` na tela.
+
 ### Sprint 96 — painel, `/v1` e canais no turno comum do Agno, agora padrão
 
 - Agno passa a ser o padrão do painel, do `/v1/chat/completions` e do Telegram. Para

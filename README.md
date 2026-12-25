@@ -16,7 +16,6 @@ Use o runtime quando quiser operar agentes com historico auditavel, aprovacao pa
 ```powershell
 # validar adapters disponiveis
 uv run bauer runtime list
-uv run bauer runtime test bauer_native
 uv run --with agno --with sqlalchemy bauer runtime test agno --config config.yaml
 
 # iniciar API/dashboard local
@@ -30,7 +29,7 @@ Principais comandos do beta:
 
 | Area | Comandos |
 |---|---|
-| Runtime | `bauer runtime list`, `bauer runtime test agno`, `bauer runtime use bauer_native`, `bauer runtime kill-switch on/off/status` |
+| Runtime | `bauer runtime list`, `bauer runtime test agno`, `bauer runtime kill-switch on/off/status` |
 | Runs e sessions | `bauer runs list`, `bauer runs show <run_id>`, `bauer runs events <run_id>`, `bauer sessions list` |
 | Policy e approvals | `bauer approvals list`, `bauer approvals approve <id>`, `bauer approvals deny <id>` |
 | Skills | `bauer skills validate`, `bauer skills inspect <skill_id>`, `bauer skills find <capability>` |

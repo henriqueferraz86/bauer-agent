@@ -79,6 +79,13 @@ class SessionStats:
             )
         return normalised
 
+    def record_measured_usage(self, usage: Mapping, cost_usd: float) -> None:
+        """Soma uso e custo já medidos por chamada (turno pelo Agno)."""
+        from .account_usage import merge_usage, normalize_usage
+
+        self.usage_total = merge_usage(self.usage_total, normalize_usage(usage))
+        self.cost_usd_total += cost_usd
+
     def record_error(self, error: str) -> None:
         self.errors.append(error)
 

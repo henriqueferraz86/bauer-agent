@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from .adapters.agno_adapter import AgnoRuntimeAdapter
@@ -215,22 +215,25 @@ def run_agno_round(
     chatgpt_client: Any | None = None,
     session_id: str = "",
     adapter_extra: dict[str, Any] | None = None,
+    on_fallback: Callable[[int, Exception], None] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Um turno de conversa ou uma rodada de laço, com o contrato de
     ``run_one_turn_with_fallback``: o histórico é o do ``context``.
 
     ``adapter_extra`` vai para o ``AgnoRuntimeAdapter`` (eventos do painel e
-    modo de política).
+    modo de política). ``on_fallback`` recebe a posição do reserva que assumiu,
+    contada a partir de 1, e a falha que levou à troca.
 
     Limites de tempo, tools e kill-switch dentro da rodada vêm do
     ``ExecutionControl`` ativo. A exceção sobe com ``partial_tool_log``.
     """
     from ...agent import MAX_TOOL_TURNS
+    from ...agent_response import parse_provider_context_cap
     from ...error_classifier import FailReason, classify_api_error
 
     alvos = [(provider, model), *fallbacks]
     feitas: list[dict[str, Any]] = []
-    indice, recuperou_vazia = 0, False
+    indice, recuperou_vazia, comprimiu = 0, False, False
     while True:
         provider, model = alvos[indice]
         instrucoes, conversa = _separa(context.get_payload())
@@ -250,6 +253,15 @@ def run_agno_round(
             _registra_no_contexto(context, parciais, "")
             feitas.extend(parciais)
             falha = classify_api_error(exc)
+            if isinstance(exc, AgnoTurnError) and falha.should_compress and not comprimiu:
+                # O histórico não coube na janela: outro provider receberia o
+                # mesmo payload. Comprimir é o que resolve.
+                comprimiu = True
+                janela = parse_provider_context_cap(str(exc))
+                if janela:
+                    context.shrink_budget(janela)
+                if context.force_compress():
+                    continue
             # Falha de conexão só chega aqui depois das novas tentativas: o
             # provider está fora do ar.
             troca = falha.should_fallback or falha.reason is FailReason.TIMEOUT
@@ -257,6 +269,8 @@ def run_agno_round(
                 indice += 1
                 logging.getLogger("bauer.agno_turn").info(
                     "provider %s falhou; fallback %d/%d", provider, indice, len(alvos) - 1)
+                if on_fallback is not None:
+                    on_fallback(indice, exc)
                 continue
             exc.partial_tool_log = _tool_log(feitas)  # type: ignore[attr-defined]
             raise
