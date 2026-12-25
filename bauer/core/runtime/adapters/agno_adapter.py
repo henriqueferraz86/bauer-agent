@@ -1023,7 +1023,11 @@ class AgnoRuntimeAdapter:
                 )
             return OfflineAgnoModel(id=model_name or "offline-echo")
         if provider == "openai":
-            oauth_client = self.chatgpt_client or self._chatgpt_oauth_client()
+            oauth_client = self.chatgpt_client
+            if oauth_client is not None and _is_api_key_client(oauth_client):
+                oauth_client = None
+            elif oauth_client is None:
+                oauth_client = self._chatgpt_oauth_client()
             if oauth_client is not None:
                 from .chatgpt_oauth_model import build_chatgpt_oauth_model
 
@@ -1385,6 +1389,14 @@ class AgnoRuntimeAdapter:
         if hasattr(value, "__dict__"):
             return dict(value.__dict__)
         return {}
+
+
+def _is_api_key_client(client: Any) -> bool:
+    """O caller entrega o cliente ativo; com chave de API ele não é o do login ChatGPT."""
+    from ....chatgpt_backend import ChatGPTBackendClient
+    from ....openai_client import OpenAIClient
+
+    return isinstance(client, OpenAIClient) and not isinstance(client, ChatGPTBackendClient)
 
 
 class OfflineAgnoModel:  # pragma: no cover - exercised through Agno integration tests

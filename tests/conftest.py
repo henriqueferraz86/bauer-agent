@@ -224,3 +224,37 @@ def limite():
     def _limite(segundos: float) -> float:
         return segundos * FATOR_TEMPO_CI
     return _limite
+
+
+@pytest.fixture
+def modelo_agno(monkeypatch):
+    """Modelo Agno que segue um roteiro (``passos``); exceção no roteiro é levantada.
+
+    ``specs`` guarda o que o adaptador pediu e ``mensagens`` o que o modelo viu.
+    """
+    from types import SimpleNamespace
+
+    from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter, OfflineAgnoModel
+
+    visto = SimpleNamespace(passos=[], specs=[], mensagens=[])
+
+    def constroi(self, spec):
+        visto.specs.append(spec)
+        modelo = OfflineAgnoModel(id="roteiro")
+
+        def passo(*args, **kwargs):
+            visto.mensagens.append(kwargs.get("messages") or args[0])
+            item = visto.passos.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        def em_stream(*args, **kwargs):
+            yield passo(*args, **kwargs)
+
+        monkeypatch.setattr(type(modelo), "invoke", lambda self, *a, **k: passo(*a, **k))
+        monkeypatch.setattr(type(modelo), "invoke_stream", lambda self, *a, **k: em_stream(*a, **k))
+        return modelo
+
+    monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)
+    return visto

@@ -35,7 +35,7 @@ def run_agno_turn(
     session_id: str,
     agent_id: str,
     user_id: str,
-    runtime_root: str | Path,
+    runtime_root: str | Path | None = None,
     event_bus: Any | None = None,
     chatgpt_client: Any | None = None,
     model: str = "",

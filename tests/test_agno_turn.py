@@ -14,36 +14,9 @@ from agno.models.response import ModelResponse  # noqa: E402
 from bauer.core.audit.schemas import BenchmarkScenario  # noqa: E402
 from bauer.core.events import EventBus  # noqa: E402
 from bauer.core.runtime import RunManager  # noqa: E402
-from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter, OfflineAgnoModel  # noqa: E402
+from bauer.core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter  # noqa: E402
 from bauer.core.runtime.agno_turn import run_agno_turn, split_context  # noqa: E402
 from bauer.provider_retry import ProviderRetryInterrupted  # noqa: E402
-
-
-@pytest.fixture
-def roteiro(monkeypatch):
-    """Modelo que segue um roteiro; exceção no roteiro é levantada."""
-    visto = SimpleNamespace(passos=[], specs=[], mensagens=[])
-
-    def constroi(self, spec):
-        visto.specs.append(spec)
-        modelo = OfflineAgnoModel(id="roteiro")
-
-        def passo(*args, **kwargs):
-            visto.mensagens.append(kwargs.get("messages") or args[0])
-            item = visto.passos.pop(0)
-            if isinstance(item, Exception):
-                raise item
-            return item
-
-        def em_stream(*args, **kwargs):
-            yield passo(*args, **kwargs)
-
-        monkeypatch.setattr(type(modelo), "invoke", lambda self, *a, **k: passo(*a, **k))
-        monkeypatch.setattr(type(modelo), "invoke_stream", lambda self, *a, **k: em_stream(*a, **k))
-        return modelo
-
-    monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)
-    return visto
 
 
 def _tool(nome, **args):
@@ -67,8 +40,8 @@ def _cenario():
     return BenchmarkScenario(id="c", name="c", prompt="crie ola.txt")
 
 
-def test_benchmark_executa_pelo_agno_e_correlaciona_a_tool_ao_run(tmp_path, roteiro):
-    roteiro.passos = [_tool("write_file", path="ola.txt", content="oi"), ModelResponse(role="assistant", content="feito")]
+def test_benchmark_executa_pelo_agno_e_correlaciona_a_tool_ao_run(tmp_path, modelo_agno):
+    modelo_agno.passos = [_tool("write_file", path="ola.txt", content="oi"), ModelResponse(role="assistant", content="feito")]
     execute, ws = _executor(tmp_path)
     run = RunManager(root=tmp_path / "rt").get_run(execute(_cenario(), ws))
     assert (run.status, run.runtime_adapter, run.output, run.tool_calls_count) == (
@@ -76,11 +49,11 @@ def test_benchmark_executa_pelo_agno_e_correlaciona_a_tool_ao_run(tmp_path, rote
     assert (ws / "ola.txt").read_text(encoding="utf-8") == "oi"
     tipos = {e.event_type for e in EventBus(root=tmp_path / "rt").list_events(run_id=run.id)}
     assert any("tool" in t for t in tipos), tipos
-    assert (roteiro.specs[0]["provider"], roteiro.specs[0]["model"]) == ("openrouter", "m1")
+    assert (modelo_agno.specs[0]["provider"], modelo_agno.specs[0]["model"]) == ("openrouter", "m1")
 
 
-def test_benchmark_registra_a_falha_com_o_motivo(tmp_path, roteiro):
-    roteiro.passos = [RuntimeError("provider caiu")]
+def test_benchmark_registra_a_falha_com_o_motivo(tmp_path, modelo_agno):
+    modelo_agno.passos = [RuntimeError("provider caiu")]
     execute, ws = _executor(tmp_path)
     run = RunManager(root=tmp_path / "rt").get_run(execute(_cenario(), ws))
     assert run.status == "failed"
@@ -96,10 +69,10 @@ def _turno(tmp_path, payload):
                          run_id="r", session_id="s", agent_id="a", user_id="u", runtime_root=tmp_path / "rt")
 
 
-def test_instrucoes_e_tarefa_chegam_separadas_ao_modelo(tmp_path, roteiro):
-    roteiro.passos = [ModelResponse(role="assistant", content="ok")]
+def test_instrucoes_e_tarefa_chegam_separadas_ao_modelo(tmp_path, modelo_agno):
+    modelo_agno.passos = [ModelResponse(role="assistant", content="ok")]
     assert _turno(tmp_path, [{"role": "system", "content": "REGRA"}, {"role": "user", "content": "TAREFA"}]) == ("ok", [])
-    papeis = {m.role: str(m.content) for m in roteiro.mensagens[0]}
+    papeis = {m.role: str(m.content) for m in modelo_agno.mensagens[0]}
     assert "REGRA" in papeis["system"] and "TAREFA" not in papeis["system"]
     assert papeis["user"] == "TAREFA"
 
@@ -120,3 +93,22 @@ def test_cancelamento_sobe_como_interrupcao(tmp_path, monkeypatch, erro, motivo)
 def test_contexto_que_seria_achatado_e_recusado(payload):
     with pytest.raises(ValueError, match="uma mensagem de usuário"):
         split_context(payload)
+
+
+def test_modo_declarado_do_agno_bate_com_o_que_ele_executa(tmp_path, modelo_agno):
+    """Tool call escrita como texto (bridge) não executa; a estruturada, sim."""
+    from bauer.runtime_capability import NATIVO, modo_do_motor_agno
+
+    pedido = [{"role": "user", "content": "crie ola.txt"}]
+    args = {"path": "ola.txt", "content": "oi"}
+    modelo_agno.passos = [ModelResponse(role="assistant", content=json.dumps({"action": "write_file", "args": args}))]
+    try:
+        _turno(tmp_path, pedido)
+    except RuntimeError:
+        pass  # recusar com erro também é não executar
+    assert not (tmp_path / "ola.txt").exists()
+
+    modelo_agno.passos = [_tool("write_file", **args), ModelResponse(role="assistant", content="ok")]
+    _turno(tmp_path, pedido)
+    assert (tmp_path / "ola.txt").exists()
+    assert modo_do_motor_agno() == NATIVO

@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 89 — `agent run-one` pelo Agno
+
+- `bauer agent run-one`, `voice ask` e as delegações por subprocesso executam pelo
+  Agno. Modelos sem function calling nativo falham com o motivo em vez de usar tools.
+- Correção: no motor Agno, uma chave de API da OpenAI era tratada como login do
+  ChatGPT e o agente perdia as ferramentas.
+
 ### Sprint 88 — benchmark pelo Agno
 
 - `bauer benchmark run` executa pelo Agno. Os scores não são comparáveis com os

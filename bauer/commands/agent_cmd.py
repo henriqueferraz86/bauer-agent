@@ -10,6 +10,7 @@ from ..model_router import ModelRouter
 from ..orchestrator import OrchestratorConfig
 from rich.panel import Panel
 from pathlib import Path
+from uuid import uuid4
 from ..model_router import Route
 from ..model_router import RouterConfig
 from ..config_loader import load_config
@@ -1209,11 +1210,9 @@ def agent_run_one(
             raise typer.Exit(code=1)
         mark_local_only()  # delegações aninhadas herdam a garantia
     client = _build_client(cfg)
-    from ..core.runtime.adapters import get_runtime_adapter
 
     system = ""
     model_name = cfg.model.name
-    agent_spec = {}
     if agent:
         try:
             from ..agent_registry import AgentRegistry
@@ -1222,67 +1221,47 @@ def agent_run_one(
                 system = _ag.system
                 if _ag.model:
                     model_name = _ag.model
-                from ..core.runtime.agent_spec import agent_spec_from_mapping
-                agent_spec = agent_spec_from_mapping(_ag.to_dict()).to_dict()
         except Exception:
             pass  # registry indisponível — segue genérico
 
-    messages = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": task})
     try:
-        adapter = get_runtime_adapter(config=cfg)
-
-        # `voice chat` chega aqui pelo mesmo `run-one` usado por
-        # `voice ask`. O adapter legado só fazia `chat_stream`, então a voz
-        # recebia uma resposta textual e nunca executava web/shell/arquivos.
-        # Clientes Bauer reais passam pelo motor completo de tools; dublês dos
-        # testes e integrações antigas permanecem no caminho do adapter.
-        from ..agent import _build_system_prompt, run_one_turn
-        from ..anthropic_client import AnthropicClient
+        from ..agent import _build_system_prompt
         from ..core.context import ContextBuilder
-        from ..ollama_client import OllamaClient
-        from ..openai_client import OpenAIClient
-
-        tool_client = isinstance(client, (OpenAIClient, OllamaClient, AnthropicClient))
-        tool_router = _build_router(cfg, Path.cwd(), llm_client=client) if tool_client else None
-        tool_context = None
-        if tool_router is not None:
-            base_prompt = _build_system_prompt(tool_router, client=client)
-            if system:
-                base_prompt = f"{base_prompt}\n\n# INSTRUCOES DO ESPECIALISTA\n{system}"
-            tool_context, _ = (
-                ContextBuilder(
-                    applied_context=int(getattr(cfg.model, "requested_context", 32768) or 32768),
-                    provider=str(getattr(cfg.model, "provider", "ollama") or "ollama"),
-                )
-                .instrucao("seguranca", base_prompt)
-                .conteudo("tarefa", task)
-                .montar(llm_client=client, llm_model=model_name)
-            )
-
-        def _executar(_payload):
-            # `client` e `adapter` são objetos vivos: ficam no closure, não no
-            # input do KernelRequest (que é persistido saneado no state store).
-            if tool_router is not None and tool_context is not None:
-                output, tool_log = run_one_turn(
-                    tool_context, tool_router, client, model_name,
-                )
-                return {"output": output, "tool_log": tool_log}
-            return adapter.run_agent({
-                "client": client,
-                "model": model_name,
-                "messages": messages,
-                "agent_id": agent or "",
-                "agent_spec": agent_spec,
-                "source": "cli.agent.run_one",
-            })
-
         from ..core.kernel import build_kernel, require_kernel, run_governed
+        from ..core.runtime.agno_turn import run_agno_turn
+        from ..runtime_capability import modo_do_motor_agno
+
+        # `delegate_task` e `voice ask`/`voice chat` chegam aqui: o sub-agente
+        # precisa das tools de verdade, não só de uma resposta textual.
+        tool_router = _build_router(cfg, Path.cwd(), llm_client=client)
+        base_prompt = _build_system_prompt(tool_router, tool_mode=modo_do_motor_agno())
+        if system:
+            base_prompt = f"{base_prompt}\n\n# INSTRUCOES DO ESPECIALISTA\n{system}"
+        tool_context, _ = (
+            ContextBuilder(
+                applied_context=int(getattr(cfg.model, "requested_context", 32768) or 32768),
+                provider=str(getattr(cfg.model, "provider", "ollama") or "ollama"),
+            )
+            .instrucao("seguranca", base_prompt)
+            .conteudo("tarefa", task)
+            .montar(llm_client=client, llm_model=model_name)
+        )
+        kernel = require_kernel(cfg, lambda: build_kernel(cfg), label="bauer agent run-one")
+        agent_id = agent or "cli.agent.run_one"
+
+        def _executar(payload):
+            # Sem Kernel (kernel.enabled=false) não há run_id nem raiz de runtime.
+            run_id = str(payload.get("run_id") or f"run-{uuid4()}")
+            output, tool_log = run_agno_turn(
+                cfg, tool_router, tool_context, run_id=run_id, session_id=f"run-one-{run_id}",
+                agent_id=agent_id, user_id="cli", model=model_name, chatgpt_client=client,
+                runtime_root=kernel.runs.store.root if kernel is not None else None,
+                event_bus=kernel.bus if kernel is not None else None,
+            )
+            return {"output": output, "tool_log": tool_log, "tool_calls_count": len(tool_log)}
+
         gov = run_governed(
-            require_kernel(cfg, lambda: build_kernel(cfg), label="bauer agent run-one"),
-            _executar, agent_id=agent or "cli.agent.run_one", task=task,
+            kernel, _executar, agent_id=agent_id, task=task, runtime_adapter="agno",
             input={"endpoint": "bauer agent run-one", "model": model_name},
         )
         if gov.blocked_before_start:

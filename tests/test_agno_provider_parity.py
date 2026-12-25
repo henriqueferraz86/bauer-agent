@@ -253,3 +253,16 @@ def test_login_do_chatgpt_informa_os_tokens_de_cada_chamada(modo):
     else:
         metricas = [e for e in agente.run("oi", stream=True, stream_events=True) if e.event == "RunCompleted"][0].metrics
     assert (metricas.input_tokens, metricas.output_tokens, metricas.cache_read_tokens) == (200, 20, 80)
+
+
+def test_chave_de_api_da_openai_nao_e_tratada_como_login_do_chatgpt():
+    """O painel entrega o cliente ativo; com chave de API as tools sumiam."""
+    from bauer.chatgpt_backend import ChatGPTBackendClient
+    from bauer.commands._runtime import _build_client
+
+    config = _config("openai")
+    spec = {"provider": "openai", "model": "m1"}
+    com_chave = AgnoRuntimeAdapter(config=config, chatgpt_client=_build_client(config))._build_model(spec)
+    com_login = AgnoRuntimeAdapter(config=config, chatgpt_client=ChatGPTBackendClient("token"))._build_model(spec)
+    assert type(com_chave).__name__ == "OpenAIChat"
+    assert type(com_login).__name__ == "ChatGPTOAuthModel"
