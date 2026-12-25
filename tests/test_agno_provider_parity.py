@@ -216,3 +216,40 @@ def test_login_do_chatgpt_entrega_o_stream_aos_poucos():
     stream = modelo.invoke_stream([Message(role="user", content="oi")], Message(role="assistant"))
     assert next(stream).content == "0"
     assert lidos == [0]
+
+
+@pytest.mark.parametrize("modo", ["run", "stream", "arun"])
+def test_login_do_chatgpt_informa_os_tokens_de_cada_chamada(modo):
+    import asyncio
+
+    from agno.agent import Agent
+
+    from bauer.core.runtime.adapters.chatgpt_oauth_model import build_chatgpt_oauth_model
+
+    class Cliente:
+        vez = 0
+        last_usage: dict = {}
+
+        def chat_stream_events(self, *args, **kwargs):
+            self.last_usage = {}
+            self.vez += 1
+            if self.vez == 1:
+                yield {"type": "tool_call", "tool_call": {
+                    "id": "c1", "type": "function", "function": {"name": "estoque", "arguments": "{}"}}}
+            else:
+                yield {"type": "text_delta", "delta": "pronto"}
+            self.last_usage = {"input_tokens": 100, "output_tokens": 10,
+                               "input_tokens_details": {"cached_tokens": 40}}
+
+    def estoque() -> str:
+        """Consulta o estoque."""
+        return "1"
+
+    agente = Agent(model=build_chatgpt_oauth_model(Cliente(), "m"), tools=[estoque], telemetry=False)
+    if modo == "run":
+        metricas = agente.run("oi").metrics
+    elif modo == "arun":
+        metricas = asyncio.run(agente.arun("oi")).metrics
+    else:
+        metricas = [e for e in agente.run("oi", stream=True, stream_events=True) if e.event == "RunCompleted"][0].metrics
+    assert (metricas.input_tokens, metricas.output_tokens, metricas.cache_read_tokens) == (200, 20, 80)

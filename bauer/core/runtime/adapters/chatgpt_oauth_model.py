@@ -27,6 +27,7 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
     """
 
     try:
+        from agno.metrics import MessageMetrics
         from agno.models.base import Model
         from agno.models.message import Message
         from agno.models.response import ModelResponse
@@ -81,7 +82,20 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
             return list(self._iter_events(messages, tools, tool_choice))
 
         @staticmethod
-        def _response_from_events(events: list[dict[str, Any]]) -> ModelResponse:
+        def _usage() -> MessageMetrics | None:
+            """Tokens da última chamada; sem isso o orçamento não enxerga o gasto."""
+            raw = getattr(client, "last_usage", None)
+            if not isinstance(raw, dict) or not raw:
+                return None
+            entrada, saida = int(raw.get("input_tokens") or 0), int(raw.get("output_tokens") or 0)
+            return MessageMetrics(
+                input_tokens=entrada, output_tokens=saida, total_tokens=entrada + saida,
+                cache_read_tokens=int((raw.get("input_tokens_details") or {}).get("cached_tokens") or 0),
+                reasoning_tokens=int((raw.get("output_tokens_details") or {}).get("reasoning_tokens") or 0),
+            )
+
+        @classmethod
+        def _response_from_events(cls, events: list[dict[str, Any]]) -> ModelResponse:
             content = "".join(
                 str(event.get("delta") or "")
                 for event in events
@@ -93,6 +107,7 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
                 if event.get("type") == "tool_call" and event.get("tool_call")
             ]
             response = ModelResponse(role="assistant", content=content or None)
+            response.response_usage = cls._usage()
             if tool_calls:
                 response.tool_calls = tool_calls
             return response
@@ -132,6 +147,9 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
                     yield ModelResponse(role="assistant", content=str(event["delta"]))
                 elif event.get("type") == "tool_call" and event.get("tool_call"):
                     yield ModelResponse(role="assistant", tool_calls=[event["tool_call"]])
+            usage = self._usage()
+            if usage is not None:
+                yield ModelResponse(response_usage=usage)
 
         async def ainvoke_stream(
             self,
@@ -147,6 +165,9 @@ def build_chatgpt_oauth_model(client: Any, model_id: str) -> Any:
                     yield ModelResponse(role="assistant", content=str(event["delta"]))
                 elif event.get("type") == "tool_call" and event.get("tool_call"):
                     yield ModelResponse(role="assistant", tool_calls=[event["tool_call"]])
+            usage = self._usage()
+            if usage is not None:
+                yield ModelResponse(response_usage=usage)
 
         def _parse_provider_response(self, response: Any, **_: Any) -> ModelResponse:
             if isinstance(response, ModelResponse):

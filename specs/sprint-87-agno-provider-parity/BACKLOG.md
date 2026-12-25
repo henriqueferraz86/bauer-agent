@@ -5,5 +5,5 @@
 - [x] Eco restrito à suíte.
 - [x] Recusa de tool call textual e motivo real no `run.failed`.
 - [x] Testes de paridade e matriz com Ollama real.
-- [ ] Matriz com OpenRouter e ChatGPT (gasta créditos/cota; aguarda o operador).
+- [x] Matriz com OpenRouter e ChatGPT, autorizada pelo operador.
 - [ ] Revisão e merge pelo operador.

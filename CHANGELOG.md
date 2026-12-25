@@ -14,6 +14,7 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 - Modelo não configurado é erro, e não mais uma resposta de eco.
 - Modelo que escreve a chamada de ferramenta como texto termina em falha, com o
   motivo, em vez de concluir sem executar nada.
+- Login do ChatGPT no Agno informa os tokens gastos e transmite o texto aos poucos.
 
 ### Sprint 86 — provas do Agno como runtime único
 
