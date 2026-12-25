@@ -730,11 +730,24 @@ def create_app(
             return "ollama"
         return ""
 
+    def _boot_provider() -> str:
+        """Provider do config quando há um; o endereço do cliente é só o plano B.
+
+        Pelo endereço, o login do ChatGPT e endpoints próprios passariam por Ollama.
+        """
+        if config_path is not None and Path(config_path).exists():
+            try:
+                from .config_loader import load_config
+                return str(load_config(config_path).model.provider or "") or _detect_provider(client)
+            except Exception:  # noqa: BLE001 — config ilegível já é avisado em outro ponto
+                _log.debug("provider do config indisponível", exc_info=True)
+        return _detect_provider(client)
+
     # Estado mutável do modelo ativo e client (permite troca em runtime via /models/switch)
     _state = {
         "model": model_name,
         "client": client,
-        "provider": _detect_provider(client),
+        "provider": _boot_provider(),
         # O operador escolhe globalmente qual executor atende o chat deste
         # processo. Bauer nativo preserva o comportamento histórico; Agno é
         # opt-in e passa pelo mesmo Kernel/políticas.
@@ -2515,12 +2528,8 @@ def create_app(
         ctx = _new_context(active_router)
         _turn_client, _turn_model, _route = _resolve_turn_model(req.message, sid)
         _publish_route(run.id, sid, request_agent_id, _route)
-        # O cliente do boot é o do config. Adivinhar pelo host tomaria o login do
-        # ChatGPT, ou um endpoint próprio, por Ollama.
-        _turn_provider = str(
-            (_route.provider if _route is not None else "")
-            or (loop_cfg.model.provider if _turn_client is client else _state["provider"])
-            or loop_cfg.model.provider)
+        _turn_provider = str((_route.provider if _route is not None else "")
+                             or _state["provider"] or loop_cfg.model.provider)
         _turn_fallbacks = [alvo for alvo in fallback_targets(loop_cfg, (_turn_provider, _turn_model))
                            if _provider_allowed(alvo[0])]
 

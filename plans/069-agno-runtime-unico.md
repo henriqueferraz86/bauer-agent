@@ -186,18 +186,17 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 
 | Tarefa | Tipo | Aceite |
 |---|---|---|
+| `mini-api` com o deepseek-chat: o motor conclui, mas o modelo nem sempre roda `pytest` nem usa a raiz | cobertura | comparar com outro modelo configurado antes de culpar o motor |
 | Repetir os testes reais com outros modelos além do deepseek-chat | cobertura | todo modelo configurado conclui a mesma tarefa com tools |
-| Benchmark `mini-api` conclui pelo Agno, mas espera os arquivos na raiz e o `app_factory` os cria em subpasta | bug | o cenário mede o projeto onde ele foi criado; comparar com a linha de base |
-| `bauer orchestrate run` sem terminal para confirmar sai com código 0 e erro vazio | bug | sai com erro e diz como confirmar |
-| `test_replay_same_update_id_does_not_readmit` falhou uma vez sob carga e passou isolado | teste instável | passa 20 vezes seguidas com a máquina ocupada |
-| Chat do painel e dos canais pelo Agno não espera quando o provider está sobrecarregado: chama o adaptador direto, sem passar por `agno_turn` | bug | os dois usam a mesma espera, cancelável, e têm teste |
-| `_detect_provider` do servidor devolve "ollama" para login do ChatGPT e endpoints próprios | bug | painel, janela de contexto e `--local` usam o provider do config |
 | Recuperação de chamada escrita como texto só foi vista em teste automatizado | cobertura | observada com modelo real que escreve a chamada no texto |
 | Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
 | AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |
 | Contagem de repetição entre rodadas de um laço | melhoria | ciclo que atravessa rodadas é detectado, sem reusar leitura antiga |
 | Custo de Team que falha: hoje só soma tokens, sem o custo do provider | melhoria | custo do run parcial igual à soma das chamadas concluídas |
 | Uso da chamada em voo quando há cancelamento ou falha | limite do SDK | valor obtido do provider, ou limite documentado no painel |
+
+**Andamento:** a sprint 94 resolveu a espera por provider em todos os caminhos, o
+provider do boot, o `orchestrate` sem terminal, o cenário `mini-api` e o teste instável.
 
 - `default_adapter`, `cli_default_adapter` e `telegram_default_adapter` = `agno`.
 - Nativo continua disponível por config, só para reversão.

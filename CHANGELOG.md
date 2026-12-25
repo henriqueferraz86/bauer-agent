@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 94 — espera por provider em todo o Agno e pendências da fase 2
+
+- A espera por provider sobrecarregado passou para a chamada ao modelo: vale também no
+  chat do painel, nos canais, na CLI, em times e no AgentOS, e repete só a chamada.
+- Correção: o painel mostrava "ollama" para o login do ChatGPT e endpoints próprios. O
+  provider do boot agora vem do `config.yaml`.
+- Correção: trocar o modelo pela tela do AgentOS descartava as proteções do modelo.
+- `bauer orchestrate run` ganhou `--yes`; sem terminal para confirmar, sai com erro.
+
 ### Sprint 93 — `/loop` da web e do Telegram pelo Agno
 
 - O `/loop` do painel e o do Telegram executam pelo Agno. Limites, cancelamento e

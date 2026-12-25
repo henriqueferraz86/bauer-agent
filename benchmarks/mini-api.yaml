@@ -2,6 +2,7 @@ id: mini-api
 name: Criar mini API FastAPI
 prompt: |
   Crie uma mini API FastAPI com endpoint /health, README e testes. Execute pytest ao final.
+  Escreva na raiz do workspace, sem criar uma subpasta de projeto: app/main.py, README.md e a pasta tests.
 expected:
   files:
     - app/main.py

@@ -552,3 +552,27 @@ def test_run_with_resume(tmp_path: Path):
     assert isinstance(final, str)
     # O passo 1 nao deve ser executado novamente (ja estava em done)
     assert any(r.response == "resultado cached" for r in results)
+
+
+@pytest.mark.parametrize("plano,motivo", [
+    ([{"id": 1, "goal": "x", "tools": False, "depends_on": []}], "Sem terminal"),
+    (RuntimeError("planejador caiu"), "planejador caiu"),
+])
+def test_comando_que_nao_executa_o_plano_sai_com_erro(tmp_path, monkeypatch, plano, motivo):
+    from typer.testing import CliRunner
+
+    from bauer.cli import app
+
+    def plan(self, *args, **kwargs):
+        if isinstance(plano, Exception):
+            raise plano
+        return plano
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("bauer.orchestrator.AgentOrchestrator.plan", plan)
+    (tmp_path / "config.yaml").write_text("model:\n  provider: openrouter\n  name: m\n", encoding="utf-8")
+    modelos = Path(__file__).resolve().parents[1] / "models.yaml"
+    resultado = CliRunner().invoke(app, [
+        "orchestrate", "run", "tarefa", "--models", str(modelos), "--workspace", str(tmp_path / "ws")])
+    assert resultado.exit_code == 1, resultado.output
+    assert motivo in resultado.output

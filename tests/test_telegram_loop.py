@@ -155,7 +155,7 @@ def fake_turn_completes_in_two_rounds(monkeypatch, text="Trabalho concluído."):
     monkeypatch.setattr("bauer.core.runtime.agno_turn.run_agno_round", _turn)
 
 
-def wait_for_delivery(received: list, timeout: float = 5.0) -> None:
+def wait_for_delivery(received: list, timeout: float = 30.0) -> None:
     """Espera a thread de background do /loop entregar o relatório final."""
     start = time.monotonic()
     while not received and time.monotonic() - start < timeout:

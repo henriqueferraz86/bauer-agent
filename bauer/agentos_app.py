@@ -268,7 +268,11 @@ def build_agentos_app(
                 raise HTTPException(status_code=400, detail="provider e model são obrigatórios")
             selected = {"provider": provider, "model": model_id}
             try:
-                model = adapter._build_model(selected)
+                from .core.runtime.agno_models import observe_model
+
+                # Mesmas proteções do modelo montado no boot: espera por provider
+                # sobrecarregado e recuperação de chamada escrita como texto.
+                model = observe_model(adapter._build_model(selected))
                 for item in agents:
                     item.model = model
                 for item in teams:
