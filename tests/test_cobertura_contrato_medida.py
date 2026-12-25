@@ -1,4 +1,4 @@
-"""`autonomous` no KernelRequest + a medição de cobertura de contrato.
+"""`autonomous` no RunRequest + a medição de cobertura de contrato.
 
 O §15 pede `task_contract_coverage: 100%` e o indicador ficou aberto por uma
 razão que não era técnica: **de quantas execuções estamos falando?**
@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 from bauer.core.task import TaskContract
@@ -42,12 +42,12 @@ RAIZ = Path(__file__).resolve().parent.parent
 def _kernel(tmp_path, contrato=None):
     store = JsonlStateStore(str(tmp_path / "rt"))
     bus = EventBus(store=store)
-    return BauerKernel(runs=RunManager(store=store, event_bus=bus), bus=bus,
+    return Governance(runs=RunManager(store=store, event_bus=bus), bus=bus,
                        contract=contrato)
 
 
 def _req(**kw):
-    return KernelRequest(agent_id="t", operation="runtime.execute", input={}, **kw)
+    return RunRequest(agent_id="t", operation="runtime.execute", input={}, **kw)
 
 
 # ─── o campo ─────────────────────────────────────────────────────────────────
@@ -55,7 +55,7 @@ def _req(**kw):
 
 def test_default_e_falso():
     """Ninguém ganha marcação por acidente — quem é autônomo declara."""
-    assert KernelRequest().autonomous is False
+    assert RunRequest().autonomous is False
 
 
 def test_run_autonomo_fica_gravado(tmp_path):

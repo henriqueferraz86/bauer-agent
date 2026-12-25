@@ -46,7 +46,7 @@ def _runtime_files(opened: list[str]) -> int:
 
 def test_governed_turn_opens_an_order_of_magnitude_fewer_connections(tmp_path, monkeypatch, connects):
     from bauer.channel_governance import TurnMetrics, build_channel_kernel
-    from bauer.core.kernel import run_governed
+    from bauer.agno_runtime import run_governed
 
     operations = []
     for owner in (SqliteStateStore, BudgetLedger):
@@ -81,7 +81,7 @@ def test_governed_turn_opens_an_order_of_magnitude_fewer_connections(tmp_path, m
 
     assert result.status == "completed"
     # Antes da sprint 76: uma conexão por operação (59 num turno com 5 eventos).
-    assert len(operations) >= 50
+    assert len(operations) >= 40
     assert _runtime_files(connects) * 10 <= len(operations), (connects, len(operations))
 
 

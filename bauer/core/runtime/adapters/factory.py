@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .base import RuntimeAdapter, RuntimeAdapterError
@@ -29,7 +30,10 @@ def list_runtime_adapters() -> list[str]:
     return sorted(_ADAPTERS)
 
 
-def get_runtime_adapter(name: str | None = None, config: Any | None = None) -> RuntimeAdapter:
+def get_runtime_adapter(
+    name: str | None = None, config: Any | None = None, *, runtime_root: str | Path | None = None,
+) -> RuntimeAdapter:
+    """``runtime_root`` é o estado do Bauer: kill-switch, cancelamento e aprovações."""
     adapter_name = _normalize_name(name)
     if not adapter_name and config is not None:
         runtime = getattr(config, "runtime", None)
@@ -50,9 +54,10 @@ def get_runtime_adapter(name: str | None = None, config: Any | None = None) -> R
     accepts_config = "config" in signature.parameters or any(
         param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values()
     )
-    if accepts_config:
-        return factory(config=config)
-    return factory()
+    kwargs: dict[str, Any] = {"config": config} if accepts_config else {}
+    if runtime_root is not None and "runtime_policy_root" in signature.parameters:
+        kwargs["runtime_policy_root"] = runtime_root
+    return factory(**kwargs)
 
 
 def _normalize_name(name: str | None) -> str:

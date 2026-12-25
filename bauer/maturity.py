@@ -77,7 +77,7 @@ def build_maturity_report(root: str | Path = ".") -> MaturityReport:
     kernel_ok = all(
         (repo / path).exists()
         for path in (
-            "bauer/core/kernel/entry.py",
+            "bauer/agno_runtime/entry.py",
             "tests/test_arquitetura_custodia_kernel.py",
         )
     )

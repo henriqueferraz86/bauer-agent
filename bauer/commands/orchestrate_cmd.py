@@ -311,12 +311,12 @@ def orchestrate_run(
     # avaliados ANTES de qualquer LLM, com Run auditável. O desfecho fica com o
     # OrchestrationRun. Mesma exceção documentada do /stream — registrada em
     # docs/harness/EXECUTION_PATHS.md.
-    from ..core.kernel import build_kernel, require_kernel
-    _orq_kernel = require_kernel(cfg, lambda: build_kernel(cfg, workspace=str(workspace)),
+    from ..agno_runtime import build_governance, require_governance
+    _orq_kernel = require_governance(cfg, lambda: build_governance(cfg, workspace=str(workspace)),
                                  label="orchestrate run")
     _orq_run = None
     if _orq_kernel is not None:
-        from ..core.kernel import KernelRequest as _KReq
+        from ..agno_runtime import RunRequest as _KReq
         _orq_run, _orq_early = _orq_kernel.admit(_KReq(
             task=task, agent_id="cli.orchestrate",
             input={"endpoint": "bauer orchestrate run", "mode": mode or "sync",

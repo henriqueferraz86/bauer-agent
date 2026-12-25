@@ -131,7 +131,7 @@ def test_nenhum_caminho_novo_fecha_run_por_fora():
     assert not novos, (
         "Estes arquivos fecham Run por fora do Kernel sem justificativa "
         f"registrada: {novos}\n\n"
-        "Se o caminho é de execução, use core.kernel.entry.run_governed() (ou "
+        "Se o caminho é de execução, use agno_runtime.entry.run_governed() (ou "
         "continue_governed() para trabalho assíncrono) — quem declara completed "
         "é o Kernel, depois dos gates. Se há motivo real para a exceção, "
         "adicione a entrada em PERMITIDOS explicando qual é."
@@ -165,5 +165,5 @@ def test_todo_permitido_tem_motivo_escrito():
 
 def test_entry_e_o_caminho_oferecido():
     """O helper existe e expõe as duas formas de custódia."""
-    from bauer.core.kernel import continue_governed, run_governed
+    from bauer.agno_runtime import continue_governed, run_governed
     assert callable(run_governed) and callable(continue_governed)

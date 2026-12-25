@@ -19,8 +19,8 @@ from __future__ import annotations
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest
-from bauer.core.kernel.kernel import _exige_aprovacao
+from bauer.agno_runtime import Governance, RunRequest
+from bauer.agno_runtime.governance import _exige_aprovacao
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 from bauer.core.task import TaskContract
@@ -29,12 +29,12 @@ from bauer.core.task import TaskContract
 def _kernel(tmp_path, contrato=None, **kw):
     store = JsonlStateStore(str(tmp_path / "rt"))
     bus = EventBus(store=store)
-    return BauerKernel(runs=RunManager(store=store, event_bus=bus), bus=bus,
+    return Governance(runs=RunManager(store=store, event_bus=bus), bus=bus,
                        contract=contrato, **kw), bus
 
 
 def _req():
-    return KernelRequest(agent_id="t", operation="runtime.execute", input={})
+    return RunRequest(agent_id="t", operation="runtime.execute", input={})
 
 
 def _contrato(**kw):
@@ -122,7 +122,7 @@ def _com_aprovacoes(tmp_path, contrato):
 
     store = JsonlStateStore(str(tmp_path / "rt"))
     bus = EventBus(store=store)
-    return BauerKernel(
+    return Governance(
         runs=RunManager(store=store, event_bus=bus), bus=bus, contract=contrato,
         approvals=ApprovalManager(root=str(tmp_path / "rt"), event_bus=bus),
     )
@@ -167,14 +167,14 @@ def test_sem_approval_manager_o_resume_e_a_saida(tmp_path):
 
 def test_build_kernel_le_o_contrato_do_workspace(tmp_path):
     """O fio inteiro, do YAML no disco até o campo no Kernel."""
-    from bauer.core.kernel import build_kernel
+    from bauer.agno_runtime import build_governance
 
     ws = tmp_path / "ws"
     (ws / ".bauer").mkdir(parents=True)
     (ws / ".bauer" / "task.yaml").write_text(
         "objective: publicar em producao\nrisk_level: high\n", encoding="utf-8")
 
-    k = build_kernel(root=str(tmp_path / "rt"), workspace=str(ws))
+    k = build_governance(root=str(tmp_path / "rt"), workspace=str(ws))
 
     assert k.contract is not None
     assert k.contract.risk_level == "high"
@@ -184,14 +184,14 @@ def test_build_kernel_le_o_contrato_do_workspace(tmp_path):
 def test_contrato_e_snapshot_nao_relido(tmp_path):
     """Mesma defesa do AcceptanceGate: reler do disco deixaria o agente desligar
     a própria exigência de aprovação no meio da execução."""
-    from bauer.core.kernel import build_kernel
+    from bauer.agno_runtime import build_governance
 
     ws = tmp_path / "ws"
     (ws / ".bauer").mkdir(parents=True)
     alvo = ws / ".bauer" / "task.yaml"
     alvo.write_text("objective: x\nrequires_approval: true\n", encoding="utf-8")
 
-    k = build_kernel(root=str(tmp_path / "rt"), workspace=str(ws))
+    k = build_governance(root=str(tmp_path / "rt"), workspace=str(ws))
     alvo.write_text("objective: x\nrequires_approval: false\n", encoding="utf-8")
 
     out = k.execute(_req(), executor=lambda p: {"output": "ok"})

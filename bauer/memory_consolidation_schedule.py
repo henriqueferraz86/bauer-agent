@@ -3,7 +3,7 @@
 O agendamento reusa o cron durável (``AutomationStore``/``AutomationScheduler``
 — ``bauer cron``): um job com ``metadata.kind = "memory_consolidation"`` não
 vira task de Kanban com prompt para um LLM agente; o scheduler executa a
-consolidação **dentro de** ``core.kernel.entry.run_governed`` (trabalho
+consolidação **dentro de** ``agno_runtime.entry.run_governed`` (trabalho
 autônomo: kill-switch central, policy e budget do Kernel no preflight).
 
 Camadas de proteção, na ordem:
@@ -137,16 +137,16 @@ def run_scheduled_consolidation(
             out.update(status="failed", error="; ".join(report.failed.values())[:500] or summary)
         return out
 
-    from .core.kernel.entry import run_governed
+    from .agno_runtime import run_governed
 
     if kernel is None:
         root = runtime_root_for(sessions_dir)
         if kernel_factory is not None:
             kernel = kernel_factory(root, scope.root)
         else:
-            from .core.kernel.kernel import build_kernel
+            from .agno_runtime import build_governance
 
-            kernel = build_kernel(None, root=str(root), workspace=str(scope.root))
+            kernel = build_governance(None, root=str(root), workspace=str(scope.root))
     try:
         gov = run_governed(
             kernel, _executor,

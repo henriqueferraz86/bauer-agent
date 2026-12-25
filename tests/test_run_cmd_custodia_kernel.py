@@ -17,7 +17,7 @@ from __future__ import annotations
 
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.agno_runtime.evaluator import Evaluator
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
@@ -26,7 +26,7 @@ from bauer.core.runtime.state_store import JsonlStateStore
 def _kernel(tmp_path, *, evaluator=None, control=None):
     store = JsonlStateStore(str(tmp_path / "runtime"))
     bus = EventBus(store=store)
-    return BauerKernel(runs=RunManager(store=store, event_bus=bus), bus=bus,
+    return Governance(runs=RunManager(store=store, event_bus=bus), bus=bus,
                        evaluator=evaluator, control=control)
 
 
@@ -42,20 +42,20 @@ def _traj(kernel, run_id):
 
 
 def _req():
-    return KernelRequest(task="fazer X", agent_id="cli.run",
+    return RunRequest(task="fazer X", agent_id="cli.run",
                          input={"endpoint": "bauer run"})
 
 
 # ─── o gate agora roda no caminho autônomo ───────────────────────────────────
 
 
-def test_evaluating_aparece_na_trajetoria(tmp_path):
-    """O que faltava: `bauer run` chegando em `evaluating`."""
+def test_run_passa_pelos_gates(tmp_path):
+    """O que faltava: `bauer run` chegando nos quality gates."""
     k = _kernel(tmp_path, evaluator=Evaluator())
     out = k.execute(_req(), executor=lambda p: {"output": "feito", "tool_calls_count": 3})
 
     assert out.status == "completed"
-    assert "evaluating" in _traj(k, out.run_id)
+    assert k.runs.get_run(out.run_id).validation_passed is True
 
 
 def test_gate_reprovado_derruba_completed_do_laco(tmp_path):

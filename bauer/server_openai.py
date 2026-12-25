@@ -128,9 +128,9 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
             "selected_skill": getattr(resolved.get("skill"), "name", ""),
         }
         if deps.kernel is not None:
-            from .core.kernel import KernelRequest
+            from .agno_runtime import RunRequest
 
-            run, early = deps.kernel.admit(KernelRequest(
+            run, early = deps.kernel.admit(RunRequest(
                 task=last_user_message,
                 session_id=sid,
                 agent_id=request_agent_id,
@@ -168,7 +168,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
         def execute_completion():
             """One governed engine for batch and SSE, including tools/fallback/cost."""
             from .cost_meter import cost_sink
-            from .core.kernel import continue_governed
+            from .agno_runtime import continue_governed
             from .tool_router import (
                 reset_policy_approval_wait,
                 reset_runtime_ids,

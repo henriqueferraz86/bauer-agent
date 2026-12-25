@@ -1,7 +1,7 @@
 """`/loop` autônomo no Telegram (sprint 44, plano 061 Etapa 5).
 
 Reusa o MESMO motor que `bauer/server.py:_start_loop_impl` usa para o `/loop`
-da web (`serve_loop.resolve_loop_limits`/`run_loop_rounds` + `core.kernel.
+da web (`serve_loop.resolve_loop_limits`/`run_loop_rounds` + `agno_runtime.
 admit`/`continue_governed`) — admissão com custódia de duas fases, nunca o
 padrão de turno único de `AgentBackend._execute_turn`.
 
@@ -297,7 +297,7 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
 
             try:
                 kernel = backend._resolver_kernel()
-            except Exception as exc:  # noqa: BLE001 — KernelWiringError inclusa
+            except Exception as exc:  # noqa: BLE001 — GovernanceWiringError inclusa
                 logger.warning("Kernel indisponível para /loop: %s", exc)
                 return ("⚠️ O Kernel governado está configurado mas não consegui "
                         "inicializá-lo; /loop não pode iniciar sem admissão governada.")
@@ -331,14 +331,14 @@ def start_loop(backend: Any, msg: Any, update_id: int, goal: str) -> str:
             except ValueError as exc:
                 return f"⚠️ Limites de /loop inválidos na configuração: {exc}"
 
-            from .core.kernel import KernelRequest
-            run, early = kernel.admit(KernelRequest(
+            from .agno_runtime import RunRequest
+            run, early = kernel.admit(RunRequest(
                 task=goal, session_id=delivery_session_id,
                 agent_id="channel.telegram.loop",
                 input={"endpoint": "canal:telegram.loop",
                        "workspace": str(workspace), "limits": limits.to_dict()},
                 # /loop do Telegram: o usuário dispara e sai, igual ao /loop
-                # da web — ver KernelRequest.autonomous.
+                # da web — ver RunRequest.autonomous.
                 autonomous=True, runtime_adapter="agno",
             ))
 
@@ -403,7 +403,7 @@ def _spawn_loop_thread(*, backend: Any, store: TelegramLoopStore, update_id: int
     def _worker() -> None:
         from .channel_execution import claim_delivery, deliver_with_retry
         from .config_loader import load_config
-        from .core.kernel import continue_governed
+        from .agno_runtime import continue_governed
         from .core.runtime.agno_turn import fallback_targets, loop_control, run_agno_round
         from .privacy import redact_text
         from .serve_loop import run_loop_rounds

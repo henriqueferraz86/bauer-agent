@@ -14,7 +14,7 @@ from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.channel_execution import ChannelExecution, SessionWorker
 from bauer.channel_projects import ChannelProjectContext, operator_key
 from bauer.core.events import EventBus
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.policy import ApprovalManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.telegram_bridge import TelegramBridge
@@ -37,7 +37,7 @@ class _ApprovalFixture:
         self.bus = EventBus(root=self.root)
         self.runs = RunManager(root=self.root, event_bus=self.bus)
         self.approvals = ApprovalManager(root=self.root, event_bus=self.bus)
-        self.kernel = BauerKernel(runs=self.runs, bus=self.bus, approvals=self.approvals,
+        self.kernel = Governance(runs=self.runs, bus=self.bus, approvals=self.approvals,
                                   heartbeat_interval_s=0)
         self.run = self.runs.create_run(
             session_id=self.session, agent_id="channel.telegram",

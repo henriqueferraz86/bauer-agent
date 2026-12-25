@@ -386,7 +386,7 @@ def test_loop_endpoint_runs_to_completion(tmp_path: Path):
     run = RunManager(store=store).get_run(body["run_id"])
     assert run.status == "completed" and run.agent_id == "serve.loop"
     statuses = [r["status"] for r in store.list("runs") if r["id"] == body["run_id"]]
-    assert statuses[:4] == ["created", "planning", "policy_check", "queued"]
+    assert statuses[:3] == ["created", "queued", "running"]
     # eventos de rodada auditáveis
     from bauer.core.events.bus import EventBus
     types = [e.event_type for e in EventBus(store=store).list_events(run_id=body["run_id"])]

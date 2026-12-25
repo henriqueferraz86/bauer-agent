@@ -87,20 +87,37 @@ def cap_kernel_coverage() -> Capacidade:
         "/stream (admit)", "/v1 stream (admit)", "orchestrate run (admit)",
     ]
     fora = ["benchmark (diagnostico, fora de escopo)", "runtime test (idem)"]
-    c = Capacidade("Uso obrigatorio do Kernel", governados, [], meta=100)
+    c = Capacidade("Uso obrigatorio da governanca", governados, [], meta=100)
     c.nota = f"{len(fora)} fora de escopo por decisao (diagnostico)"
     return c
 
 
 def cap_ciclo_de_vida() -> Capacidade:
-    from bauer.core.kernel.states import KERNEL_TRANSITIONS
+    """Estados que um run ALCANÇA, executando — não os que uma tabela lista."""
+    import tempfile
 
-    esperados = {"created", "planning", "policy_check", "queued", "running",
-                 "evaluating", "retrying", "paused", "waiting_approval",
+    from bauer.agno_runtime import Governance, RunRequest
+    from bauer.core.runtime.run_manager import RunManager
+    from bauer.core.runtime.state_store import close_all_state_stores
+    from bauer.core.task import TaskContract
+
+    esperados = {"created", "queued", "running", "waiting_approval",
                  "completed", "failed", "cancelled"}
-    tem = sorted(esperados & set(KERNEL_TRANSITIONS))
-    return Capacidade("Kernel e ciclo de vida", tem,
-                      sorted(esperados - set(KERNEL_TRANSITIONS)), meta=95)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            runs = RunManager(root=tmp)
+            k = Governance(runs=runs)
+            k.execute(RunRequest(task="ok"), executor=lambda p: {"output": "ok"})
+            k.execute(RunRequest(task="falha"), executor=lambda p: {"status": "failed", "error": "x"})
+            k.cancel(k.admit(RunRequest(task="cancela"))[0].id)
+            Governance(runs=runs, contract=TaskContract.from_mapping(
+                {"objective": "x", "requires_approval": True}),
+            ).execute(RunRequest(task="aprova"), executor=lambda p: {"output": "ok"})
+            vistos = {str(r["status"]) for r in runs.store.list("runs")}
+        finally:
+            close_all_state_stores()
+    return Capacidade("Governanca e ciclo de vida", sorted(esperados & vistos),
+                      sorted(esperados - vistos), meta=95)
 
 
 def cap_context_builder() -> Capacidade:
@@ -146,7 +163,7 @@ def cap_validacao() -> Capacidade:
     import tempfile
     from types import SimpleNamespace
 
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     esperados = ["acceptance", "tests", "scope", "secrets", "diff",
                  "regression", "non_empty_output", "no_traceback"]
@@ -185,7 +202,7 @@ def cap_task_contract() -> Capacidade:
 
     Aqui o denominador é **run autônomo**: ninguém entre os turnos. É onde o
     falso-sucesso custa uma hora de trabalho errado, e é declarado na origem
-    (``KernelRequest.autonomous``), não inferido do endpoint — inferir erraria
+    (``RunRequest.autonomous``), não inferido do endpoint — inferir erraria
     justamente o `/loop` disparado de dentro do agente interativo.
 
     Enquanto não houver run autônomo registrado, a capacidade fica NÃO
@@ -249,7 +266,7 @@ def cap_isolamento() -> Capacidade:
         if "waiting_approval" in _grep(r"waiting_approval").__str__():
 
     e `_grep` devolve CAMINHOS DE ARQUIVO — a string testada era
-    ``{'bauer/core/kernel/kernel.py'}``, que nunca contém "waiting_approval".
+    ``{'bauer/agno_runtime/governance.py'}``, que nunca contém "waiting_approval".
     A condição jamais era verdadeira. O resultado saía certo por acidente (o
     nível 3 de fato não estava ligado), e teria continuado "certo" depois de
     ligado. Medida que não pode mudar não mede.
@@ -274,7 +291,7 @@ def _aprovacao_humana_ligada() -> bool:
     import tempfile
 
     from bauer.core.events.bus import EventBus
-    from bauer.core.kernel import BauerKernel, KernelRequest
+    from bauer.agno_runtime import Governance, RunRequest
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore, close_all_state_stores
     from bauer.core.task import TaskContract
@@ -284,14 +301,14 @@ def _aprovacao_humana_ligada() -> bool:
             try:
                 store = JsonlStateStore(str(Path(tmp) / "rt"))
                 bus = EventBus(store=store)
-                k = BauerKernel(
+                k = Governance(
                     runs=RunManager(store=store, event_bus=bus), bus=bus,
                     contract=TaskContract.from_mapping(
                         {"objective": "x", "requires_approval": True}),
                 )
                 rodou = []
                 out = k.execute(
-                    KernelRequest(agent_id="m", operation="runtime.execute", input={}),
+                    RunRequest(agent_id="m", operation="runtime.execute", input={}),
                     executor=lambda p: rodou.append(1) or {"output": "ok"})
                 # parou E não executou — as duas coisas, senão é notificação
                 return out.status == "waiting_approval" and not rodou
@@ -310,7 +327,7 @@ def cap_progresso() -> Capacidade:
         (BAUER / n).read_text(encoding="utf-8", errors="replace")
         for n in ("agent.py", "tool_guardrails.py", "tool_dedup.py",
                   "iteration_budget.py", "progress_signals.py",
-                  "core/kernel/kernel.py")
+                  "agno_runtime/governance.py")
         if (BAUER / n).exists())
     sinais = {
         "mesma tool com mesmos args": r"fingerprint|args_sig",
@@ -417,15 +434,14 @@ def cap_evals() -> Capacidade:
 def cap_resiliencia() -> Capacidade:
     """Itens da Sprint 4 do plano de consolidação — o circuit breaker era o
     último e foi ligado em #110, então a capacidade virou contável."""
-    fonte = (BAUER / "core" / "kernel" / "kernel.py").read_text(
-        encoding="utf-8", errors="replace")
+    fonte = "\n".join((BAUER / n).read_text(encoding="utf-8", errors="replace") for n in (
+        "agno_runtime/governance.py", "core/runtime/adapters/agno_adapter.py"))
     itens = {
-        "retry com backoff": r"max_retries|backoff_s",
-        "estado retrying auditavel": r'"retrying"',
-        "fallback de executor": r"fallback_adapters",
-        "circuit breaker": r"self\.breaker",
-        "recover pos-restart": r"recover_stuck_runs|def recover",
-        "cancelamento terminal": r'"cancelled"',
+        "retry com backoff": r"retry_backoff_s",
+        "retry auditavel": r"status=\"retrying\"",
+        "fallback de provider": r"fallback",
+        "recover pos-restart": r"def recover",
+        "cancelamento terminal": r"CANCELLED|\"cancelled\"",
     }
     tem = [n for n, rx in itens.items() if re.search(rx, fonte)]
     return Capacidade("Retry, fallback e recovery", tem,

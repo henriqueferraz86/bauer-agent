@@ -1,4 +1,4 @@
-"""Kernel governed orchestration for Bauer teams backed by Agno Team."""
+"""Governed orchestration for Bauer teams backed by Agno Team."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from typing import Any
 
-from ..kernel.entry import GovernedResult, run_governed
+from ...agno_runtime import GovernedResult, run_governed
 from ..policy import PolicyEngine
 from ..events import EventBus
 from .agent_registry import RuntimeAgentRegistry
@@ -19,11 +19,11 @@ class TeamOrchestrationError(RuntimeError):
 
 
 class AgnoTeamOrchestrator:
-    """Coordinates a formal Bauer team through the Kernel and Agno adapter.
+    """Coordinates a formal Bauer team through the governance layer and Agno adapter.
 
     Bauer remains the source of truth for admission, policy, lifecycle, events,
     budgets and persisted runs.  Agno receives only the normalized team and
-    member specs after the Kernel has admitted the run.
+    member specs after the run was admitted.
     """
 
     _semaphore_lock = Lock()
@@ -126,7 +126,7 @@ class AgnoTeamOrchestrator:
         session_id: str | None = None,
         user_id: str = "local-user",
     ) -> Iterator[dict[str, Any]]:
-        """Stream a team through the Kernel's streaming path."""
+        """Stream a team through the governed streaming path."""
         team = self._require_team(team_id)
         supervisor_id = self._supervisor(team)
         self._authorize(team, supervisor_id, 0.0)
@@ -137,10 +137,10 @@ class AgnoTeamOrchestrator:
             )
         try:
             if self.kernel is None:
-                raise TeamOrchestrationError("team streaming requires a Bauer Kernel")
-            from ..kernel.schemas import KernelRequest
+                raise TeamOrchestrationError("team streaming requires governance (kernel.enabled)")
+            from ...agno_runtime import RunRequest
 
-            request = KernelRequest(
+            request = RunRequest(
                 task=task,
                 agent_id=supervisor_id,
                 runtime_adapter="agno",
@@ -203,9 +203,14 @@ class AgnoTeamOrchestrator:
 
     def _adapter(self) -> Any:
         if self.adapter is None:
-            from .adapters import get_runtime_adapter
+            from .adapters.agno_adapter import AgnoRuntimeAdapter
 
-            self.adapter = get_runtime_adapter("agno", config=self.config)
+            # Mesmo contexto de ferramentas do Telegram e do AgentOS. Com o padrão
+            # "worker", o time que acompanha o Bauer não montava: falta `web_search`.
+            # Cada agente segue limitado às ferramentas da própria ficha.
+            opcoes = {"tool_context": "chat", **AgnoRuntimeAdapter._adapter_config_from(self.config)}
+            self.adapter = AgnoRuntimeAdapter(
+                config=self.config, adapter_config=opcoes, runtime_policy_root=self.root)
         return self.adapter
 
     def _authorize(self, team: TeamSpec, supervisor_id: str, estimated_cost_usd: float) -> None:

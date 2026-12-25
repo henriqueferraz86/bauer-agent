@@ -115,8 +115,8 @@ def check_gateway() -> None:
 
 
 def probe() -> None:
-    from bauer.core.kernel.entry import run_governed
-    from bauer.core.kernel.kernel import BauerKernel
+    from bauer.agno_runtime import run_governed
+    from bauer.agno_runtime import Governance
     from bauer.core.runtime.run_manager import RunManager
     from bauer.execution_control import ExecutionControl
     from bauer.telegram_agentos_http import execute_http_turn
@@ -129,7 +129,7 @@ def probe() -> None:
         assert client.get("/bauer/channel-capabilities").status_code == 401
 
     project_id = setup_project()
-    kernel = BauerKernel(runs=RunManager(root=RUNTIME))
+    kernel = Governance(runs=RunManager(root=RUNTIME))
     session_id = "canary-" + secrets.token_hex(16)
     settings = {"enabled": True, "experimental_read_only": True, "external_read_tools": True,
                 "agent_id": "bauer.dev", "base_url": AGENTOS,

@@ -5,6 +5,20 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Ninguém mais usa o Kernel (Sprint 99, plano 069 fase 5)
+
+- CLI, serve, `/v1`, canais, Telegram, agendador, equipes, workflows e painel usam `bauer.agno_runtime`.
+- **Quebra:** saíram `bauer kernel pause`, `bauer kernel health` e a opção `--adapter` de `bauer kernel run`.
+  Um turno do Agno não pausa no meio; para checar o runtime, use `bauer runtime`.
+- `bauer kernel run` e `bauer kernel approve` executam pelo Agno.
+- Um run novo passa por criado, na fila, executando e desfecho. A validação aparece como evento, não como
+  estado. Runs antigos continuam legíveis no painel e em `bauer runs`.
+- **Corrigido:** o kill-switch não alcançava AgentOS nem, no meio do trabalho, equipes e agendador.
+- **Corrigido:** cancelar uma equipe, ou estourar o prazo de uma tarefa agendada, interrompe o Agno.
+- `bauer benchmark` respeita os limites de `loop:` em cada cenário.
+- **Corrigido:** o time que acompanha o Bauer não montava pela CLI nem pelo painel, por falta de `web_search`.
+- **Corrigido:** agendador, equipes e `bauer kernel run` registram o custo e as chamadas do modelo pelo Agno.
+
 ### Governança pelo Agno (Sprint 98, plano 069 fase 4)
 
 - Novo pacote `bauer/agno_runtime`: admissão, aprovação, orçamento, gates e fechamento do

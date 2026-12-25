@@ -690,10 +690,10 @@ def agent(
 
     # Bauer Kernel (Sprint 6c) — opt-in via kernel.enabled: cada turno vira um
     # Run auditável com kill-switch/policy/budget avaliados antes do LLM.
-    from ..core.kernel import build_kernel, require_kernel
-    _kernel_inst = require_kernel(
+    from ..agno_runtime import build_governance, require_governance
+    _kernel_inst = require_governance(
         cfg,
-        lambda: build_kernel(cfg, workspace=str(getattr(router, "workspace", "workspace"))),
+        lambda: build_governance(cfg, workspace=str(getattr(router, "workspace", "workspace"))),
         label="bauer agent",
     )
 
@@ -1229,7 +1229,7 @@ def agent_run_one(
     try:
         from ..agent import _build_system_prompt
         from ..core.context import ContextBuilder
-        from ..core.kernel import build_kernel, require_kernel, run_governed
+        from ..agno_runtime import build_governance, require_governance, run_governed
         from ..core.runtime.agno_turn import run_agno_turn
         from ..runtime_capability import modo_do_motor_agno
 
@@ -1248,7 +1248,7 @@ def agent_run_one(
             .conteudo("tarefa", task)
             .montar(llm_client=client, llm_model=model_name)
         )
-        kernel = require_kernel(cfg, lambda: build_kernel(cfg), label="bauer agent run-one")
+        kernel = require_governance(cfg, lambda: build_governance(cfg), label="bauer agent run-one")
         agent_id = agent or "cli.agent.run_one"
 
         def _executar(payload):

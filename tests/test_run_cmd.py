@@ -393,7 +393,7 @@ def test_private_kernel_root_is_consumed_before_worker_tools(tmp_path, monkeypat
     with contextlib.ExitStack() as stack:
         for p in patches:
             stack.enter_context(p)
-        stack.enter_context(patch("bauer.core.kernel.require_kernel", return_value=None))
+        stack.enter_context(patch("bauer.agno_runtime.require_governance", return_value=None))
         with patch("bauer.commands.run_cmd.Path.cwd", return_value=tmp_path):
             result = runner.invoke(app, ["run", "faca algo"])
 
@@ -476,8 +476,8 @@ def test_gate_receipt_write_error_makes_run_exit_incomplete(tmp_path, monkeypatc
     with contextlib.ExitStack() as stack:
         for p in patches:
             stack.enter_context(p)
-        stack.enter_context(patch("bauer.core.kernel.require_kernel", return_value=kernel))
-        stack.enter_context(patch("bauer.core.kernel.entry.run_governed", side_effect=_governed))
+        stack.enter_context(patch("bauer.agno_runtime.require_governance", return_value=kernel))
+        stack.enter_context(patch("bauer.agno_runtime.run_governed", side_effect=_governed))
         stack.enter_context(patch(
             "bauer.core.runtime.resilience.RuntimeControl",
             return_value=SimpleNamespace(kill_switch_enabled=lambda: False),

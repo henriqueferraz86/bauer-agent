@@ -8,7 +8,7 @@ from threading import Barrier
 import pytest
 
 from bauer.core.events import EventBus
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.policy import ApprovalManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import SqliteStateStore
@@ -23,7 +23,7 @@ def kit(tmp_path):
     bus = EventBus(root=root)
     runs = RunManager(root=root, event_bus=bus)
     approvals = ApprovalManager(root=root, event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, approvals=approvals)
+    kernel = Governance(runs=runs, bus=bus, approvals=approvals)
     run = runs.create_run(session_id="session", status="running")
     return root, runs, approvals, kernel, run
 
@@ -426,7 +426,7 @@ def test_legacy_telegram_approval_without_deadline_fails_closed_by_run_provenanc
     bus = EventBus(root=root)
     runs = RunManager(root=root, event_bus=bus)
     approvals = ApprovalManager(root=root, event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, approvals=approvals)
+    kernel = Governance(runs=runs, bus=bus, approvals=approvals)
     run = runs.create_run(
         session_id="tg-project-legacy-session", agent_id="channel.telegram",
         input={"endpoint": "canal:telegram", "operator": "telegram:42:42"},
@@ -456,7 +456,7 @@ def test_legacy_web_approval_without_deadline_is_preserved_despite_telegram_like
     bus = EventBus(root=root)
     runs = RunManager(root=root, event_bus=bus)
     approvals = ApprovalManager(root=root, event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, approvals=approvals)
+    kernel = Governance(runs=runs, bus=bus, approvals=approvals)
     run = runs.create_run(
         session_id="tg-project-looks-like-telegram", agent_id="serve.stream",
         input={"endpoint": "/stream"}, status="waiting_approval",

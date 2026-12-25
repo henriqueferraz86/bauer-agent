@@ -371,10 +371,10 @@ def build_desktop_router(
         if _team_kernel is None:
             try:
                 from .config_loader import load_config
-                from .core.kernel import build_kernel
+                from .agno_runtime import build_governance
 
                 cfg = load_config(get_config_path())
-                _team_kernel = build_kernel(
+                _team_kernel = build_governance(
                     cfg, root=str(_runtime_root), workspace=str(get_workspace()),
                 )
             except Exception as exc:  # noqa: BLE001 - mantém o painel consultável
@@ -1624,7 +1624,7 @@ def build_desktop_router(
         from dataclasses import asdict
 
         from .core.events import EventBus
-        from .core.kernel import BauerKernel
+        from .agno_runtime import Governance
         from .core.policy import ApprovalManager
         from .core.runtime.run_manager import RunManager
 
@@ -1633,7 +1633,7 @@ def build_desktop_router(
             raise HTTPException(status_code=422, detail="Escopo deve ser once ou run.")
         try:
             bus = EventBus(root=_runtime_root)
-            result = BauerKernel(
+            result = Governance(
                 runs=RunManager(root=_runtime_root, event_bus=bus), bus=bus,
                 approvals=ApprovalManager(root=_runtime_root, event_bus=bus),
             ).approve(approval_id, scope=scope)
@@ -1659,13 +1659,13 @@ def build_desktop_router(
     @router.post("/approvals/{approval_id}/deny")
     def deny_policy_request(approval_id: str):
         from .core.events import EventBus
-        from .core.kernel import BauerKernel
+        from .agno_runtime import Governance
         from .core.policy import ApprovalManager
         from .core.runtime.run_manager import RunManager
 
         try:
             bus = EventBus(root=_runtime_root)
-            return BauerKernel(
+            return Governance(
                 runs=RunManager(root=_runtime_root, event_bus=bus), bus=bus,
                 approvals=ApprovalManager(root=_runtime_root, event_bus=bus),
             ).deny(approval_id)

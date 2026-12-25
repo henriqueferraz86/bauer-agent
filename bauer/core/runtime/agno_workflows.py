@@ -4,7 +4,7 @@ An Agno ``Workflow`` is used only as the *step engine* (sequence, parallel
 branches, conditions) **inside** one Kernel run:
 
 * the run is opened, admitted (policy/budget/kill-switch), evaluated (quality
-  gates) and closed by the Kernel through ``core.kernel.entry.run_governed``;
+  gates) and closed by the Kernel through ``agno_runtime.entry.run_governed``;
   the workflow never declares a terminal state — it returns a result dict and
   the Kernel decides (``completed`` only after gates);
 * Agno's own retry/skip-on-error is disabled (``max_retries=0`` and a Bauer
@@ -31,7 +31,7 @@ from typing import Any, Callable
 
 from ...execution_control import ExecutionControlError, checkpoint_execution
 from ...provider_retry import ProviderRetryInterrupted
-from ..kernel.entry import CANCELLED, FAILED, GovernedResult, run_governed
+from ...agno_runtime import CANCELLED, FAILED, GovernedResult, run_governed
 
 logger = logging.getLogger("bauer.agno_workflows")
 

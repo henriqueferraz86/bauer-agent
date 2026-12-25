@@ -178,7 +178,7 @@ def test_renomeio_julga_o_destino(tmp_path):
 def test_scope_gate_entra_sozinho_quando_ha_contrato(tmp_path):
     """Quem escreveu o perímetro quer que ele valha — sem segunda flag."""
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     (tmp_path / ".bauer").mkdir()
     (tmp_path / ".bauer" / "task.yaml").write_text(
@@ -193,7 +193,7 @@ def test_scope_gate_entra_sozinho_quando_ha_contrato(tmp_path):
 
 def test_sem_contrato_nao_monta_scope_gate(tmp_path):
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     cfg = BauerConfig(model=ModelSection(provider="ollama", name="x"),
                       kernel=KernelSection(evaluator_enabled=True))
@@ -206,7 +206,7 @@ def test_sem_contrato_nao_monta_scope_gate(tmp_path):
 def test_contrato_manda_no_timeout_do_gate_de_testes(tmp_path):
     """O contrato conhece a tarefa; o config é só o default de quem não declarou."""
     from bauer.config_loader import BauerConfig, KernelSection, ModelSection
-    from bauer.core.kernel.kernel import evaluator_from_config
+    from bauer.agno_runtime import evaluator_from_config
 
     (tmp_path / ".bauer").mkdir()
     (tmp_path / ".bauer" / "task.yaml").write_text(

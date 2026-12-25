@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from bauer.cli import app
 from bauer.config_loader import BauerConfig, ModelSection
 from bauer.agno_runtime.evaluator import Evaluator, GateResult
-from bauer.core.kernel.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.scheduler import Scheduler
@@ -60,7 +60,7 @@ def test_cli_attempts_report_deltas_and_failed_provider_cost(tmp_path, monkeypat
 
     root = tmp_path / "memory" / "runtime"
     budget_manager = BudgetManager(root=root)
-    kernel = BauerKernel(runs=RunManager(root=root), budget=budget_manager,
+    kernel = Governance(runs=RunManager(root=root), budget=budget_manager,
                          evaluator=Evaluator([ReplanOnce()], max_replans=1), heartbeat_interval_s=0)
     config = BauerConfig(model=ModelSection(provider="ollama", name="controlled"))
     monkeypatch.setattr("bauer.commands._runtime._load_or_die", lambda *_a: (config, MagicMock()))
@@ -71,7 +71,7 @@ def test_cli_attempts_report_deltas_and_failed_provider_cost(tmp_path, monkeypat
     monkeypatch.setattr("bauer.commands.agent_cmd._build_fallback_clients", lambda *_a, **_k: [])
     monkeypatch.setattr("bauer.agent._build_system_prompt", lambda *_a, **_k: "controlled")
     monkeypatch.setattr("bauer.commands.run_cmd.Path.cwd", lambda: tmp_path)
-    monkeypatch.setattr("bauer.core.kernel.build_kernel", lambda *_a, **_k: kernel)
+    monkeypatch.setattr("bauer.agno_runtime.build_governance", lambda *_a, **_k: kernel)
 
     def rounds(**kwargs):
         cost_sink.get()("openai", "controlled", {"prompt_tokens": 10}, 0.4)

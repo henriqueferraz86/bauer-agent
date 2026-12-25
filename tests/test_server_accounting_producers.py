@@ -29,7 +29,7 @@ def build_app(tmp_path, monkeypatch, turn, governed=True, replan=False, client=N
                 self.calls += 1
                 return GateResult(self.name, self.calls > 1, "try again")
 
-        monkeypatch.setattr("bauer.core.kernel.kernel.evaluator_from_config",
+        monkeypatch.setattr("bauer.agno_runtime.evaluator_from_config",
                             lambda *_a, **_k: Evaluator([Gate()], max_replans=1))
     config = tmp_path / "config.yaml"
     provider = "ollama" if client is None else "openai"

@@ -1027,8 +1027,8 @@ class AgentBackend:
                 cfg = load_config(self.config_path)
             except (ConfigError, OSError) as exc:
                 if self._config_mtime > 0:
-                    from .core.kernel import KernelWiringError
-                    raise KernelWiringError("A configuração do gateway está indisponível; execução bloqueada.") from exc
+                    from .agno_runtime import GovernanceWiringError
+                    raise GovernanceWiringError("A configuração do gateway está indisponível; execução bloqueada.") from exc
                 # Config missing preserves the injected/legacy backend contract.
                 return None
             from .channel_governance import build_channel_kernel
@@ -1050,7 +1050,7 @@ class AgentBackend:
                       text: str, on_delta: Any = None, *,
                       execution: ChannelExecution | None = None) -> str:
         """Run synchronously inside the session's custody-owning worker."""
-        from .core.kernel import run_governed
+        from .agno_runtime import run_governed
         from .channel_governance import TurnMetrics
         from .provider_retry import ProviderRetryInterrupted
 
@@ -1249,8 +1249,8 @@ class AgentBackend:
             return str(getattr(cfg.runtime, "telegram_default_adapter", "") or "").strip().lower()
         except Exception as exc:
             if self.config_path.exists():
-                from .core.kernel import KernelWiringError
-                raise KernelWiringError("Não consegui validar o adapter Telegram; execução bloqueada.") from exc
+                from .agno_runtime import GovernanceWiringError
+                raise GovernanceWiringError("Não consegui validar o adapter Telegram; execução bloqueada.") from exc
             return ""
 
     def _turno_agno(self, ctx: Any, key: str, client: Any, model: str,

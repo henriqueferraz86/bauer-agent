@@ -790,7 +790,7 @@ def test_agno_internal_router_resumes_same_approval_once(tmp_path):
     from time import sleep
 
     from bauer.core.events import EventBus
-    from bauer.core.kernel import BauerKernel
+    from bauer.agno_runtime import Governance
     from bauer.core.policy import ApprovalManager
     from bauer.core.runtime.run_manager import RunManager
     from bauer.tool_router import reset_runtime_ids, set_runtime_ids
@@ -838,7 +838,7 @@ def test_agno_internal_router_resumes_same_approval_once(tmp_path):
     assert approval is not None
     assert runs.get_run(run.id).status == "waiting_approval"
 
-    BauerKernel(runs=runs, bus=bus, approvals=approvals).approve(approval.id)
+    Governance(runs=runs, bus=bus, approvals=approvals).approve(approval.id)
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert "approved" in result["value"]

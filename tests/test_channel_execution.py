@@ -10,7 +10,7 @@ from tests.turnos import troca_turno
 from bauer.channel_base import AgentBackend, ChannelMessage
 from bauer.channel_execution import ChannelExecution, ChannelExecutionRegistry, SessionWorker
 from bauer.channel_projects import operator_key
-from bauer.core.kernel import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.autonomy import BudgetManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.cost_meter import cost_sink
@@ -267,7 +267,7 @@ def test_backend_enables_toolrouter_approval_wait_only_for_private_telegram(
             blocked_before_start=False,
         )
 
-    monkeypatch.setattr("bauer.core.kernel.run_governed", governed)
+    monkeypatch.setattr("bauer.agno_runtime.run_governed", governed)
     response = backend._execute_turn(
         object(), "session", object(), "model", "task", execution=job,
     )
@@ -383,7 +383,7 @@ def test_cancel_during_quality_gate_reports_validation_without_false_stop(tmp_pa
         assert "validação está em andamento" in reply
         assert "solicitado" not in reply
         assert not job.control.cancel_event.is_set()
-        assert kernel.runs.get_run(job.control.run_id).status == "evaluating"
+        assert kernel.runs.get_run(job.control.run_id).status == "running"
     finally:
         release.set()
         caller.join(timeout=5)

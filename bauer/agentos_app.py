@@ -102,7 +102,7 @@ def build_agentos_app(
         # the chat policy context so read-only network tools such as
         # ``web_search`` are available when the catalog agent exposes them.
         adapter_cfg.setdefault("tool_context", "chat")
-        adapter = AgnoRuntimeAdapter(config=cfg, adapter_config=adapter_cfg)
+        adapter = AgnoRuntimeAdapter(config=cfg, adapter_config=adapter_cfg, runtime_policy_root=root)
         agentos_db = SqliteDb(db_file=str(root / "agno" / "agentos.db"))
 
         # Every component in one AgentOS must share the same database identity.

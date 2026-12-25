@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from bauer.core.events.bus import EventBus
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.policy.approvals import ApprovalManager
 from bauer.core.runtime.agno_workflows import (
@@ -45,8 +45,8 @@ def kit(tmp_path: Path):
     return {"bus": bus, "runs": runs, "approvals": approvals, "workspace": workspace}
 
 
-def _kernel(kit, **kwargs) -> BauerKernel:
-    return BauerKernel(runs=kit["runs"], bus=kit["bus"], approvals=kit["approvals"], heartbeat_interval_s=0, **kwargs)
+def _kernel(kit, **kwargs) -> Governance:
+    return Governance(runs=kit["runs"], bus=kit["bus"], approvals=kit["approvals"], heartbeat_interval_s=0, **kwargs)
 
 
 def _decide_when_pending(kit, kernel, decision: str, seen: list[str] | None = None):

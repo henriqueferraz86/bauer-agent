@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from bauer.core.events import EventBus
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.policy import ApprovalManager
 from bauer.core.runtime.run_manager import RunManager
 from bauer.shell_runner import BlockedCommandError, ShellRunner, load_learned_commands
@@ -20,7 +20,7 @@ def kit(tmp_path, monkeypatch):
     bus = EventBus(root=root)
     runs = RunManager(root=root, event_bus=bus)
     approvals = ApprovalManager(root=root, event_bus=bus)
-    kernel = BauerKernel(runs=runs, bus=bus, approvals=approvals)
+    kernel = Governance(runs=runs, bus=bus, approvals=approvals)
     run = runs.create_run(session_id="session", status="running")
     runner = ShellRunner(workspace=tmp_path, safe_mode=False)
     router = ToolRouter(

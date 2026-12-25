@@ -50,7 +50,7 @@ evidence:
     - "bauer/session_ids.py:26 validate_session_id (sprint 59) for every session id read from feedback/ledger."
     - "bauer/confined_files.py:69 write_text_atomic (sprint 59) for atomic, symlink-safe Markdown and JSON writes."
     - "bauer/core/runtime/agno_evals.py:164-260 (sprint 56) scope + expiry pattern for decision memory, mirrored by directives."
-    - "bauer/core/kernel/entry.py:54 run_governed for the scheduled run (kill-switch, policy, budget)."
+    - "bauer/agno_runtime/entry.py run_governed for the scheduled run (kill-switch, policy, budget)."
   scheduling:
     source: bauer/commands/cron_cmd.py:14-203, bauer/automation_scheduler.py:26-131  # re-verified 2026-11-09
     current_behavior:

@@ -55,7 +55,7 @@ mypy continuam usando exclusivamente o ambiente frozen. Com o pacote já em cach
 | Tools | `tool_router.py` + `tools/*.py` (mixins herdados pelo ToolRouter: fs, web, execution, kanban, media, memory, browser…) |
 | Modo autônomo | `serve_loop.py` (motor de rodadas, compartilhado CLI+web), `autonomous_budget.py` (guardrails tempo/tools/custo), `progress_signals.py` (estagnação/repetição) |
 | Governança pelo Agno (plano 069) | `agno_runtime/` — `governance.py` (admissão, aprovação, gates, fechamento do run), `entry.py` (`run_governed`), `hooks.py` (falham fechados), `cancellation.py` (SQLite) |
-| Kernel (em remoção, plano 069) | `core/kernel/` (kernel, states), `core/runtime/` (scheduler, run_manager, autonomy, resilience, adapters), `core/policy/` — **ligado por default (`kernel.enabled: true`)** |
+| Runtime e policy | `core/runtime/` (scheduler, run_manager, autonomy, resilience, adapters), `core/policy/` — ligados por default (`kernel.enabled: true`); `core/kernel/` está sem uso, até a fase 7 |
 | Gates de qualidade | `agno_runtime/gates/` — `tests`, `scope`, `baseline`, `acceptance`, `secrets`, `diff`; os básicos (`NonEmptyOutput`, `NoTraceback`) ficam em `evaluator.py` |
 | Contrato e isolamento | `core/task/contract.py` (`.bauer/task.yaml`), `core/workspace/isolation.py` (worktree) |
 | Capacidade do runtime | `runtime_capability.py` — modo de tool calling (nativo × bridge) por provider |

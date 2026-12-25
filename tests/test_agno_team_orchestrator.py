@@ -5,7 +5,7 @@ from typing import Any
 
 from bauer.config_loader import RuntimeSection
 from bauer.core.events import EventBus
-from bauer.core.kernel import BauerKernel
+from bauer.agno_runtime import Governance
 from bauer.core.runtime import (
     AgnoTeamOrchestrator,
     RunManager,
@@ -74,7 +74,7 @@ limits:
     team_registry = TeamRegistry([teams_root], agent_registry=agent_registry)
     bus = EventBus(root=tmp_path / "runtime")
     runs = RunManager(root=tmp_path / "runtime", event_bus=bus, agent_registry=agent_registry)
-    kernel = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=0)
+    kernel = Governance(runs=runs, bus=bus, heartbeat_interval_s=0)
     adapter = FakeTeamAdapter()
     return (
         AgnoTeamOrchestrator(

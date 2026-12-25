@@ -58,7 +58,7 @@ class Scheduler:
         self.runtime_control = RuntimeControl(store=self.store)
         self.worker_registry = WorkerRegistry(store=self.store)
         self.budget_manager = BudgetManager(store=self.store, event_bus=self.event_bus)
-        self.adapter_factory = adapter_factory or _default_adapter_factory
+        self.adapter_factory = adapter_factory or self._adapter_padrao
         self._config = config
         self._kernel: Any = None
         self._kernel_resolvido = False
@@ -232,7 +232,7 @@ class Scheduler:
                         "error": f"scheduled task exceeded max_tool_calls={max_tool_calls}"}
             return out
 
-        from ..kernel.entry import run_governed
+        from ...agno_runtime import run_governed
         gov = run_governed(
             self._resolver_kernel(), _executar,
             agent_id=task.agent_id, session_id=session.id,
@@ -286,6 +286,11 @@ class Scheduler:
         return {"task_id": task.id, "run_id": run_id, "status": gov.status,
                 "attempts": tentativas[0], "error": last_error}
 
+    def _adapter_padrao(self, name: str) -> Any:
+        from .adapters import get_runtime_adapter
+
+        return get_runtime_adapter(name, config=self._config, runtime_root=self.root)
+
     def _resolver_kernel(self) -> Any:
         """Kernel do scheduler (lazy, uma vez). SEMPRE presente — sem flag.
 
@@ -310,14 +315,13 @@ class Scheduler:
         if self._kernel_resolvido:
             return self._kernel
         self._kernel_resolvido = True
-        from ..kernel.kernel import BauerKernel, evaluator_from_config
+        from ...agno_runtime import Governance, evaluator_from_config
         from ..policy.engine import PolicyEngine
 
-        self._kernel = BauerKernel(
+        self._kernel = Governance(
             runs=self.run_manager, bus=self.event_bus,
             policy=PolicyEngine(workspace="workspace", runtime_root=str(self.root)),
             control=self.runtime_control,
-            adapter_factory=lambda name, config=None: self.adapter_factory(name),
             config=self._config, budget=None,
             evaluator=(evaluator_from_config(self._config, workspace="workspace")
                        if self._config else None),
@@ -470,12 +474,6 @@ def _parse_datetime(value: str | datetime) -> datetime:
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
-
-
-def _default_adapter_factory(name: str) -> Any:
-    from .adapters import get_runtime_adapter
-
-    return get_runtime_adapter(name)
 
 
 def _run_with_deadline(fn: Callable[[], Any], timeout_s: float) -> Any:

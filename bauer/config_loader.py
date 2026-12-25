@@ -650,7 +650,7 @@ class KernelSection(_StrictSection):
     """Bauer Kernel (core/kernel) — fachada de orquestração do ciclo de vida.
 
     **Ligado por default (HARNESS-020).** Toda execução passa por
-    ``BauerKernel``: estados persistidos, ``policy_check`` antes do LLM,
+    ``Governance``: estados persistidos, ``policy_check`` antes do LLM,
     kill-switch central, eventos e — com ``evaluator_enabled`` — quality gates
     antes de concluir.
 

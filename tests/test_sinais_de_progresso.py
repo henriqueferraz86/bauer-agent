@@ -216,21 +216,21 @@ def test_ruido_do_bauer_nao_conta_como_mudanca(tmp_path):
 
 def _kernel(tmp_path, evaluator):
     from bauer.core.events.bus import EventBus
-    from bauer.core.kernel import BauerKernel
+    from bauer.agno_runtime import Governance
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
 
     store = JsonlStateStore(str(tmp_path / "rt"))
     bus = EventBus(store=store)
-    k = BauerKernel(runs=RunManager(store=store, event_bus=bus), bus=bus,
+    k = Governance(runs=RunManager(store=store, event_bus=bus), bus=bus,
                     evaluator=evaluator)
     return k, bus
 
 
 def _req():
-    from bauer.core.kernel import KernelRequest
+    from bauer.agno_runtime import RunRequest
 
-    return KernelRequest(agent_id="t", operation="runtime.execute", input={})
+    return RunRequest(agent_id="t", operation="runtime.execute", input={})
 
 
 class _SempreReprova:
@@ -291,7 +291,7 @@ def test_replan_que_muda_algo_continua_tentando(tmp_path):
 def test_custo_e_duracao_nao_entram_na_assinatura():
     """Variam entre execuções idênticas: incluí-los faria toda passada parecer
     diferente, que é o oposto do que o sinal precisa detectar."""
-    from bauer.core.kernel.kernel import _assinatura
+    from bauer.agno_runtime.governance import _assinatura
 
     a = {"output": "x", "tool_calls_count": 2, "cost_estimate": 0.001, "duration": 1.2}
     b = {"output": "x", "tool_calls_count": 2, "cost_estimate": 0.009, "duration": 8.7}

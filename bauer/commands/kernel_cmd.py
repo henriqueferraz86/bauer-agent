@@ -1,25 +1,22 @@
-"""Comandos do Bauer Kernel — executa e opera runs pela fachada única.
+"""Opera runs governados: executar, aprovar, negar, retomar, cancelar e recuperar.
 
-`bauer kernel run` é o trilho unificado: created → planning → policy_check →
-queued → running → completed, com estados persistidos e eventos auditáveis
-(`bauer runs list` / `bauer audit run <id>` enxergam tudo).
+O nome ``bauer kernel`` é o antigo; a governança é a de ``bauer.agno_runtime``.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import typer
 
 from ._common import console
 
-kernel_app = typer.Typer(help="Bauer Kernel: executa e opera runs pela fachada unica.")
+kernel_app = typer.Typer(help="Executa e opera runs governados.")
 
 
 def _build(config: Path, state_dir: Path, *, with_policy: bool):
     from ..config_loader import load_config
-    from ..core.kernel import build_kernel
+    from ..agno_runtime import build_governance
 
     cfg = None
     try:
@@ -33,48 +30,47 @@ def _build(config: Path, state_dir: Path, *, with_policy: bool):
     except Exception as exc:  # noqa: BLE001 — workspace default é aceitável
         from ..logging_config import log_suppressed
         log_suppressed("kernel_cmd.workspace", exc)
-    return build_kernel(cfg, root=str(state_dir), workspace=workspace,
+    return build_governance(cfg, root=str(state_dir), workspace=workspace,
                         with_policy=with_policy), cfg
+
+
+def _executor(cfg, state_dir: Path, model: str = ""):
+    """Um turno pelo Agno, com o provider e o modelo da config."""
+    from ..core.runtime.adapters.agno_adapter import AgnoRuntimeAdapter
+
+    def executa(payload: dict) -> dict:
+        spec = {"provider": str(cfg.model.provider), "model": model or str(cfg.model.name),
+                **(payload.get("agent_spec") or {})}
+        return AgnoRuntimeAdapter(config=cfg, runtime_policy_root=state_dir).run_agent({**payload, "agent_spec": spec})
+
+    return executa
 
 
 @kernel_app.command("run")
 def kernel_run_cmd(
     task: str = typer.Argument(..., help="Tarefa a executar"),
     agent_id: str = typer.Option("default", "--agent"),
-    adapter: str = typer.Option("", "--adapter", help="Runtime adapter (vazio = default do config)"),
     model: str = typer.Option("", "--model", help="Modelo (vazio = model.name do config)"),
     config: Path = typer.Option(Path("config.yaml"), "--config"),
     state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
-    no_policy: bool = typer.Option(False, "--no-policy", help="Pula o policy_check (debug)"),
+    no_policy: bool = typer.Option(False, "--no-policy", help="Pula a policy (debug)"),
 ):
-    """Executa uma tarefa de ponta a ponta pelo Kernel (estados + policy + eventos)."""
-    from ..core.kernel import KernelRequest
+    """Executa uma tarefa pelo Agno, com policy, orçamento e gates."""
+    from ..agno_runtime import RunRequest
 
     kernel, cfg = _build(config, state_dir, with_policy=not no_policy)
-
-    # bauer_native exige client/model no payload — monta a partir do config.
-    request_input: dict = {}
-    resolved_adapter = adapter or (getattr(getattr(cfg, "runtime", None), "default_adapter", "") or "")
-    if (resolved_adapter or "bauer_native") == "bauer_native":
-        try:
-            from ._runtime import _build_client
-            request_input["client"] = _build_client(cfg)
-            request_input["model"] = model or cfg.model.name
-        except Exception as exc:  # noqa: BLE001
-            console.print(f"[red]Nao consegui montar o client:[/red] {exc}")
-            raise typer.Exit(code=1)
-
+    if cfg is None:
+        console.print(f"[red]Nao consegui ler a config:[/red] {config}")
+        raise typer.Exit(code=1)
     ksec = getattr(cfg, "kernel", None)
-    out = kernel.execute(KernelRequest(
-        task=task, agent_id=agent_id, runtime_adapter=adapter, input=request_input,
+    out = kernel.execute(RunRequest(
+        task=task, agent_id=agent_id, runtime_adapter="agno",
         max_retries=int(getattr(ksec, "max_retries", 0) or 0),
         retry_backoff_s=float(getattr(ksec, "retry_backoff_s", 0.0) or 0.0),
-        fallback_adapters=list(getattr(ksec, "fallback_adapters", None) or []),
-    ))
+    ), executor=_executor(cfg, state_dir, model))
 
     color = {"completed": "green", "waiting_approval": "yellow"}.get(out.status, "red")
     console.print(f"[{color}]{out.status}[/{color}] run={out.run_id}")
-    console.print(f"[dim]estados: {' → '.join(out.trajectory)}[/dim]")
     if out.policy_action:
         console.print(f"[dim]policy: {out.policy_action} — {out.policy_reason}[/dim]")
     if out.error:
@@ -83,22 +79,6 @@ def kernel_run_cmd(
         console.print(str(out.output))
     if out.status not in {"completed", "waiting_approval"}:
         raise typer.Exit(code=1)
-
-
-@kernel_app.command("pause")
-def kernel_pause_cmd(
-    run_id: str = typer.Argument(...),
-    config: Path = typer.Option(Path("config.yaml"), "--config"),
-    state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
-):
-    """Pausa um run em execução (running → paused)."""
-    kernel, _ = _build(config, state_dir, with_policy=False)
-    try:
-        result = kernel.pause(run_id)
-    except Exception as exc:  # noqa: BLE001
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(code=1)
-    console.print(f"[yellow]paused[/yellow] {run_id} (adapter: {result['adapter'].get('status')})")
 
 
 @kernel_app.command("resume")
@@ -110,11 +90,11 @@ def kernel_resume_cmd(
     """Retoma um run pausado/aguardando aprovação (→ queued)."""
     kernel, _ = _build(config, state_dir, with_policy=False)
     try:
-        result = kernel.resume(run_id)
+        kernel.resume(run_id)
     except Exception as exc:  # noqa: BLE001
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1)
-    console.print(f"[green]queued[/green] {run_id} (adapter: {result['adapter'].get('status')})")
+    console.print(f"[green]queued[/green] {run_id}")
 
 
 @kernel_app.command("cancel")
@@ -157,16 +137,8 @@ def kernel_approve_cmd(
 ):
     """Aprova um run em waiting_approval e continua a execução."""
     kernel, cfg = _build(config, state_dir, with_policy=False)
-    # Re-injeta o client (não persiste no JSONL) p/ o continue_run do bauer_native
-    extra: dict = {}
     try:
-        from ._runtime import _build_client
-        extra = {"client": _build_client(cfg), "model": cfg.model.name}
-    except Exception as exc:  # noqa: BLE001 — sem client, o run volta p/ queued
-        from ..logging_config import log_suppressed
-        log_suppressed("kernel_cmd.approve_client", exc)
-    try:
-        out = kernel.approve(approval_id, continue_with=extra or None)
+        out = kernel.approve(approval_id, executor=_executor(cfg, state_dir) if cfg is not None else None)
     except Exception as exc:  # noqa: BLE001
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1)
@@ -193,17 +165,3 @@ def kernel_deny_cmd(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1)
     console.print(f"[red]denied[/red] {approval_id} (run {out.get('run_id')})")
-
-
-@kernel_app.command("health")
-def kernel_health_cmd(
-    adapter: str = typer.Option("", "--adapter", help="Adapter (vazio = default do config)"),
-    config: Path = typer.Option(Path("config.yaml"), "--config"),
-    state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
-):
-    """Healthcheck do runtime adapter."""
-    kernel, _ = _build(config, state_dir, with_policy=False)
-    result = kernel.healthcheck(adapter or None)
-    console.print(json.dumps(result, ensure_ascii=False, indent=2))
-    if result.get("status") == "unhealthy":
-        raise typer.Exit(code=1)

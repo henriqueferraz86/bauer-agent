@@ -244,9 +244,9 @@ def register_observability_routes(app, deps: ObservabilityDeps, verify_key) -> N
         if scope not in ("once", "run", "always") or set(body or {}) - {"scope"}:
             raise HTTPException(status_code=422, detail="Escopo deve ser once ou run.")
         try:
-            from .core.kernel import BauerKernel
-            result = BauerKernel(runs=deps.run_manager, bus=deps.event_bus, approvals=deps.approval_manager).approve(approval_id, scope=scope)
-            return asdict(result) if hasattr(result, "__dataclass_fields__") else result
+            from .agno_runtime import Governance
+            result = Governance(runs=deps.run_manager, bus=deps.event_bus, approvals=deps.approval_manager).approve(approval_id, scope=scope)
+            return result if isinstance(result, dict) else asdict(result)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"Approval '{approval_id}' nao encontrado.")
         except ValueError:
@@ -255,8 +255,8 @@ def register_observability_routes(app, deps: ObservabilityDeps, verify_key) -> N
     @app.post("/approvals/{approval_id}/deny")
     def deny_request(approval_id: str, _: None = Depends(verify_key)):
         try:
-            from .core.kernel import BauerKernel
-            return BauerKernel(runs=deps.run_manager, bus=deps.event_bus, approvals=deps.approval_manager).deny(approval_id)
+            from .agno_runtime import Governance
+            return Governance(runs=deps.run_manager, bus=deps.event_bus, approvals=deps.approval_manager).deny(approval_id)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"Approval '{approval_id}' nao encontrado.")
         except ValueError:

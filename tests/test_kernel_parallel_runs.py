@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.core.policy.engine import PolicyEngine
 from bauer.core.runtime.autonomy import BudgetExceededError, BudgetManager
 from bauer.core.runtime.run_manager import RunManager
@@ -16,7 +16,7 @@ def kit(tmp_path: Path):
     runs = RunManager(root=root)
     budget = BudgetManager(store=runs.store)
     policy = PolicyEngine(workspace=tmp_path, runtime_root=root, rules=[])
-    kernel = BauerKernel(
+    kernel = Governance(
         runs=runs, policy=policy, budget=budget, heartbeat_interval_s=0,
     )
     return kernel, runs, budget
@@ -34,7 +34,7 @@ def test_execute_uses_all_parallel_slots(kit, limit, existing):
         called.append(payload["run_id"])
         return {"output": "ok"}
 
-    result = kernel.execute(KernelRequest(task="teste local"), executor=executor)
+    result = kernel.execute(RunRequest(task="teste local"), executor=executor)
 
     assert result.status == "completed", result.error
     assert called == [result.run_id]
@@ -48,12 +48,12 @@ def test_admit_uses_all_slots_and_rejects_next_candidate(kit, limit):
     admitted = []
 
     for i in range(limit):
-        run, early = kernel.admit(KernelRequest(task=f"teste local {i}"))
+        run, early = kernel.admit(RunRequest(task=f"teste local {i}"))
         assert early is None, early.error if early else ""
         assert run.status == "queued"
         admitted.append(run.id)
 
-    rejected, early = kernel.admit(KernelRequest(task="sem vaga"))
+    rejected, early = kernel.admit(RunRequest(task="sem vaga"))
     assert early is not None and early.status == "failed"
     assert f"max parallel runs reached: {limit}/{limit}" in early.error
     assert runs.get_run(rejected.id).status == "failed"
@@ -69,7 +69,7 @@ def test_execute_at_capacity_does_not_call_executor(kit, limit):
     called = []
 
     result = kernel.execute(
-        KernelRequest(task="sem vaga"),
+        RunRequest(task="sem vaga"),
         executor=lambda payload: called.append(payload) or {"output": "ok"},
     )
 

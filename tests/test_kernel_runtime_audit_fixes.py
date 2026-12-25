@@ -7,7 +7,7 @@ import multiprocessing
 
 import pytest
 
-from bauer.core.kernel import BauerKernel, KernelRequest
+from bauer.agno_runtime import Governance, RunRequest
 from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.autonomy import BudgetExceededError, BudgetManager
@@ -27,14 +27,14 @@ def test_cancel_during_executor_preserves_terminal(tmp_path, with_gates):
             gates_called.append(True)
             return GateResult(self.name, True)
 
-    kernel = BauerKernel(runs=runs, heartbeat_interval_s=0,
+    kernel = Governance(runs=runs, heartbeat_interval_s=0,
                          evaluator=Evaluator([Gate()]) if with_gates else None)
 
     def executor(payload):
         runs.cancel_run(payload["run_id"])
         return {"output": "late success"}
 
-    result = kernel.execute(KernelRequest(task="local"), executor=executor)
+    result = kernel.execute(RunRequest(task="local"), executor=executor)
     assert result.status == "cancelled"
     assert not gates_called
     terminals = [event.event_type for event in runs.event_bus.list_events(run_id=result.run_id)
@@ -54,14 +54,14 @@ def test_cancel_during_gate_does_not_replan_or_complete(tmp_path, passed):
             runs.cancel_run(calls[-1])
             return GateResult(self.name, passed, "gate verdict")
 
-    kernel = BauerKernel(runs=runs, heartbeat_interval_s=0,
+    kernel = Governance(runs=runs, heartbeat_interval_s=0,
                          evaluator=Evaluator([Gate()], max_replans=1))
 
     def executor(payload):
         calls.append(payload["run_id"])
         return {"output": "ok"}
 
-    result = kernel.execute(KernelRequest(task="local"), executor=executor)
+    result = kernel.execute(RunRequest(task="local"), executor=executor)
     assert result.status == "cancelled"
     assert len(calls) == 1
 
@@ -75,8 +75,8 @@ def test_cancel_during_failed_attempt_prevents_retry(tmp_path):
         runs.cancel_run(payload["run_id"])
         return {"status": "failed", "error": "late failure"}
 
-    result = BauerKernel(runs=runs, heartbeat_interval_s=0).execute(
-        KernelRequest(task="local", max_retries=1), executor=executor)
+    result = Governance(runs=runs, heartbeat_interval_s=0).execute(
+        RunRequest(task="local", max_retries=1), executor=executor)
     assert result.status == "cancelled"
     assert len(calls) == 1
 
@@ -119,7 +119,7 @@ def test_known_cost_is_settled_for_every_outcome(tmp_path, status):
         def check(self, **kwargs):
             return GateResult(self.name, False, "invalid output")
 
-    kernel = BauerKernel(runs=runs, budget=budget, heartbeat_interval_s=0,
+    kernel = Governance(runs=runs, budget=budget, heartbeat_interval_s=0,
                          evaluator=Evaluator([Gate()], max_replans=0)
                          if status == "gate_failed" else None)
 
@@ -128,13 +128,13 @@ def test_known_cost_is_settled_for_every_outcome(tmp_path, status):
         return {"status": "completed" if status == "gate_failed" else status,
                 "output": "ok", "cost_usd": 0.4}
 
-    result = kernel.execute(KernelRequest(task="local"), executor=executor)
+    result = kernel.execute(RunRequest(task="local"), executor=executor)
     assert result.status == ("failed" if status == "gate_failed" else status)
     assert runs.get_run(result.run_id).cost_estimate == pytest.approx(0.4)
     assert budget.status()["daily"]["used_usd"] == pytest.approx(0.4)
 
 
-@pytest.mark.parametrize("mode", ["retry", "replan", "fallback"])
+@pytest.mark.parametrize("mode", ["retry", "replan"])
 def test_attempt_metrics_are_incremental_and_settled_once(tmp_path, mode):
     runs = RunManager(root=tmp_path)
     budget = BudgetManager(store=runs.store)
@@ -154,15 +154,9 @@ def test_attempt_metrics_are_incremental_and_settled_once(tmp_path, mode):
         def check(self, **kwargs):
             return GateResult(self.name, len(calls) > 1, "try again")
 
-    class Adapter:
-        name = "fallback"
-        run_agent = staticmethod(executor)
-
-    kernel = BauerKernel(runs=runs, budget=budget, heartbeat_interval_s=0,
-                         adapter_factory=lambda *args, **kwargs: Adapter(),
+    kernel = Governance(runs=runs, budget=budget, heartbeat_interval_s=0,
                          evaluator=Evaluator([Gate()], max_replans=1) if mode == "replan" else None)
-    request = KernelRequest(task="local", max_retries=1 if mode == "retry" else 0,
-                            fallback_adapters=["fallback"] if mode == "fallback" else [])
+    request = RunRequest(task="local", max_retries=1 if mode == "retry" else 0)
     result = kernel.execute(request, executor=executor)
     run = runs.get_run(result.run_id)
     assert result.status == "completed"
@@ -177,7 +171,7 @@ def test_attempt_metrics_are_incremental_and_settled_once(tmp_path, mode):
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("cancel", [False, True])
 def test_reported_elapsed_does_not_erase_gate_duration(tmp_path, monkeypatch, stream, cancel):
-    from bauer.core.kernel import kernel as kernel_module
+    from bauer.agno_runtime import governance as kernel_module
 
     runs = RunManager(root=tmp_path)
     clock = [0.0]
@@ -192,15 +186,15 @@ def test_reported_elapsed_does_not_erase_gate_duration(tmp_path, monkeypatch, st
                 runs.cancel_run(runs.list_runs()[0].id)
             return GateResult(self.name, True)
 
-    kernel = BauerKernel(runs=runs, heartbeat_interval_s=0, evaluator=Evaluator([Gate()]))
+    kernel = Governance(runs=runs, heartbeat_interval_s=0, evaluator=Evaluator([Gate()]))
     if stream:
         def executor(payload):
             yield {"event": "message.delta", "content": "ok"}
             yield {"event": "run.completed", "elapsed_seconds": 0.001}
 
-        result = list(kernel.stream(KernelRequest(task="local"), executor=executor))[-1]["run"]
+        result = list(kernel.stream(RunRequest(task="local"), executor=executor))[-1]["run"]
     else:
-        result = kernel.execute(KernelRequest(task="local"),
+        result = kernel.execute(RunRequest(task="local"),
                                 executor=lambda payload: {"output": "ok", "elapsed_seconds": 0.001})
     assert result.status == ("cancelled" if cancel else "completed")
     assert runs.get_run(result.run_id).elapsed_seconds == 2.0
@@ -307,20 +301,20 @@ def test_parallel_slot_reservation_serializes_processes(tmp_path):
 def test_external_cancel_still_settles_late_usage(tmp_path, stream):
     runs = RunManager(root=tmp_path)
     budget = BudgetManager(store=runs.store)
-    kernel = BauerKernel(runs=runs, budget=budget, heartbeat_interval_s=0)
+    kernel = Governance(runs=runs, budget=budget, heartbeat_interval_s=0)
 
     if stream:
         def executor(payload):
             runs.cancel_run(payload["run_id"])
             yield {"event": "run.completed", "cost_usd": 0.4, "tool_calls_count": 2}
 
-        result = list(kernel.stream(KernelRequest(task="local"), executor=executor))[-1]["run"]
+        result = list(kernel.stream(RunRequest(task="local"), executor=executor))[-1]["run"]
     else:
         def executor(payload):
             runs.cancel_run(payload["run_id"])
             return {"output": "late", "cost_usd": 0.4, "tool_calls_count": 2}
 
-        result = kernel.execute(KernelRequest(task="local"), executor=executor)
+        result = kernel.execute(RunRequest(task="local"), executor=executor)
     assert result.status == "cancelled"
     assert budget.status()["daily"]["used_usd"] == pytest.approx(0.4)
     assert runs.get_run(result.run_id).tool_calls_count == 2
@@ -337,33 +331,34 @@ def test_older_cost_snapshot_cannot_reduce_cumulative_settlement(tmp_path):
 @pytest.mark.parametrize("stream", [False, True])
 def test_cancel_at_start_does_not_invoke_executor(tmp_path, monkeypatch, stream):
     runs = RunManager(root=tmp_path)
-    original_start = runs.start_run
+    original = runs.store.patch_record
     calls = []
 
-    def start(run_id):
-        runs.cancel_run(run_id)
-        return original_start(run_id)
+    def patch(kind, run_id, dados, **kw):
+        if kw.get("expected_status") == "queued":  # alguém cancela no instante da partida
+            runs.cancel_run(run_id)
+        return original(kind, run_id, dados, **kw)
 
-    monkeypatch.setattr(runs, "start_run", start)
-    kernel = BauerKernel(runs=runs, heartbeat_interval_s=0)
+    monkeypatch.setattr(runs.store, "patch_record", patch)
+    kernel = Governance(runs=runs, heartbeat_interval_s=0)
     if stream:
         def executor(payload):
             calls.append(True)
             yield {"event": "message.delta", "content": "should not run"}
 
-        result = list(kernel.stream(KernelRequest(task="local"), executor=executor))[-1]["run"]
+        result = list(kernel.stream(RunRequest(task="local"), executor=executor))[-1]["run"]
     else:
         def executor(payload):
             calls.append(True)
             return {"output": "should not run"}
 
-        result = kernel.execute(KernelRequest(task="local"), executor=executor)
+        result = kernel.execute(RunRequest(task="local"), executor=executor)
     assert result.status == "cancelled"
     assert calls == []
 
 
 def test_stream_disconnect_preserves_known_usage_and_duration(tmp_path, monkeypatch):
-    from bauer.core.kernel import kernel as kernel_module
+    from bauer.agno_runtime import governance as kernel_module
 
     runs = RunManager(root=tmp_path)
     budget = BudgetManager(store=runs.store)
@@ -375,8 +370,8 @@ def test_stream_disconnect_preserves_known_usage_and_duration(tmp_path, monkeypa
         clock[0] = 2.0
         yield {"event": "message.delta", "content": "partial"}
 
-    generator = BauerKernel(runs=runs, budget=budget, heartbeat_interval_s=0).stream(
-        KernelRequest(task="local"), executor=executor)
+    generator = Governance(runs=runs, budget=budget, heartbeat_interval_s=0).stream(
+        RunRequest(task="local"), executor=executor)
     assert next(generator)["content"] == "partial"
     generator.close()
     run = runs.list_runs()[0]

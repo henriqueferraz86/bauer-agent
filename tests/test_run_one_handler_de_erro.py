@@ -88,7 +88,7 @@ def test_existe_console_de_stderr():
 
 def _forcar_falha(monkeypatch, exc: Exception):
     """`run_governed` estoura → o `except` do run-one assume."""
-    import bauer.core.kernel as _k
+    import bauer.agno_runtime as _k
 
     def _explode(*a, **kw):
         raise exc

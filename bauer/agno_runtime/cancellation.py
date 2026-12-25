@@ -18,6 +18,8 @@ from agno.run.cancel import get_cancellation_manager, set_cancellation_manager
 from agno.run.cancellation_management.in_memory_cancellation_manager import InMemoryRunCancellationManager
 from agno.utils.log import logger
 
+from ..core.runtime.run_manager import TERMINAL_RUN_STATUSES
+
 #: o Agno pergunta a cada evento do stream; o banco é consultado no máximo nesta cadência
 INTERVALO_S = 0.5
 _INSTALA = threading.Lock()
@@ -63,7 +65,8 @@ class BauerCancellationManager(InMemoryRunCancellationManager):
 
                 log_suppressed("agno_runtime.cancellation", exc)
                 return
-            if (registro or {}).get("status") == "cancelled":
+            # Encerrado por fora de qualquer forma (cancelado, prazo estourado): parar.
+            if (registro or {}).get("status") in TERMINAL_RUN_STATUSES:
                 super().cancel_run(dono)
         if dono != run_id and super().is_cancelled(dono):
             super().cancel_run(run_id)

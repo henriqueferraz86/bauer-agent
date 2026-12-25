@@ -2,7 +2,7 @@
 
 O /stream mantém o motor de streaming existente (worker thread + fila + gate);
 o Kernel entra como CONTROLE DE ADMISSÃO: estados created→planning→
-policy_check→queued persistidos, kill-switch e policy/budget avaliados ANTES
+created→queued persistidos, kill-switch e policy/budget avaliados ANTES
 de qualquer chamada ao LLM. kernel.enabled=false (default) = caminho legado.
 """
 
@@ -88,7 +88,7 @@ def test_stream_via_kernel_delivers_text_and_completes(tmp_path: Path):
     assert run.status == "completed"
     # trajetória de admissão persistida antes do running
     statuses = [r["status"] for r in store.list("runs") if r["id"] == run.id]
-    assert statuses[:4] == ["created", "planning", "policy_check", "queued"]
+    assert statuses[:3] == ["created", "queued", "running"]
     assert statuses[-1] == "completed"
 
 

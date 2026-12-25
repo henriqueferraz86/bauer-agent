@@ -316,10 +316,10 @@ def run(
               .montar())
 
     # Kernel: governa quando ligado no config (mesma admissão da web). Flag
-    # desligada = None; ligada e com wiring quebrado = KernelWiringError — o
+    # desligada = None; ligada e com wiring quebrado = GovernanceWiringError — o
     # loop autônomo é o ÚLTIMO lugar onde rodar ingovernado em silêncio serve.
-    from ..core.kernel import build_kernel, require_kernel
-    # root EXPLÍCITO, atado ao workspace. O default de build_kernel é
+    from ..agno_runtime import build_governance, require_governance
+    # root EXPLÍCITO, atado ao workspace. O default de build_governance é
     # "memory/runtime" RELATIVO ao cwd do processo — que por acaso coincide com
     # o workspace no uso normal, mas é acidente, não contrato: basta o processo
     # ter cwd diferente da pasta alvo para os runs irem parar noutro lugar. Foi
@@ -329,9 +329,9 @@ def run(
     # `root` é o do REPO (`_root_gov`) e `workspace` é onde o trabalho acontece
     # — iguais sem isolamento, diferentes com worktree. É a separação que faz o
     # kill-switch continuar valendo e os gates rodarem no lugar certo.
-    kernel = require_kernel(
+    kernel = require_governance(
         cfg,
-        lambda: build_kernel(cfg, root=_root_gov, workspace=str(ws), bus=_bus),
+        lambda: build_governance(cfg, root=_root_gov, workspace=str(ws), bus=_bus),
         label="bauer run",
     )
 
@@ -425,7 +425,7 @@ def run(
         _print_round(n, budget, tl)
 
     router._approval_callback = engine.make_approval_callback()
-    from ..core.kernel.entry import CANCELLED, run_governed
+    from ..agno_runtime import CANCELLED, run_governed
     # None = o executor ainda não rodou. Distingue "a governança barrou antes de
     # começar" de "o laço rodou e terminou assim" — com execute(), um deny de
     # policy devolve run terminal SEM chamar o executor.
@@ -511,7 +511,7 @@ def run(
         gov = run_governed(kernel, _rodar_loop, agent_id="cli.run", task=task,
                            input=run_input, runtime_adapter="agno",
                            # Laço sem supervisão: ninguém entre os turnos.
-                           # Ver KernelRequest.autonomous.
+                           # Ver RunRequest.autonomous.
                            autonomous=True)
         if gov.blocked_before_start:
             motivo = gov.error or gov.policy_reason or gov.status
