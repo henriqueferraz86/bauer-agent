@@ -15,7 +15,6 @@ Aqui o laço de rodadas vira EXECUTOR de `kernel.execute()`: quem declara
 
 from __future__ import annotations
 
-import pytest
 
 from bauer.core.events.bus import EventBus
 from bauer.core.kernel import BauerKernel, KernelRequest

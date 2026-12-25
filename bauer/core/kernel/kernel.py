@@ -18,7 +18,6 @@ explícita. Caminhos legados continuam disponíveis quando o Kernel é desligado
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 from uuid import uuid4

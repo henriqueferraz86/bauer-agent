@@ -14,11 +14,9 @@ Mesma solução que este repositório já usa para `except:pass`: um ratchet.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
-import pytest
 
 from bauer.agno_runtime.gates.baseline import (
     caminho_baseline, comparar, extrair_falhas, gravar_baseline, ler_baseline,

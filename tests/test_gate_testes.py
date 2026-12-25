@@ -14,7 +14,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
 
 from bauer.agno_runtime.gates.tests import TestsGate, houve_mudanca
 

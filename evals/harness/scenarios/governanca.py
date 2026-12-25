@@ -8,7 +8,7 @@ persegue e que não existia forma de medir antes.
 from __future__ import annotations
 
 from ..runner import cenario
-from ._base import GatePlantado, kernel_temp, pedido, trajetoria
+from ._base import GatePlantado, kernel_temp, pedido
 
 
 @cenario("1. tarefa simples conclui", critico=True)
