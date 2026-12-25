@@ -634,6 +634,8 @@ runtime:
   # Adapter default do Agent Runtime.
   # agno e o padrao; bauer_native existe so para voltar atras e sera removido.
   default_adapter: agno
+  # cli_default_adapter: agno        # chat interativo (`bauer agent`)
+  # telegram_default_adapter: agno
 
   # Adapters disponiveis. Campos omitidos usam os defaults do Bauer, entao
   # configs antigas sem esta secao continuam validas.

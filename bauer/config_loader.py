@@ -725,9 +725,8 @@ class RuntimeSection(_StrictSection):
     # Agno é o padrão (plano 069, fase 3). `bauer_native` continua disponível em
     # cada chave só para reversão, até ser removido.
     default_adapter: str = "agno"
-    # Só o chat interativo da CLI. Continua no nativo: o caminho do Agno ali
-    # ainda não recebe o histórico nem as ferramentas da sessão.
-    cli_default_adapter: str = "bauer_native"
+    # Só o chat interativo da CLI.
+    cli_default_adapter: str = "agno"
     # Só o canal Telegram, que roda em processo próprio e não enxerga a escolha
     # feita no painel (`/api/runtime/mode`).
     telegram_default_adapter: Literal["bauer_native", "agno", "agentos_http"] = "agno"

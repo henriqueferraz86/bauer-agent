@@ -14,7 +14,6 @@ Nenhum tool call é silencioso — cada execução é exibida ao usuário.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -24,6 +23,7 @@ import sys
 import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from rich.console import Console
@@ -1998,6 +1998,10 @@ class _TurnState:
     native_session_ok: bool
     fb_idx: int = 0
     mem_turn_idx: int = 0
+    # Só o turno pelo Agno usa: de onde ler o config e onde registrar o run.
+    config_path: Any = None
+    kernel: Any = None
+    run_id: str = ""
 
 
 @dataclass
@@ -2018,6 +2022,75 @@ class _TurnOutcome:
     display: str = ""
     tool_log: list = field(default_factory=list)
     turn_cost_line: str = ""
+    # Custo medido no turno (só o Agno preenche), para o registro do run.
+    metrics: dict = field(default_factory=dict)
+
+
+def _linha_de_custo(usage: dict, sessao_usd: float) -> str:
+    """Tokens do turno e custo da sessão, abaixo da resposta."""
+    from .usage_pricing import format_cost
+
+    entrada, saida = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+    lido = usage.get("cache_read_input_tokens", 0)
+    cache = f" cache:{lido * 100 // entrada}%" if lido and entrada else ""
+    return f"[dim]  ↳ {entrada}→{saida} tok{cache} | sess total: {format_cost(sessao_usd)}[/dim]"
+
+
+def _fecha_turno(
+    *, ctx, router, state: _TurnState, stats, session_store, session_id, active_workspace,
+    turn_input_text: str, memprov, streamer, display: str, tool_log: list,
+) -> None:
+    """O que todo turno com resposta faz no fim: tela, sessão e memória."""
+    if streamer is not None:
+        _on_final = getattr(streamer, "on_final", None)
+        if _on_final is not None:
+            _on_final()
+    stats.end_turn(len(display))
+
+    # Persiste sessao apos cada turno completo
+    if session_store is not None and session_id:
+        try:
+            session_store.save(session_id, ctx.messages)
+        except Exception:
+            pass  # nao interrompe o agente por falha de persistencia
+
+    # Sync memory: grava turno em DecisionMemory (background)
+    try:
+        from .memory_context import sync_memory_after_turn as _sync_mem
+        _sync_mem(
+            turn_input_text, display, tool_log,
+            workspace=active_workspace,
+            session_id=session_id or "",
+        )
+    except Exception:
+        pass
+
+    # G10: background quality review — daemon thread, never blocks
+    try:
+        from .background_review import review_turn as _bg_review
+        _bg_review(
+            turn_input_text, display, tool_log,
+            workspace=active_workspace,
+            session_id=session_id or "",
+        )
+    except Exception:
+        pass
+
+    # G4: feed recent messages to ToolRouter for LLM approval context
+    try:
+        router.set_context(ctx.messages)
+    except Exception:
+        pass
+
+    # MemoryProvider hooks: sync_turn + nudge
+    state.mem_turn_idx += 1
+    if memprov is not None:
+        try:
+            memprov.sync_turn(state.mem_turn_idx, ctx.messages)
+            if memprov.should_nudge(state.mem_turn_idx):
+                ctx.add_ephemeral_system(memprov.nudge_message())
+        except Exception:
+            pass
 
 
 def _run_tool_loop_body(
@@ -2048,6 +2121,16 @@ def _run_tool_loop_body(
     de hoje (sem teto de orçamento, sem guarda de falha acumulada) — usado
     pelo fluxo manual. O /loop passa instâncias reais.
     """
+    if _resolve_cli_runtime_adapter(state.config_path) == "agno":
+        from .agent_agno_turn import run_agno_cli_turn
+
+        return run_agno_cli_turn(
+            ctx=ctx, router=router, state=state, console=console,
+            fallback_clients=fallback_clients, stats=stats, session_store=session_store,
+            session_id=session_id, active_workspace=active_workspace,
+            turn_input_text=turn_input_text, memprov=memprov, budget=budget,
+            guardrail=guardrail, streamer=streamer,
+        )
     tool_turns = 0
     cli_tool_log: list[dict] = []
     _overflow_compress_attempted = False
@@ -2442,11 +2525,6 @@ def _run_tool_loop_body(
 
         # Resposta final em texto — extrai se o modelo usou JSON de conversa
         display = _extract_text_from_pseudo_json(response) or response
-        if streamer is not None:
-            _on_final = getattr(streamer, "on_final", None)
-            if _on_final is not None:
-                _on_final()
-        stats.end_turn(len(display))
 
         # Wave 1 — capture real token usage from the client (provider-agnostic).
         # `last_usage` is populated by openai_client / anthropic_client; if the
@@ -2459,18 +2537,7 @@ def _run_tool_loop_body(
             _raw_usage = getattr(state.client, "last_usage", None) or {}
             _turn_usage = stats.record_turn_usage(_raw_usage)
             if _turn_usage and (_turn_usage.get("total_tokens", 0) > 0):
-                from .usage_pricing import format_cost as _fmt_cost
-                _in = _turn_usage.get("prompt_tokens", 0)
-                _out = _turn_usage.get("completion_tokens", 0)
-                _cache_read = _turn_usage.get("cache_read_input_tokens", 0)
-                _cache_part = ""
-                if _cache_read and _in:
-                    _cache_part = f" cache:{_cache_read * 100 // _in}%"
-                _cost_now = _fmt_cost(stats.cost_usd_total)
-                _turn_cost_line = (
-                    f"[dim]  ↳ {_in}→{_out} tok{_cache_part} | "
-                    f"sess total: {_cost_now}[/dim]"
-                )
+                _turn_cost_line = _linha_de_custo(_turn_usage, stats.cost_usd_total)
                 if budget is not None and not budget.is_exhausted:
                     # A chamada em si já foi contada em budget.consume_llm_call()
                     # (native/bridge, acima) — aqui só soma o custo real, que só
@@ -2479,51 +2546,11 @@ def _run_tool_loop_body(
         except Exception:
             pass  # never block the chat on a cost-display failure
 
-        # Persiste sessao apos cada turno completo
-        if session_store is not None and session_id:
-            try:
-                session_store.save(session_id, ctx.messages)
-            except Exception:
-                pass  # nao interrompe o agente por falha de persistencia
-
-        # Sync memory: grava turno em DecisionMemory (background)
-        try:
-            from .memory_context import sync_memory_after_turn as _sync_mem
-            _sync_mem(
-                turn_input_text, display, cli_tool_log,
-                workspace=active_workspace,
-                session_id=session_id or "",
-            )
-        except Exception:
-            pass
-
-        # G10: background quality review — daemon thread, never blocks
-        try:
-            from .background_review import review_turn as _bg_review
-            _bg_review(
-                turn_input_text, display, cli_tool_log,
-                workspace=active_workspace,
-                session_id=session_id or "",
-            )
-        except Exception:
-            pass
-
-        # G4: feed recent messages to ToolRouter for LLM approval context
-        try:
-            router.set_context(ctx.messages)
-        except Exception:
-            pass
-
-        # MemoryProvider hooks: sync_turn + nudge
-        state.mem_turn_idx += 1
-        if memprov is not None:
-            try:
-                memprov.sync_turn(state.mem_turn_idx, ctx.messages)
-                if memprov.should_nudge(state.mem_turn_idx):
-                    ctx.add_ephemeral_system(memprov.nudge_message())
-            except Exception:
-                pass
-
+        _fecha_turno(
+            ctx=ctx, router=router, state=state, stats=stats, session_store=session_store,
+            session_id=session_id, active_workspace=active_workspace, turn_input_text=turn_input_text,
+            memprov=memprov, streamer=streamer, display=display, tool_log=cli_tool_log,
+        )
         return _TurnOutcome(kind="final", display=display, tool_log=cli_tool_log, turn_cost_line=_turn_cost_line)
 
 
@@ -2573,7 +2600,7 @@ def _run_loop_mode(
         fallback_clients=fallback_clients, stats=stats,
         tool_timeout_s=tool_timeout_s, session_store=session_store,
         session_id=session_id, active_workspace=active_workspace, memprov=memprov,
-        loop_skill=loop_skill, bus=bus, resolve_loop_config=_resolve_loop_config,
+        loop_skill=loop_skill, bus=bus, resolve_loop_config=partial(_resolve_loop_config, config_path=state.config_path),
         run_tool_loop_body=_run_tool_loop_body,
         print_assistant_response=_print_assistant_response,
         confirm_nudge=_LOOP_CONFIRM_NUDGE,
@@ -2622,15 +2649,12 @@ def _handle_loop_skill_cmd(
     )
 
 
-def _resolve_cli_runtime_adapter() -> str:
+def _resolve_cli_runtime_adapter(config_path: Any = None) -> str:
     """Lê `runtime.cli_default_adapter` do config carregado pela CLI (sprint 37).
 
-    Chave PRÓPRIA da CLI, independente de `runtime.default_adapter` (que já
-    tem default `"agno"` no schema e é lido por outros consumidores —
-    scheduler, painel, `bauer runtime`/`bauer kernel`). Usar `default_adapter`
-    aqui faria qualquer instalação sem override explícito no `config.yaml`
-    rodar a CLI inteira via Agno sem o operador pedir — não é o opt-in que a
-    SPEC promete. `cli_default_adapter` tem default `"bauer_native"`.
+    Chave própria da CLI, com default `"agno"`; `bauer_native` existe só para
+    voltar atrás, até o motor nativo ser removido. ``config_path`` é o
+    `--config` da sessão.
 
     Relido A CADA TURNO, não cacheado na entrada da sessão: o operador pode
     editar `config.yaml` no meio do mesmo processo REPL (mesmo padrão que
@@ -2640,7 +2664,8 @@ def _resolve_cli_runtime_adapter() -> str:
     """
     try:
         from .config_loader import load_config
-        return str(getattr(load_config().runtime, "cli_default_adapter", "") or "").strip().lower()
+        cfg = load_config(config_path) if config_path is not None else load_config()
+        return str(getattr(cfg.runtime, "cli_default_adapter", "") or "").strip().lower()
     except Exception:  # noqa: BLE001 — config é best-effort; turno segue de qualquer jeito
         return ""
 
@@ -2666,6 +2691,7 @@ def run_agent_session(
     kernel: "Any | None" = None,
     render_header: "Any | None" = None,
     decision_config: "Any | None" = None,
+    config_path: "Any | None" = None,
     local_only: bool = False,
 ) -> None:
     """Loop do agente com Tool Bridge, roteamento inteligente e sessao persistente.
@@ -2700,6 +2726,8 @@ def run_agent_session(
             via kernel.execute() com o corpo do turno como executor: run
             auditável + kill-switch/policy/budget antes da chamada LLM.
             None (default) = comportamento de sempre, sem kernel.
+        config_path: o `--config` da sessão, relido a cada turno. None usa o
+            `config.yaml` da pasta atual.
         decision_config: configuração opcional do decisor Jev/fallback. None
             mantém o roteador heurístico sem chamadas externas.
     """
@@ -2710,9 +2738,14 @@ def run_agent_session(
     # configurado (Python resolve nomes de módulo em tempo de chamada, não
     # de definição).
     global MAX_TOOL_TURNS
-    MAX_TOOL_TURNS = _resolve_max_tool_turns()
+    MAX_TOOL_TURNS = _resolve_max_tool_turns(config_path)
 
-    system_prompt = _build_system_prompt(router, client=client)
+    if _resolve_cli_runtime_adapter(config_path) == "agno":
+        from .runtime_capability import modo_do_motor_agno
+
+        system_prompt = _build_system_prompt(router, tool_mode=modo_do_motor_agno())
+    else:
+        system_prompt = _build_system_prompt(router, client=client)
     if learning_hints:
         system_prompt += f"\n\n# Aprendizados desta sessão\n{learning_hints}"
     # Determina provider a partir do client — usado no painel E no context budget.
@@ -3426,6 +3459,7 @@ def run_agent_session(
                 native_session_ok=_native_session_ok,
                 fb_idx=_fb_idx,
                 mem_turn_idx=_mem_turn_idx,
+                config_path=config_path, kernel=kernel,
             )
             _run_loop_mode(
                 task_description=_loop_task,
@@ -3443,7 +3477,7 @@ def run_agent_session(
                 memprov=_memprov,
                 bus=getattr(kernel, "bus", None),
             )
-            client = _loop_state.client
+            client, model_name = _loop_state.client, _loop_state.active_model
             _native_session_ok = _loop_state.native_session_ok
             _fb_idx = _loop_state.fb_idx
             _mem_turn_idx = _loop_state.mem_turn_idx
@@ -3475,6 +3509,7 @@ def run_agent_session(
                         client=client, active_model=model_name,
                         native_session_ok=_native_session_ok,
                         fb_idx=_fb_idx, mem_turn_idx=_mem_turn_idx,
+                        config_path=config_path, kernel=kernel,
                     )
                     _run_loop_mode(
                         task_description=_ls_task,
@@ -3492,7 +3527,7 @@ def run_agent_session(
                         memprov=_memprov, loop_skill=_ls_skill,
                         bus=getattr(kernel, "bus", None),
                     )
-                    client = _ls_state.client
+                    client, model_name = _ls_state.client, _ls_state.active_model
                     _native_session_ok = _ls_state.native_session_ok
                     _fb_idx = _ls_state.fb_idx
                     _mem_turn_idx = _ls_state.mem_turn_idx
@@ -3505,6 +3540,7 @@ def run_agent_session(
             _ls_state2 = _TurnState(
                 client=client, active_model=model_name, native_session_ok=_native_session_ok,
                 fb_idx=_fb_idx, mem_turn_idx=_mem_turn_idx,
+                config_path=config_path, kernel=kernel,
             )
             _handle_loop_skill_cmd(
                 user_input, console, ctx=ctx, router=router, state=_ls_state2,
@@ -3512,7 +3548,7 @@ def run_agent_session(
                 session_store=session_store, session_id=session_id,
                 active_workspace=active_workspace, memprov=_memprov,
             )
-            client = _ls_state2.client
+            client, model_name = _ls_state2.client, _ls_state2.active_model
             _native_session_ok = _ls_state2.native_session_ok
             _fb_idx = _ls_state2.fb_idx
             _mem_turn_idx = _ls_state2.mem_turn_idx
@@ -3751,6 +3787,7 @@ def run_agent_session(
             native_session_ok=_native_session_ok,
             fb_idx=_fb_idx,
             mem_turn_idx=_mem_turn_idx,
+            config_path=config_path, kernel=kernel,
         )
 
         # Streaming ao vivo da resposta (plano 028 F1). Um por INVOCAÇÃO, não
@@ -3849,100 +3886,10 @@ def run_agent_session(
             # completos; kill-switch/policy/budget barram ANTES da chamada LLM.
             from .core.kernel import KernelRequest as _KReq
             _base_msgs = len(ctx.messages)  # snapshot p/ replan (ver /chat)
-            # Sprint 37 (plano 062): relido a CADA turno, não cacheado na
-            # entrada da sessão — o operador pode editar config.yaml entre
-            # turnos do mesmo processo REPL (mesmo padrão de rebuild_client_fn).
-            _use_agno_executor = _resolve_cli_runtime_adapter() == "agno"
-
-            if _use_agno_executor:
-                # Caminho Agno: `executor=None` faz o Kernel despachar direto
-                # pro AgnoRuntimeAdapter via adapter_factory — não há
-                # _turn_executor/_invoke_turn aqui, então _captured/outcome (do
-                # branch bauer_native abaixo) não existem; o `_kout` do Kernel
-                # É o desfecho. _make_streamer() só roda dentro de
-                # _invoke_turn(), que este branch nunca chama — por isso um
-                # streamer LOCAL, instalado em delta_stream.set_sink no mesmo
-                # protocolo (on_round/on_delta/on_tool) que ConsoleStreamRenderer
-                # já implementa e que AgnoRuntimeAdapter.stream_agent já emite
-                # desde o sprint 36.
-                _streamer = _make_streamer(console)
-                _hud_kernel_estado = None
-                _kout = None
-                _agno_interrupted = False
-                with _quadro_do_turno(console) as _frame:
-                    if _frame is not None:
-                        _frame.set_hud(_hud_state_atual())
-                    from .delta_stream import reset_sink, set_sink
-                    _sink_token = set_sink(_streamer) if _streamer is not None else None
-                    try:
-                        _kout = kernel.execute(_KReq(
-                            task=user_input, session_id=session_id or "",
-                            agent_id="cli.agent", input={"endpoint": "cli.agent"},
-                        ), executor=None)
-                    except KeyboardInterrupt:
-                        # Mesma UX do branch bauer_native (agent.py, except
-                        # KeyboardInterrupt do corpo do turno): cancela SÓ este
-                        # turno e volta ao prompt — sem isto, o Ctrl-C (que é
-                        # BaseException, não Exception) atravessa o Kernel e o
-                        # TurnFrame sem ser interceptado e mata o processo
-                        # `bauer agent` inteiro no handler de agent_cmd.py.
-                        console.print("\n[dim][interrompido][/dim]")
-                        if ctx.messages and ctx.messages[-1]["role"] == "user":
-                            ctx.messages.pop()
-                        _agno_interrupted = True
-                    finally:
-                        if _sink_token is not None:
-                            reset_sink(_sink_token)
-                if _agno_interrupted:
-                    continue
-                if not _kout.ok:
-                    # Mesmo tratamento de bloqueio do branch bauer_native —
-                    # sem _captured/outcome, o status do `_kout` já diz tudo:
-                    # kill-switch/policy/budget ANTES do turno, ou falha real
-                    # dentro do adapter (o texto de `_kout.error` distingue).
-                    del ctx.messages[_base_msgs - 1:]
-                    _blocked = _kout.error or _kout.policy_reason or _kout.status
-                    from .ui import notice as _notice
-                    _hint = ""
-                    if _kout.status == "waiting_approval" and _kout.approval_id:
-                        _hint = f"Aprove com: bauer kernel approve {_kout.approval_id}"
-                    console.print(_notice(
-                        "Turno bloqueado pela governança",
-                        str(_blocked),
-                        kind="blocked",
-                        hint=_hint,
-                    ))
-                    continue
-                _resposta = str(_kout.output or "")
-                ctx.add_assistant(_resposta)
-                if session_store is not None and session_id:
-                    try:
-                        session_store.save(session_id, ctx.messages)
-                    except Exception:
-                        pass  # nao interrompe o agente por falha de persistencia
-                stats.end_turn(len(_resposta))
-                if _ja_exibido(_streamer, _resposta):
-                    console.print()
-                else:
-                    _print_assistant_response(console, _resposta)
-                # Correção pós-revisão (sprint 37): o branch Agno nunca passa
-                # por `_invoke_turn`/`_run_tool_loop_body`, então a chamada de
-                # `_speak_voice_reply` da cauda comum pós-turno (bauer_native,
-                # mais abaixo) nunca rodava aqui — com /listen ativo o texto
-                # aparecia mas nunca era falado. `_state`/`_stream_holder` já
-                # existem neste escopo (definidos antes do `if kernel is not
-                # None:`, fora de `_invoke_turn`), então o mesmo padrão se
-                # aplica sem precisar de streaming de voz ao vivo: fala a
-                # resposta final já obtida, igual ao fallback que o
-                # bauer_native usa quando o streamer de voz combinado não foi
-                # usado neste turno.
-                if _voice_turn_active and _stream_holder.get("voice") is None:
-                    _speak_voice_reply(console, _resposta, _state.client)
-                continue
-
             _captured: dict = {}
 
             def _turn_executor(payload):
+                _state.run_id = str(payload.get("run_id") or "")
                 if payload.get("replan_attempt"):
                     # descarta a tentativa reprovada e injeta o motivo do gate
                     del ctx.messages[_base_msgs:]
@@ -3955,10 +3902,11 @@ def run_agent_session(
                 _captured["outcome"] = o
                 if o.kind == "final":
                     return {"status": "completed", "output": o.display,
-                            "tool_calls_count": len(o.tool_log)}
+                            "tool_calls_count": len(o.tool_log), **o.metrics}
                 # kinds anormais (provider_error, interrupted, tool_limit…) já
                 # imprimiram o necessário no console — o run registra o motivo
-                return {"status": "failed", "error": f"turno terminou em {o.kind}"}
+                return {"status": "failed", "error": f"turno terminou em {o.kind}",
+                        "tool_calls_count": len(o.tool_log), **o.metrics}
 
             # Esteira zerada no início do turno: sem isto o rodapé exibiria o
             # "completed" do turno ANTERIOR enquanto este ainda nem começou.
@@ -3972,6 +3920,7 @@ def run_agent_session(
                 _kout = kernel.execute(_KReq(
                     task=user_input, session_id=session_id or "",
                     agent_id="cli.agent", input={"endpoint": "cli.agent"},
+                    runtime_adapter=_resolve_cli_runtime_adapter(config_path) or "bauer_native",
                 ), executor=_turn_executor)
             outcome = _captured.get("outcome")
             if outcome is None:
@@ -4004,6 +3953,10 @@ def run_agent_session(
         # conta.
         _modelo_do_turno = active_model
         if not _hr_routed or _state.client is not _turn_client:
+            if _state.client is not _turn_client:
+                # O reserva fica na sessão com o modelo dele: o próximo turno
+                # mandaria o modelo antigo ao provider novo.
+                model_name = _state.active_model
             client = _state.client
             active_model = _state.active_model
             _modelo_do_turno = _state.active_model
@@ -4073,6 +4026,7 @@ def run_agent_session(
                 client=client, active_model=model_name,
                 native_session_ok=_native_session_ok, fb_idx=_fb_idx,
                 mem_turn_idx=_mem_turn_idx,
+                config_path=config_path, kernel=kernel,
             )
             _run_loop_mode(
                 task_description=_cp[1], overrides={}, ctx=ctx, router=router,
@@ -4081,7 +4035,7 @@ def run_agent_session(
                 session_id=session_id, active_workspace=active_workspace, memprov=_memprov,
                 bus=getattr(kernel, "bus", None),
             )
-            client = _cp_state.client
+            client, model_name = _cp_state.client, _cp_state.active_model
             _native_session_ok = _cp_state.native_session_ok
             _fb_idx = _cp_state.fb_idx
             _mem_turn_idx = _cp_state.mem_turn_idx

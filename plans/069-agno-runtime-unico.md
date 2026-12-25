@@ -198,7 +198,15 @@ no AgentOS e a causa real do teste instável: uma thread de outro teste com o me
 
 A sprint 96 levou painel, `/v1` e canais ao turno comum (`run_agno_round`) e trocou o
 padrão deles. O caminho antigo perdia histórico, provider reserva e times por texto. A
-CLI tem o mesmo problema e troca de padrão na sprint 97.
+CLI tinha o mesmo problema e trocou de padrão na sprint 97.
+
+Comparação na CLI (deepseek-chat, mesma conversa de dois turnos com ferramenta): mesma
+resposta, 9 s no Agno e 10 s no nativo. Só o Agno registrou chamadas e custo no run.
+
+**Outros modelos** (criar função e teste, rodar `pytest`): concluíram claude-haiku-5.5,
+gemini-3.8-flash, gpt-4o-mini, qwen3-coder, minimax-m2.5, mistral-small-2603 e
+deepseek-chat. Com `tools.shell_enabled: false`, que é o padrão, os melhores avisam que
+não puderam rodar o teste e o `bauer run` termina em `objetivo_pendente`, como deve ser.
 
 **Decisão:** não contar repetição entre rodadas de um laço. Rodar o mesmo teste a cada
 rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
@@ -211,6 +219,15 @@ rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
 **Aceite:** o operador aprova com base em uso real em todos os canais.
 
 ### Fase 4 — Governança em hooks do Agno (L)
+
+**Herdado da fase 3**
+
+| Tarefa | Tipo | Aceite |
+|---|---|---|
+| llama-3.1-8b declarou "concluída" sem usar ferramenta nem criar arquivo, e o `bauer run` aceitou | bug | objetivo que pede mudança em disco não termina `completed` sem nenhuma ferramenta de escrita |
+| `bauer run` não avisa que o terminal está desligado | melhoria | o cabeçalho da execução mostra "terminal desligado" |
+| Mensagem real pelo Telegram e voz com microfone | cobertura | operador testa; o token do bot está recusado |
+| Uso da chamada em voo quando há cancelamento ou falha | limite do SDK | documentado no painel |
 
 - Criar `bauer/agno_runtime` com os hooks da tabela acima.
 - Portar os 6 gates reaproveitando a lógica de `core/kernel/gates/`.

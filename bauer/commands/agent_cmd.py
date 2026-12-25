@@ -713,6 +713,7 @@ def agent(
             route_client_fn=_route_client_fn,
             route_profiles_by_provider=_route_profiles_by_provider,
             decision_config=cfg,
+            config_path=str(config),
             local_only=bool(local),
             kernel=_kernel_inst,
             render_header=_render_cabecalho,

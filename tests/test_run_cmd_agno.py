@@ -163,6 +163,16 @@ def test_provider_inalcancavel_troca_depois_das_novas_tentativas(rodada):
     assert rodada(*recusada, _texto("ok"), fallbacks=RESERVA) == ("ok", [])
 
 
+def test_janela_estourada_comprime_e_tenta_o_mesmo_modelo(rodada, monkeypatch):
+    comprimidas = []
+    monkeypatch.setattr(rodada.ctx, "force_compress", lambda: comprimidas.append(1) or True)
+    rodada.ctx.add_user("oi")
+    estouro = ModelProviderError("maximum context length is 9000 tokens", status_code=400)
+    assert rodada(estouro, _texto("ok"), fallbacks=RESERVA) == ("ok", [])
+    assert comprimidas == [1]
+    assert {e["model"] for e in rodada.modelo.specs} == {"m1"}
+
+
 def test_erro_definitivo_nao_gasta_o_fallback_e_leva_o_status(rodada):
     rodada.ctx.add_user("oi")
     with pytest.raises(AgnoTurnError, match="falhou aqui") as exc:

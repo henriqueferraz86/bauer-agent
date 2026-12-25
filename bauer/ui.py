@@ -11,6 +11,8 @@ CSS do SPA. Ver plano 028 — três paletas divergentes foi o que motivou isso.
 
 from __future__ import annotations
 
+import re
+
 from rich.console import Group, RenderableType
 from rich.panel import Panel
 from rich.table import Table
@@ -350,6 +352,9 @@ def tool_line(
     return t
 
 
+_MARCACAO = re.compile(r"\[/?(?:dim|bold|green|red|yellow|cyan)\]")
+
+
 def tool_block(
     name: str,
     arg_summary: str = "",
@@ -374,6 +379,8 @@ def tool_block(
 
     from .ui_diff import parece_diff, render_diff, separar_diff
 
+    # `tool_line` não interpreta marcação: sem isto a tela mostra `[dim]…[/dim]`.
+    arg_summary = _MARCACAO.sub("", arg_summary)
     cabecalho = tool_line(name, arg_summary, status=status, elapsed_ms=elapsed_ms)
     if not result or not parece_diff(result):
         return cabecalho
