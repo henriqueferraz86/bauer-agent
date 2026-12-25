@@ -5,6 +5,11 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Sprint 88 — benchmark pelo Agno
+
+- `bauer benchmark run` executa pelo Agno. Os scores não são comparáveis com os
+  anteriores, medidos no motor nativo.
+
 ### Sprint 87 — paridade de providers no Agno
 
 - **Segurança:** no motor Agno, providers sem `host` na config (Groq, Mistral,

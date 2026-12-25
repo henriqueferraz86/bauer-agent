@@ -82,14 +82,13 @@ def benchmark_report_cmd(
 
 
 def _build_executor(state_dir: Path, config: Path, models: Path):
-    from ._runtime import _build_client, _load_or_die
-    from ..agent import run_one_turn
+    from ._runtime import _load_or_die
     from ..core.events import EventBus
     from ..core.runtime import RunManager, SessionManager
+    from ..core.runtime.agno_turn import run_agno_turn
     from ..tool_router import ToolRouter, reset_runtime_ids, set_runtime_ids
 
     cfg, _ = _load_or_die(config, models)
-    client = _build_client(cfg)
     bus = EventBus(root=state_dir)
     runs = RunManager(root=state_dir, event_bus=bus)
     sessions = SessionManager(root=state_dir)
@@ -99,7 +98,7 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
         run = runs.create_run(
             session_id=session.id,
             agent_id="benchmark",
-            runtime_adapter=str(getattr(getattr(cfg, "runtime", None), "default_adapter", "bauer_native")),
+            runtime_adapter="agno",
             input={"message": item.prompt, "benchmark_scenario": item.id},
             status="running",
         )
@@ -116,7 +115,10 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
             .montar())
         token = set_runtime_ids(session.id, run.id)
         try:
-            response, tool_log = run_one_turn(context, router, client, cfg.model.name)
+            response, tool_log = run_agno_turn(
+                cfg, router, context, run_id=run.id, session_id=session.id, agent_id="benchmark",
+                user_id="benchmark", runtime_root=state_dir, event_bus=bus,
+            )
             runs.complete_run(
                 run.id,
                 output={"response": response},
