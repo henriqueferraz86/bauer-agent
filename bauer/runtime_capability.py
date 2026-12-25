@@ -63,9 +63,9 @@ def modo_de_tool_calling(client: Any) -> str:
 def modo_do_motor_agno() -> str:
     """O modo que o motor Agno usa: sempre nativo, seja qual for o cliente.
 
-    O Agno entrega as tools pela API e só executa tool calls estruturados; não
-    existe bridge por prompt ali (``agno_models.reject_textual_tool_call``
-    recusa chamada escrita como texto). Perguntar ao cliente Bauer descreveria
+    O Agno entrega as tools pela API e não existe bridge
+    por prompt ali. Chamada que o modelo escreve no texto é recuperada como rede
+    de segurança (``agno_models.textual_tool_calls``) ou recusada. Perguntar ao cliente Bauer descreveria
     o laço nativo, que não é quem executa.
     """
     return NATIVO

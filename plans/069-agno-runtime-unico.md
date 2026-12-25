@@ -137,6 +137,8 @@ Depois, protótipos descartáveis, sem alterar produção. Cada um responde sim 
 **Resultado (2026-12-25):** concluída na sprint 87; tabela em
 `specs/sprint-87-agno-provider-parity/ARCHITECTURE.md`. Modelos que só escrevem a
 chamada de tool como texto (phi4-mini, qwen2.5-coder:3b) são recusados.
+Mudou na sprint 92: a chamada escrita como texto passou a ser recuperada quando é
+inteira e de uma tool disponível; só o resto continua recusado.
 
 ### Fase 2 — Levar os caminhos só nativos para o Agno (L)
 
@@ -145,7 +147,7 @@ Um PR por caminho, do menor para o maior risco: benchmarks e `tools/media.py` �
 Telegram. O Kernel ainda envolve tudo nesta fase.
 
 **Andamento:** benchmark migrado na sprint 88, `agent run-one` na 89 e
-`bauer run` na 90. `tools/media.py` não usa o laço
+`bauer run` na 90 e `orchestrator.py` na 92. `tools/media.py` não usa o laço
 nativo (só chamadas avulsas ao provider) e sai desta lista.
 
 A proteção contra repetição foi construída como `tool_hook` do Agno na sprint 91,
@@ -166,6 +168,8 @@ Deu errado e já foi corrigido:
 - Só com modelo real apareceu: depois de uma rodada com ferramentas e texto, o laço
   chamava o modelo sem mensagem nova e recebia resposta vazia. Vale para todos os laços.
 - Cada recusa comum de ferramenta imprimia um rastro inteiro de erro no terminal.
+- O deepseek-chat às vezes escreve a chamada de ferramenta como texto. O Agno a aceitava
+  como resposta, e o orquestrador concluiu "com sucesso" gravando o valor errado.
 - A resposta final vinha misturada com a narração entre ferramentas.
 - O reuso de resultados antigo podia responder "feito" por uma tool externa sem executá-la.
 
@@ -178,7 +182,8 @@ O que ficou em aberto está em "Herdado da fase 2", na fase 3.
 | Tarefa | Tipo | Aceite |
 |---|---|---|
 | Repetir os testes reais com outros modelos além do deepseek-chat | cobertura | todo modelo configurado conclui a mesma tarefa com tools |
-| deepseek-chat às vezes escreve a chamada como texto (`<｜tool▁sep｜>`), sem recusa nem recuperação | bug | a chamada é recusada ou recuperada, nunca entregue como resposta |
+| Benchmark `mini-api` conclui pelo Agno, mas espera os arquivos na raiz e o `app_factory` os cria em subpasta | bug | o cenário mede o projeto onde ele foi criado; comparar com a linha de base |
+| `bauer orchestrate run` sem terminal para confirmar sai com código 0 e erro vazio | bug | sai com erro e diz como confirmar |
 | `test_replay_same_update_id_does_not_readmit` falhou uma vez sob carga e passou isolado | teste instável | passa 20 vezes seguidas com a máquina ocupada |
 | Proteção contra repetição no líder de Team, não só nos membros | cobertura | líder que delega a mesma tarefa em ciclo é avisado e parado |
 | AgentOS: mostrar na resposta por que o turno parou, com teste de ponta a ponta | cobertura | o usuário lê o motivo, e não uma resposta vazia |

@@ -79,6 +79,7 @@ def _build_orchestrator_runtime(
         orch_cfg,
         planner_client=ollama_client,
         console=console,
+        bauer_config=cfg,
     )
 
 
@@ -282,6 +283,7 @@ def orchestrate_run(
         client, tool_router, model_router, orch_cfg,
         planner_client=ollama_client,
         console=console,
+        bauer_config=cfg,
     )
 
     # Carrega lista de agents para o planejador

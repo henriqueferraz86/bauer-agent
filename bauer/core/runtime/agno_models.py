@@ -15,6 +15,7 @@ import copy
 import json
 import re
 from typing import Any
+from uuid import uuid4
 
 from .adapters.base import RuntimeAdapterError
 
@@ -88,7 +89,58 @@ def observe_model(model: Any) -> Any:
 
     model.bauer_last_error = model.bauer_messages = None
     model.response_stream = response_stream
+    _recover_textual_calls(model)
     return model
+
+
+def _recover_textual_calls(model: Any) -> None:
+    """Chamada de tool escrita no texto vira chamada de verdade, como no motor nativo.
+
+    Acontece logo depois da resposta do provider e antes de o Agno decidir se há
+    tools a executar. A execução segue pelo mesmo ToolRouter e pelos mesmos hooks.
+    """
+    def fix(kwargs: dict[str, Any]) -> None:
+        message = kwargs.get("assistant_message")
+        if message is None or message.tool_calls:
+            return
+        available = {str((item.get("function") or {}).get("name"))
+                     for item in kwargs.get("tools") or [] if isinstance(item, dict)}
+        calls = textual_tool_calls(message.content, available)
+        if calls:
+            message.tool_calls, message.content = calls, None
+
+    def stream(original: Any) -> Any:
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            yield from original(*args, **kwargs)
+            fix(kwargs)
+        return wrapped
+
+    def astream(original: Any) -> Any:
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            async for item in original(*args, **kwargs):
+                yield item
+            fix(kwargs)
+        return wrapped
+
+    def call(original: Any) -> Any:
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            result = original(*args, **kwargs)
+            fix(kwargs)
+            return result
+        return wrapped
+
+    def acall(original: Any) -> Any:
+        async def wrapped(*args: Any, **kwargs: Any) -> Any:
+            result = await original(*args, **kwargs)
+            fix(kwargs)
+            return result
+        return wrapped
+
+    for name, wrap in (("process_response_stream", stream), ("aprocess_response_stream", astream),
+                       ("_process_model_response", call), ("_aprocess_model_response", acall)):
+        original = getattr(model, name, None)
+        if callable(original):
+            setattr(model, name, wrap(original))
 
 
 def build_agno_model(config: Any, provider: str, model_name: str) -> Any:
@@ -157,11 +209,55 @@ _NOME = {"name", "type", "function", "tool", "action", "id"}
 _ARGUMENTOS = {"arguments", "parameters", "args"}
 
 
+#: Marcador do deepseek que às vezes vaza para o texto da resposta.
+_DEEPSEEK_CALL = re.compile(r"<｜tool▁sep｜>\s*([\w.-]+)\s*(?:```)?\s*(?:json)?\s*")
+
+
+def textual_tool_calls(content: Any, available: set[str]) -> list[dict[str, Any]]:
+    """Chamadas escritas como texto, no formato estruturado; vazio se não houver.
+
+    Só vale quando a resposta inteira é a chamada, ou com o marcador do deepseek:
+    um JSON de exemplo no meio de uma explicação não pode ser executado.
+    """
+    if not isinstance(content, str):
+        return []
+    achadas: list[tuple[Any, Any]] = []
+    if "<｜tool▁sep｜>" in content:
+        for marca in _DEEPSEEK_CALL.finditer(content):
+            try:
+                achadas.append((marca.group(1), json.JSONDecoder().raw_decode(content, marca.end())[0]))
+            except ValueError:
+                return []
+    elif is_textual_tool_call(content):
+        dados = json.loads(_sem_cerca(content))
+        for item in dados if isinstance(dados, list) else [dados]:
+            alvo = item["function"] if isinstance(item.get("function"), dict) else item
+            nome = next((alvo[k] for k in ("name", "tool", "action", "function") if isinstance(alvo.get(k), str)), None)
+            args: Any = next((alvo[k] for k in ("arguments", "parameters", "args") if k in alvo), None)
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    return []
+            achadas.append((nome, args))
+    if not all(nome in available and isinstance(args, dict) for nome, args in achadas):
+        return []
+    return [{"id": f"text_call_{uuid4().hex[:12]}", "type": "function",
+             "function": {"name": nome, "arguments": json.dumps(args, ensure_ascii=False)}}
+            for nome, args in achadas]
+
+
+def _sem_cerca(texto: str) -> str:
+    return re.sub(r"^```(?:json)?\s*|\s*```$", "", texto.strip())
+
+
 def is_textual_tool_call(content: Any) -> bool:
     """True quando a resposta inteira é uma chamada de tool escrita como texto."""
     if not isinstance(content, str):
         return False
-    texto = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+    if "<｜tool▁sep｜>" in content:
+        return True
+    texto = _sem_cerca(content)
     if not texto.startswith(("{", "[")):
         return False
     try:

@@ -223,6 +223,7 @@ class AgnoRuntimeAdapter:
             "run_id": run_id,
             "runtime_adapter": self.name,
             "output": "".join(chunks) or str(last_event.get("output") or ""),
+            "final_text": str(last_event.get("final_text") or ""),
             "metadata": last_event.get("metadata", {}),
         }
         self._runs[run_id] = result
