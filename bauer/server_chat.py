@@ -339,6 +339,8 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                                         tool_calls_count=len(tool_log), llm_calls_count=cost.calls,
                                         usage_known=bool(cost.calls) and cost.usage_known)
             deps.run_manager.fail_run(run.id, str(exc))
+            if getattr(exc, "reason", "") == "kill_switch":
+                raise HTTPException(status_code=503, detail="Execução bloqueada: kill-switch ativo.") from exc
             raise HTTPException(status_code=500, detail="Erro interno — consulte os logs do servidor.") from exc
         finally:
             deps.metrics.tool_calls_total += len(tool_log)

@@ -25,7 +25,7 @@ import pytest
 from bauer.core.events.bus import EventBus
 from bauer.core.events.schema import EVENT_TYPES, Event
 from bauer.core.kernel import BauerKernel, KernelRequest
-from bauer.core.kernel.evaluator import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.runtime.run_manager import RunManager
 from bauer.core.runtime.state_store import JsonlStateStore
 

@@ -76,6 +76,10 @@ class RepetitionGuard:
                  arguments: dict[str, Any], run_context: Any = None) -> Any:
         args = dict(arguments or {})
         run_id = str(getattr(run_context, "run_id", "") or "")
+        # Sem isto, um run cancelado ainda executaria as ferramentas já pedidas.
+        from agno.run.cancel import raise_if_cancelled
+
+        raise_if_cancelled(run_id)
         with self._lock:
             state = self._state(run_id)
             answer = self._before(state, function_name, args)

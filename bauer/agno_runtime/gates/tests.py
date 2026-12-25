@@ -35,7 +35,7 @@ from typing import Any
 #: tools cujo uso significa "o workspace pode ter mudado". Espelha
 #: ``tool_dedup.MUTATING_TOOLS``, importado de lá para não divergir.
 def _tools_mutantes() -> frozenset[str]:
-    from ....tool_dedup import MUTATING_TOOLS
+    from ...tool_dedup import MUTATING_TOOLS
     return MUTATING_TOOLS
 
 
@@ -111,7 +111,7 @@ class TestsGate:
 
         verify = self._verify
         if verify is None:
-            from ....app_verify import verify_project as verify
+            from ...app_verify import verify_project as verify
 
         try:
             res = verify(self.workspace, install=False, only=["test"],

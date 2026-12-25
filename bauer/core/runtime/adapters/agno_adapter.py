@@ -442,10 +442,10 @@ class AgnoRuntimeAdapter:
             agno_run_id = None
             team_request = self._is_team_request(request)
             observed_member_messages: set[str] = set()
-            for event in _checkpointed_events(_in_agno_session(session_id, agent.run(
+            for event in self._vigiado(run_id, _checkpointed_events(_in_agno_session(session_id, agent.run(
                 prompt, stream=True, stream_events=True,
                 run_id=run_id, session_id=session_id, user_id=user_id,
-            ))):
+            )))):
                 sdk_events_seen += 1
                 agno_run_id = getattr(event, "run_id", agno_run_id)
                 agno_event = self._agno_event_name(event)
@@ -495,9 +495,12 @@ class AgnoRuntimeAdapter:
                     outcome = "cancelled" if agno_event.endswith("Cancelled") else "failed"
                     if outcome == "cancelled":
                         raise _agno_cancelled_exception()
+                    from ....agno_runtime.hooks import KILL_SWITCH
                     from ....privacy import redact_text
 
                     motivo = redact_text(getattr(event, "content", None) or "").strip()
+                    if motivo == KILL_SWITCH:
+                        raise ProviderRetryInterrupted("kill_switch")
                     raise RuntimeAdapterError(motivo or "Agno reported run failed.")
 
                 content = getattr(event, "content", None)
@@ -588,6 +591,13 @@ class AgnoRuntimeAdapter:
         }
         self._runs[run_id] = completed
         yield completed
+
+    def _vigiado(self, run_id: str, events: Iterator[Any]) -> Iterator[Any]:
+        """Cancelar o run em outro processo também interrompe este."""
+        from ....agno_runtime.cancellation import manager
+
+        with manager().vigia(run_id, self.runtime_policy_root):
+            yield from events
 
     def stop_run(self, run_id: str) -> dict[str, Any]:
         return {
@@ -976,6 +986,8 @@ class AgnoRuntimeAdapter:
 
         # stateless: o caller entrega o histórico inteiro a cada turno. Gravar
         # também na sessão do Agno repetiria a conversa toda a cada rodada.
+        from ....agno_runtime.hooks import post_hooks, pre_hooks
+
         stateless = bool(spec.get("stateless"))
         guard = RepetitionGuard(self.runtime_event_bus)
         return Agent(
@@ -987,7 +999,8 @@ class AgnoRuntimeAdapter:
             tools=tools,
             tool_call_limit=spec.get("tool_call_limit"),
             tool_hooks=[guard] if tools else None,
-            post_hooks=[guard.explain_stop, reject_textual_tool_call] if tools else None,
+            pre_hooks=pre_hooks(self.runtime_policy_root) or None,
+            post_hooks=post_hooks(guard.explain_stop, reject_textual_tool_call) if tools else None,
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),
             instructions=instructions or None,
@@ -1013,6 +1026,8 @@ class AgnoRuntimeAdapter:
         from ..agno_models import observe_model
         from ..agno_repetition import RepetitionGuard
 
+        from ....agno_runtime.hooks import post_hooks, pre_hooks
+
         team_model = observe_model(self._build_model(supervisor), lambda: self._report_failed_call(supervisor),
                                    lambda metrics: self._report_call(metrics, supervisor))
         guard = RepetitionGuard(self.runtime_event_bus)
@@ -1024,7 +1039,8 @@ class AgnoRuntimeAdapter:
             members=members,
             model=team_model,
             tool_hooks=[guard],
-            post_hooks=[guard.explain_stop],
+            pre_hooks=pre_hooks(self.runtime_policy_root) or None,
+            post_hooks=post_hooks(guard.explain_stop),
             db=self._build_db(),
             user_id=str(spec.get("user_id") or "local-user"),
             session_id=str(spec.get("session_id") or f"session-{uuid4()}"),

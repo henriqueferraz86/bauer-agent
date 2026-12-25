@@ -14,9 +14,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
 
-from bauer.core.kernel.gates.tests import TestsGate, houve_mudanca
+from bauer.agno_runtime.gates.tests import TestsGate, houve_mudanca
 
 
 class _Res:
@@ -128,7 +127,7 @@ def test_fora_de_repo_usa_tools_mutantes(tmp_path):
 def test_lista_de_mutantes_vem_do_tool_dedup(tmp_path):
     """Duas listas divergindo seria um bug silencioso — o gate deixaria passar
     mudança feita por uma tool que o dedup já sabe ser mutante."""
-    from bauer.core.kernel.gates.tests import _tools_mutantes
+    from bauer.agno_runtime.gates.tests import _tools_mutantes
     from bauer.tool_dedup import MUTATING_TOOLS
 
     assert _tools_mutantes() is MUTATING_TOOLS
@@ -268,7 +267,7 @@ def test_reprovacao_vira_replan_feedback(tmp_path):
     testes passaram'."""
     from bauer.core.events.bus import EventBus
     from bauer.core.kernel import BauerKernel, KernelRequest
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
     from bauer.core.runtime.run_manager import RunManager
     from bauer.core.runtime.state_store import JsonlStateStore
 
@@ -277,7 +276,7 @@ def test_reprovacao_vira_replan_feedback(tmp_path):
     tentativas = []
 
     # baseline vazio gravado: a falha abaixo e NOVA, entao reprova de verdade
-    from bauer.core.kernel.gates.baseline import gravar_baseline
+    from bauer.agno_runtime.gates.baseline import gravar_baseline
     gravar_baseline(repo, falhas=set(), total=0)
 
     def _verify(*a, **k):

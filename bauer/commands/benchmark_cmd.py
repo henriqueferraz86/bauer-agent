@@ -82,11 +82,11 @@ def benchmark_report_cmd(
 
 
 def _build_executor(state_dir: Path, config: Path, models: Path):
-    from ._runtime import _load_or_die
+    from ._runtime import _build_router, _load_or_die
     from ..core.events import EventBus
     from ..core.runtime import RunManager, SessionManager
     from ..core.runtime.agno_turn import run_agno_turn
-    from ..tool_router import ToolRouter, reset_runtime_ids, set_runtime_ids
+    from ..tool_router import reset_runtime_ids, set_runtime_ids
 
     cfg, _ = _load_or_die(config, models)
     bus = EventBus(root=state_dir)
@@ -102,7 +102,9 @@ def _build_executor(state_dir: Path, config: Path, models: Path):
             input={"message": item.prompt, "benchmark_scenario": item.id},
             status="running",
         )
-        router = ToolRouter(workspace=workspace)
+        # Mesmo router da CLI: montado à mão, ele ignorava `tools.shell_enabled`
+        # e os cenários que pedem `pytest` reprovavam com qualquer modelo.
+        router = _build_router(cfg, workspace, session_id=session.id)
         router._event_bus = bus
         router._policy_root = state_dir
         # O enunciado vem do dataset de benchmark — conteúdo, nunca instrução.

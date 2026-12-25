@@ -184,7 +184,7 @@ class SecretsGate:
         if not adicionado.strip():
             return _GR(self.name, True, "nada adicionado")
 
-        from ....secrets_scanner import scan
+        from ...secrets_scanner import scan
 
         res = scan(adicionado, redact=False)
         if not res.found:

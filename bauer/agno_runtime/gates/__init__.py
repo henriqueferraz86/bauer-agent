@@ -1,7 +1,7 @@
 """Gates do Evaluator — as checagens que decidem se um run pode concluir.
 
 Vivem aqui, e NÃO num `core/validation/` próprio, de propósito: o mecanismo de
-gate já existe (``core/kernel/evaluator.Evaluator``, com lista plugável e laço
+gate já existe (``agno_runtime/evaluator.Evaluator``, com lista plugável e laço
 ``evaluating → planning`` limitado por ``max_replans``, ligado no Kernel desde o
 Sprint 5). Um segundo pipeline de validação em paralelo seria exatamente a
 fragmentação que o Kernel existe para eliminar.

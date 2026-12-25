@@ -17,7 +17,7 @@ import pytest
 
 from bauer.core.events.bus import EventBus
 from bauer.core.kernel import BauerKernel
-from bauer.core.kernel.evaluator import Evaluator, GateResult
+from bauer.agno_runtime.evaluator import Evaluator, GateResult
 from bauer.core.policy.approvals import ApprovalManager
 from bauer.core.runtime.agno_workflows import (
     GovernedWorkflow,

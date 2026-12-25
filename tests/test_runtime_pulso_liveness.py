@@ -194,10 +194,10 @@ def test_kernel_mantem_o_pulso_durante_os_gates(kit):
 
         def check(self, *, request, result):
             threading.Event().wait(0.25)
-            from bauer.core.kernel.evaluator import GateResult
+            from bauer.agno_runtime.evaluator import GateResult
             return GateResult(self.name, True)
 
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     k = BauerKernel(runs=runs, bus=bus, heartbeat_interval_s=0.05,
                     evaluator=Evaluator([_GateLento()], max_replans=0))

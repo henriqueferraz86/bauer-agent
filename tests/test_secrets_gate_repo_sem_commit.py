@@ -13,9 +13,9 @@ import subprocess
 
 import pytest
 
-from bauer.core.kernel.evaluator import Evaluator
-from bauer.core.kernel.gates import SecretsGate
-from bauer.core.kernel.gates import secrets as secrets_mod
+from bauer.agno_runtime.evaluator import Evaluator
+from bauer.agno_runtime.gates import SecretsGate
+from bauer.agno_runtime.gates import secrets as secrets_mod
 
 CHAVE = "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0u1V2w3X4"
 

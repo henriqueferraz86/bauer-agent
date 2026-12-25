@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from bauer.core.kernel.gates.scope import ScopeGate, arquivos_alterados
+from bauer.agno_runtime.gates.scope import ScopeGate, arquivos_alterados
 from bauer.core.task import TaskContract
 
 

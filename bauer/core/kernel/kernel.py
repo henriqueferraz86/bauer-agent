@@ -18,11 +18,17 @@ explícita. Caminhos legados continuam disponíveis quando o Kernel é desligado
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 from uuid import uuid4
 
+from ...agno_runtime.governance import (
+    _assinatura,
+    _exige_aprovacao,
+    _persistable,
+    evaluator_from_config,
+    select_decision,
+)
 from .schemas import KernelRequest, KernelRun
 from .states import KERNEL_ONLY_STATES, KernelStateError, ensure_transition
 
@@ -33,20 +39,6 @@ _NO_EXECUTION = object()
 #: chave reservada em ``run.input`` com o contexto de governança da admissão
 #: (operation + metadata). Nunca é repassada ao executor.
 _GOVERNANCA = "_kernel_governance"
-
-
-def _persistable(data: dict[str, Any]) -> dict[str, Any]:
-    """Cópia JSON-serializável do payload — objetos vivos (client, callables)
-    viram marcador. O payload ORIGINAL segue intacto para o adapter; só o que
-    vai para o state store é saneado."""
-    out: dict[str, Any] = {}
-    for key, value in data.items():
-        try:
-            json.dumps(value)
-            out[key] = value
-        except (TypeError, ValueError):
-            out[key] = f"<non-serializable: {type(value).__name__}>"
-    return out
 
 
 class BauerKernel:
@@ -120,7 +112,7 @@ class BauerKernel:
         ``execute`` e ``stream`` (mesmo preflight, um só lugar p/ divergir)."""
         session_id = request.session_id or f"session-{uuid4()}"
         adapter = None
-        decision = self._select_decision(request)
+        decision = select_decision(request, self.config, self.runs)
         # A rota selecionada preenche apenas o que o caller não informou.
         # Uma escolha explícita do request continua tendo precedência.
         adapter_name = request.runtime_adapter or str((decision or {}).get("runtime") or "")
@@ -167,56 +159,6 @@ class BauerKernel:
         if decision:
             payload["decision"] = decision
         return run, session_id, ["created"], adapter, payload
-
-    def _select_decision(self, request: KernelRequest) -> dict[str, Any] | None:
-        """Seleciona uma rota estruturada durante o planejamento do Kernel.
-
-        O Jev é consultado somente quando explicitamente habilitado. Toda
-        decisão vira metadado auditável; policy, approval, budget e gates
-        continuam sendo as autoridades para permitir ou executar efeitos.
-        """
-        if request.decision:
-            return dict(request.decision)
-        if request.metadata.get("decision"):
-            return dict(request.metadata["decision"])
-        config = self.config
-        decision_cfg = getattr(config, "decision", None)
-        if not bool(getattr(decision_cfg, "jev_enabled", False)):
-            return None
-        message = request.task or str(
-            request.input.get("message") or request.input.get("task") or ""
-        ).strip()
-        if not message:
-            return None
-        try:
-            from ...decision_router import decide_with_fallback
-            from ...routing_runtime import decision_catalog, route_event_data
-            from ...model_router import profiles_from_config
-            from ...decision_memory import DecisionMemory
-
-            profiles = profiles_from_config(config)
-            workspace = request.metadata.get("workspace") or request.input.get("workspace")
-            teams, agents, tools = decision_catalog(workspace)
-            root = getattr(getattr(self.runs, "store", None), "root", None)
-            memory = DecisionMemory(db_path=(root / "decisions.db") if root else ":memory:")
-            selected = decide_with_fallback(
-                message,
-                profiles,
-                config,
-                teams=teams,
-                agents=agents,
-                available_tools=tools,
-                decision_memory=memory,
-                session_id=request.session_id or None,
-            )
-            return route_event_data(selected)
-        except Exception as exc:  # noqa: BLE001 — decisão é fallback do planejamento
-            try:
-                from ...logging_config import log_suppressed
-                log_suppressed("kernel.select_decision", exc)
-            except Exception as log_exc:
-                _ = log_exc
-            return None
 
     def _preflight(self, request: KernelRequest, run: Any, session_id: str,
                    trajectory: list[str]):
@@ -1283,93 +1225,6 @@ def require_kernel(cfg: Any, build_fn: Any, *, label: str) -> "BauerKernel | Non
             f"{type(exc).__name__}: {exc}. Corrija a config ou desligue "
             f"kernel.enabled — rodar ingovernado em silêncio não é opção."
         ) from exc
-
-
-def evaluator_from_config(cfg: Any, *, workspace: "str | None" = None):
-    """Evaluator montado a partir do config; None quando desligado.
-
-    Aceita o config inteiro ou só a seção. ``workspace`` habilita os gates que
-    precisam olhar o projeto — hoje o de testes (S11), que sem ele não teria
-    onde rodar.
-    """
-    ksec = getattr(cfg, "kernel", cfg)
-    if not bool(getattr(ksec, "evaluator_enabled", False)):
-        return None
-    from .evaluator import DEFAULT_GATES, Evaluator
-
-    gates = list(DEFAULT_GATES)
-    if workspace:
-        from ..task import TaskContract
-        contrato = TaskContract.descobrir(workspace)
-        # ScopeGate entra sozinho quando HÁ contrato com escopo: quem escreveu o
-        # perímetro quer que ele valha, sem precisar ligar uma segunda flag.
-        if contrato is not None and contrato.tem_escopo:
-            from .gates import ScopeGate
-            gates.append(ScopeGate(workspace, contrato))
-        if contrato is not None:
-            # Os dois que só fazem sentido com contrato — e por isso não
-            # precisam de flag: escrever um contrato de tarefa JÁ é o opt-in.
-            # O contrato é passado como SNAPSHOT (lido aqui, antes do run):
-            # reler do disco depois deixaria o agente reescrever o próprio
-            # critério de aprovação.
-            from .gates import AcceptanceGate, DiffGate
-            gates.append(DiffGate(workspace, contrato))
-            gates.append(AcceptanceGate(
-                contrato, workspace,
-                timeout_s=int(contrato.validation.timeout_seconds or 600)))
-        # SecretsGate vale SEMPRE que há workspace: segredo no diff não depende
-        # de a tarefa ter contrato, e é o único gate cujo custo de falso-negativo
-        # (credencial commitada) não tem desfazer.
-        from .gates import SecretsGate
-        gates.append(SecretsGate(workspace))
-        if bool(getattr(ksec, "tests_gate", False)):
-            from .gates import TestsGate
-            # o contrato manda no teto de tempo — é ele que conhece a tarefa;
-            # o config é o default de quem não declarou contrato
-            timeout = int(getattr(ksec, "tests_gate_timeout_s", 600) or 600)
-            if contrato is not None:
-                timeout = int(contrato.validation.timeout_seconds or timeout)
-            gates.append(TestsGate(
-                workspace, timeout_s=timeout,
-                modo=str(getattr(ksec, "tests_gate_mode", "regressao") or "regressao"),
-            ))
-    return Evaluator(gates, max_replans=int(getattr(ksec, "max_replans", 1) or 0))
-
-
-#: Níveis de risco que, sozinhos, param a tarefa para um humano decidir.
-#: `high` e `critical` só; `medium` é o DEFAULT do contrato e parar em tudo que
-#: não declarou risco transformaria o Kernel num pedido de confirmação por run.
-_RISCO_QUE_PEDE_HUMANO = {"high", "critical"}
-
-
-def _exige_aprovacao(contrato: Any) -> str:
-    """Motivo da parada, ou "" para seguir. Duas portas independentes.
-
-    `requires_approval: true` é a explícita — quem escreveu quer que pare.
-    `risk_level: high|critical` é a implícita: declarar risco alto e não parar
-    faria o campo ser decoração, que é exatamente o que ele era antes disto.
-    """
-    if contrato is None:
-        return ""
-    if bool(getattr(contrato, "requires_approval", False)):
-        return "o contrato da tarefa exige aprovação humana (requires_approval)"
-    risco = str(getattr(contrato, "risk_level", "") or "").lower()
-    if risco in _RISCO_QUE_PEDE_HUMANO:
-        return f"o contrato declara risk_level '{risco}'"
-    return ""
-
-
-def _assinatura(result: dict[str, Any]) -> str:
-    """Digest da saída de uma passada — a base do sinal "replan não mudou nada".
-
-    Só o texto e a contagem de tools: custo e duração variam entre execuções
-    idênticas, e incluí-los faria toda passada parecer diferente, que é
-    exatamente o oposto do que o sinal precisa detectar.
-    """
-    import hashlib
-
-    bruto = f"{result.get('output') or ''}\0{result.get('tool_calls_count') or 0}"
-    return hashlib.sha256(bruto.encode("utf-8", "replace")).hexdigest()
 
 
 def build_kernel(cfg: Any | None = None, *, root: str = "memory/runtime",

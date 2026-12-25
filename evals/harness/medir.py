@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -166,7 +164,7 @@ def cap_validacao() -> Capacidade:
 
     # `regression` não é gate próprio: é o MODO do de testes (ratchet de
     # baseline). Conta pelo módulo, que é onde a lógica mora.
-    if (BAUER / "core" / "kernel" / "gates" / "baseline.py").exists():
+    if (BAUER / "agno_runtime" / "gates" / "baseline.py").exists():
         montados.add("regression")
 
     tem = [n for n in esperados if n in montados]

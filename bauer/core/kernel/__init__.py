@@ -42,7 +42,7 @@ def __getattr__(name: str):
 
         return getattr(_entry, name)
     if name in {"CallableGate", "Evaluator", "GateResult", "Verdict"}:
-        from .evaluator import CallableGate, Evaluator, GateResult, Verdict
+        from ...agno_runtime.evaluator import CallableGate, Evaluator, GateResult, Verdict
 
         return {"CallableGate": CallableGate, "Evaluator": Evaluator,
                 "GateResult": GateResult, "Verdict": Verdict}[name]

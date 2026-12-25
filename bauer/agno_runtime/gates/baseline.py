@@ -66,7 +66,7 @@ def gravar_baseline(workspace: "str | Path", *, falhas: set[str], total: int) ->
             encoding="utf-8",
         )
     except OSError as exc:  # noqa: BLE001 — baseline é otimização, não requisito
-        from ....logging_config import log_suppressed
+        from ...logging_config import log_suppressed
         log_suppressed("gate.baseline.gravar", exc)
 
 

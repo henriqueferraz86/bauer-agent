@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bauer import app_verify
 from bauer.channel_governance import TurnMetrics, tools_usadas
-from bauer.core.kernel.gates.tests import houve_mudanca
+from bauer.agno_runtime.gates.tests import houve_mudanca
 from bauer.serve_loop import LOOP_CONFIRM_NUDGE, loop_verdict, run_loop_rounds, strip_verdict
 
 

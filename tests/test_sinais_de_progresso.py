@@ -237,7 +237,7 @@ class _SempreReprova:
     name = "aceite"
 
     def check(self, *, request, result):
-        from bauer.core.kernel.evaluator import GateResult
+        from bauer.agno_runtime.evaluator import GateResult
 
         return GateResult(self.name, False, "não atende")
 
@@ -245,7 +245,7 @@ class _SempreReprova:
 def test_replan_que_devolve_a_mesma_saida_para(tmp_path):
     """O executor recebeu o feedback do gate e devolveu byte a byte a mesma
     coisa. Insistir gasta outro orçamento inteiro para chegar ao mesmo lugar."""
-    from bauer.core.kernel.evaluator import Evaluator
+    from bauer.agno_runtime.evaluator import Evaluator
 
     chamadas = {"n": 0}
 
@@ -267,7 +267,7 @@ def test_replan_que_devolve_a_mesma_saida_para(tmp_path):
 def test_replan_que_muda_algo_continua_tentando(tmp_path):
     """O sinal não pode cortar o replan que está de fato corrigindo o rumo —
     seria trocar um desperdício por uma tarefa abandonada no meio."""
-    from bauer.core.kernel.evaluator import Evaluator, GateResult
+    from bauer.agno_runtime.evaluator import Evaluator, GateResult
 
     n = {"i": 0}
 

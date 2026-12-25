@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from bauer.core.kernel.evaluator import Evaluator, NoTracebackGate
+from bauer.agno_runtime.evaluator import Evaluator, NoTracebackGate
 
 
 def _passa(output: str) -> bool:

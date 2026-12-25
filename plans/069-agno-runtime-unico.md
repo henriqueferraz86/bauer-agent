@@ -224,8 +224,9 @@ rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
 
 | Tarefa | Tipo | Aceite |
 |---|---|---|
-| llama-3.1-8b declarou "concluída" sem usar ferramenta nem criar arquivo, e o `bauer run` aceitou | bug | objetivo que pede mudança em disco não termina `completed` sem nenhuma ferramenta de escrita |
-| `bauer run` não avisa que o terminal está desligado | melhoria | o cabeçalho da execução mostra "terminal desligado" |
+| llama-3.1-8b declarou "concluída" sem usar ferramenta nem criar arquivo, e o `bauer run` aceitou | bug | **parcial (98):** o modelo é avisado de que nada foi feito. Ele ainda se declara pronto depois de ferramentas que falharam; só um gate de testes ou contrato de tarefa pega isso |
+| `bauer run` não avisa que o terminal está desligado | melhoria | **feito (98)** |
+| `mini-api` do benchmark reprovava com qualquer modelo | bug | **feito (98):** o benchmark montava o router sem terminal; passou com claude-haiku-5.5 |
 | Mensagem real pelo Telegram e voz com microfone | cobertura | operador testa; o token do bot está recusado |
 | Uso da chamada em voo quando há cancelamento ou falha | limite do SDK | documentado no painel |
 
@@ -238,7 +239,30 @@ rodada é uso normal, e o laço já tem limite de rodadas, tempo e custo.
 **Aceite:** kill-switch, policy negada, aprovação, orçamento estourado e gate
 reprovado têm o mesmo resultado com e sem o Kernel.
 
+**Resultado (2026-12-25):** sprint 98. Dezessete cenários rodam contra o Kernel e contra
+`agno_runtime.Governance` e terminam iguais (status, erro, custo, orçamento, aprovações, eventos).
+Dois desvios do desenho:
+
+- **Gates ficam na camada de entrada, não em `post_hooks`.** Um run pode ter várias
+  chamadas a `Agent.run`; reprovar uma rodada intermediária impediria o agente de corrigir.
+- **Policy e orçamento ficam na admissão.** Em `pre_hooks` eles reservariam orçamento e
+  pediriam aprovação a cada rodada. O `pre_hook` cuida do kill-switch.
+
+Não foram portados, por não terem uso fora do próprio Kernel: pausa, troca de executor
+(o fallback de modelo é do `run_agno_round`), circuit breaker por executor e estados
+intermediários. O `test_arquitetura_custodia_kernel.py` sai junto com o Kernel, na fase 7.
+
 ### Fase 5 — Tirar o Kernel dos chamadores (L)
+
+**Herdado da fase 4**
+
+| Tarefa | Tipo | Aceite |
+|---|---|---|
+| O Kernel executa um run cancelado durante a checagem de policy | bug | some com a troca; teste já existe na `Governance` |
+| AgentOS não passa o estado do Bauer ao adaptador, então o kill-switch não o alcança | lacuna | kill-switch ligado impede run pelo AgentOS |
+| `bauer benchmark` não tem limite de tempo nem de custo | melhoria | o cenário respeita os limites de `loop:` |
+| Painel usa os estados `planning`/`evaluating`? | verificação | telas conferidas sem os estados intermediários |
+| Mensagem real pelo Telegram e voz com microfone | cobertura | operador testa; o token do bot está recusado |
 
 Um PR por grupo, cada um reversível: comandos CLI → scheduler e consolidação de
 memória → workflows e teams → web e OpenAI-compat → canais e Telegram →
