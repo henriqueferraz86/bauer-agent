@@ -7,10 +7,11 @@ Alternativas explícitas via STT_PROVIDER:
   ``groq`` — Groq Whisper (``whisper-large-v3-turbo``)
   ``deepgram`` — Deepgram Nova (``nova-3``)
   ``openai`` — OpenAI Whisper (``whisper-1``)
+  ``inworld`` — Inworld STT (``inworld/inworld-stt-1``)
   ``local`` — faster-whisper (``large-v3-turbo``), offline
 
 Selecione explicitamente com a env ``STT_PROVIDER`` = openrouter | auto | local |
-groq | deepgram | openai. Sem a variável, o padrão é ``openrouter``. O idioma padrão é
+groq | deepgram | openai | inworld. Sem a variável, o padrão é ``openrouter``. O idioma padrão é
 português (``STT_LANGUAGE=pt``); deixe vazio para detecção automática.
 Para rodar o modelo open-source 100% offline::
 
@@ -39,6 +40,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from . import inworld_voice
 from .http_shared import shared_ssl_context
 
 logger = logging.getLogger("bauer.transcription")
@@ -113,6 +115,8 @@ def stt_unavailable_message() -> str:
         return "DEEPGRAM_API_KEY não configurada. Configure a chave ou use STT_PROVIDER=local."
     if pref == "openai":
         return "OPENAI_API_KEY não configurada. Configure a chave ou use STT_PROVIDER=local."
+    if pref == "inworld":
+        return "INWORLD_API_KEY não configurada. Configure a chave ou use STT_PROVIDER=local."
     if pref in ("local", "faster-whisper", "faster_whisper"):
         return (
             "faster-whisper não instalado. Rode `uv sync --extra voice` "
@@ -403,6 +407,8 @@ def available_stt_provider() -> str | None:
         return "deepgram" if os.environ.get("DEEPGRAM_API_KEY", "").strip() else None
     if pref == "openai":
         return "openai" if os.environ.get("OPENAI_API_KEY", "").strip() else None
+    if pref == "inworld":
+        return "inworld" if inworld_voice.api_key() else None
     # auto: OpenRouter, outros clouds e local como fallback
     if os.environ.get("OPENROUTER_API_KEY", "").strip():
         return "openrouter"
@@ -470,6 +476,9 @@ def transcribe_audio(file_path: str | Path, model: str | None = None) -> dict[st
         _add_deepgram()
     elif pref == "openai":
         _add_openai()
+    elif pref == "inworld":
+        if inworld_voice.api_key():
+            attempts.append(("inworld", None, None, model or ""))
     else:  # auto: OpenRouter, outros clouds e local como fallback
         _add_openrouter()
         _add_groq()
@@ -500,6 +509,8 @@ def transcribe_audio(file_path: str | Path, model: str | None = None) -> dict[st
                 result = _post_openrouter_whisper(key, mdl, path, language)
             elif provider == "deepgram":
                 result = _post_deepgram(key, mdl, path, language)
+            elif provider == "inworld":
+                result = inworld_voice.transcribe(path, mdl, language)
             elif provider == "local":
                 result = _transcribe_local(path, mdl, language)
             else:

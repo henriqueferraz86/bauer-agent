@@ -5,9 +5,10 @@ Providers (ordem padrão em TTS_PROVIDER=auto):
      fala nativamente em pt/en/es/... Pesos (~1.9GB) baixam do Hugging Face
      na primeira execução.
   2. OpenAI tts-1 (cloud, OPENAI_API_KEY)
+  Só por escolha explícita: Inworld (cloud, INWORLD_API_KEY) — ver inworld_voice.py
 
 Selecione explicitamente com ``TTS_PROVIDER`` ou ``BAUER_TTS_PROVIDER`` =
-auto | local | openai | google | kokoro.
+auto | local | openai | google | kokoro | inworld.
 Para voz 100% offline::
 
     pip install coqui-tts               # ou: uv sync --extra voice-tts
@@ -47,6 +48,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from . import inworld_voice
 from .http_shared import shared_ssl_context
 from .voice_text import strip_emoji_for_speech
 
@@ -495,6 +497,8 @@ def available_tts_provider() -> str | None:
         return "openai" if os.environ.get("OPENAI_API_KEY", "").strip() else None
     if pref in ("google", "google-standard", "google_cloud", "google-cloud"):
         return "google" if _google_tts_api_key() else None
+    if pref == "inworld":
+        return "inworld" if inworld_voice.api_key() else None
     # auto: local primeiro (offline, sem key), cloud como fallback
     if _coqui_tts_available():
         return "local"
@@ -547,6 +551,9 @@ def synthesize_speech(
     elif pref in ("google", "google-standard", "google_cloud", "google-cloud"):
         if _google_tts_api_key():
             attempts.append("google")
+    elif pref == "inworld":
+        if inworld_voice.api_key():
+            attempts.append("inworld")
     else:  # auto: local primeiro (sem key), cloud como fallback
         if _coqui_tts_available():
             attempts.append("local")
@@ -576,7 +583,7 @@ def synthesize_speech(
         return {
             "success": False,
             "path": "",
-            "error": (
+            "error": "INWORLD_API_KEY não configurada." if pref == "inworld" else (
                 "Nenhum provider TTS disponível. Opções: (1) local offline — "
                 "`pip install coqui-tts` (ou `uv sync --extra voice-tts`), ou "
                 "(2) OPENAI_API_KEY, ou (3) GOOGLE_TTS_API_KEY."
@@ -594,6 +601,8 @@ def synthesize_speech(
                 synthesize_kokoro_speech(text, dest)
             elif provider == "google":
                 _post_google_tts(text, dest)
+            elif provider == "inworld":
+                inworld_voice.synthesize(text, dest)
             else:
                 _post_openai_tts(text, dest)
             logger.info(
