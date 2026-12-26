@@ -722,7 +722,8 @@ def _effective_tool_allowlist(cfg) -> "list[str] | None":
     return None
 
 
-def _build_router(cfg, workspace: Path, llm_client=None, session_id: str = "") -> ToolRouter:
+def _build_router(cfg, workspace: Path, llm_client=None, session_id: str = "",
+                  event_bus=None) -> ToolRouter:
     """Cria ToolRouter com shell_runner, web e llm_client a partir da config.
 
     Se llm_client não for passado, constrói um a partir da config (best-effort).
@@ -764,6 +765,7 @@ def _build_router(cfg, workspace: Path, llm_client=None, session_id: str = "") -
     postiz_api_url = cfg.postiz.api_url if cfg is not None else ""
     return ToolRouter(
         workspace,
+        event_bus=event_bus,
         shell_runner=shell_runner,
         web_enabled=web_enabled,
         web_config=web_config,

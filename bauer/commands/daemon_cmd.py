@@ -7,7 +7,7 @@ from pathlib import Path
 from rich.table import Table
 import typer
 
-from ._common import console
+from ._common import _PROJECT_WORKSPACE, console
 
 daemon_app = typer.Typer(help="BauerDaemon — pool de workers autonomos que processam tasks do kanban")
 
@@ -24,6 +24,22 @@ def _daemon_state_dir() -> "Path":
     home = _os.environ.get("BAUER_HOME")
     base = Path(home).expanduser() if home else Path.home() / ".bauer"
     return base / "daemon"
+
+
+def _daemon_paths(workspace: Path, config: Path, models: Path) -> "tuple[Path, Path, Path]":
+    """Caminhos absolutos (o daemon roda em outro cwd), validados na hora."""
+    ws, cfg, mod = (Path(p).expanduser().resolve() for p in (workspace, config, models))
+    for rotulo, caminho, ok in (("workspace", ws, ws.is_dir()), ("config", cfg, cfg.is_file())):
+        if not ok:
+            console.print(f"[red]{rotulo} não encontrado:[/red] {caminho}")
+            raise typer.Exit(code=1)
+    return ws, cfg, mod
+
+
+def _check_headless_mode(mode: str) -> None:
+    if mode not in ("threshold", "yolo", "deny_all"):
+        console.print(f"[red]--headless-mode inválido:[/red] {mode}. Use threshold, yolo ou deny_all.")
+        raise typer.Exit(code=1)
 
 
 def _daemon_log_path() -> "Path":
@@ -64,14 +80,17 @@ def _daemon_pid_alive(pid: int) -> bool:
 
 @daemon_app.command("start")
 def daemon_start_cmd(
-    board: str = typer.Option("default", "--board", "-b", help="Kanban board slug"),
+    workspace: Path = typer.Option(_PROJECT_WORKSPACE, "--workspace", help="Workspace cujo quadro sera atendido"),
+    config: Path = typer.Option(Path("config.yaml"), "--config"),
+    models: Path = typer.Option(Path("models.yaml"), "--models"),
+    board: str = typer.Option("", "--board", "-b", help="Board SQLite especifico (padrao: o quadro do workspace)"),
     workers: int = typer.Option(2, "--workers", "-w", help="Numero de workers paralelos"),
     budget_usd: float = typer.Option(5.0, "--budget-usd", help="Limite de custo USD por sessao"),
     budget_hours: float = typer.Option(1.0, "--budget-hours", help="Limite de tempo em horas"),
     max_llm_calls: int = typer.Option(200, "--max-llm-calls"),
     max_tool_calls: int = typer.Option(500, "--max-tool-calls"),
     poll_interval: float = typer.Option(5.0, "--poll-interval", help="Segundos de sleep quando sem task"),
-    profile: str = typer.Option("low", "--profile", help="Perfil do modelo: low/medium/high"),
+    profile: str = typer.Option("low", "--profile", help="Sem efeito: o modelo vem do config"),
     headless_mode: str = typer.Option(
         "threshold", "--headless-mode",
         help="Modo de aprovacao: threshold | yolo | deny_all",
@@ -79,12 +98,18 @@ def daemon_start_cmd(
     detach: bool = typer.Option(True, "--detach/--foreground", help="Roda em background (detach) ou prende o terminal"),
     log_level: str = typer.Option("INFO", "--log-level", help="DEBUG | INFO | WARNING | ERROR"),
 ):
-    """Inicia o BauerDaemon — pool de workers que executam tasks do kanban autonomamente."""
+    """Inicia o BauerDaemon — executa sozinho as tasks marcadas como prontas.
+
+    Cada task roda em um `bauer run` proprio, com a sua fatia do orcamento.
+    Metas do autopilot e nos de orquestracao ficam com os proprios despachantes.
+    """
     import subprocess as _sp
     import sys as _sys
     import logging as _logging
 
     state_dir = _daemon_state_dir()
+    _check_headless_mode(headless_mode)
+    workspace, config, models = _daemon_paths(workspace, config, models)
 
     if detach:
         # Check for existing alive daemon
@@ -102,6 +127,9 @@ def daemon_start_cmd(
 
         cmd = [
             _sys.executable, "-m", "bauer.cli", "daemon", "_run",
+            "--workspace", str(workspace),
+            "--config", str(config),
+            "--models", str(models),
             "--board", board,
             "--workers", str(workers),
             "--budget-usd", str(budget_usd),
@@ -136,7 +164,7 @@ def daemon_start_cmd(
 
         console.print(
             f"[green]BauerDaemon iniciado em background[/green] pid={proc.pid} "
-            f"board={board} workers={workers} budget=${budget_usd:.2f}"
+            f"board={board or workspace.name} workers={workers} budget=${budget_usd:.2f}"
         )
         console.print(f"[dim]Log: {log_path}[/dim]")
         console.print("[dim]Use [bold]bauer daemon status[/bold] e [bold]bauer daemon logs[/bold] para monitorar.[/dim]")
@@ -152,6 +180,9 @@ def daemon_start_cmd(
     from ..daemon import BauerDaemon, DaemonConfig
 
     cfg = DaemonConfig(
+        workspace=workspace,
+        config=config,
+        models=models,
         board=board,
         workers=workers,
         max_cost_usd=budget_usd,
@@ -165,7 +196,7 @@ def daemon_start_cmd(
     )
     console.print(
         f"[green]BauerDaemon iniciando em foreground[/green] "
-        f"board={board} workers={workers} budget=${budget_usd:.2f} Ctrl+C para parar."
+        f"board={board or workspace.name} workers={workers} budget=${budget_usd:.2f} Ctrl+C para parar."
     )
     exit_code = _asyncio.run(BauerDaemon(cfg).start())
     raise typer.Exit(code=exit_code)
@@ -173,7 +204,10 @@ def daemon_start_cmd(
 
 @daemon_app.command("_run", hidden=True)
 def daemon_run_internal_cmd(
-    board: str = typer.Option("default", "--board"),
+    workspace: Path = typer.Option(_PROJECT_WORKSPACE, "--workspace", help="Workspace cujo quadro sera atendido"),
+    config: Path = typer.Option(Path("config.yaml"), "--config"),
+    models: Path = typer.Option(Path("models.yaml"), "--models"),
+    board: str = typer.Option("", "--board"),
     workers: int = typer.Option(2, "--workers"),
     budget_usd: float = typer.Option(5.0, "--budget-usd"),
     budget_hours: float = typer.Option(1.0, "--budget-hours"),
@@ -195,7 +229,12 @@ def daemon_run_internal_cmd(
 
     from ..daemon import BauerDaemon, DaemonConfig
 
+    _check_headless_mode(headless_mode)
+    workspace, config, models = _daemon_paths(workspace, config, models)
     cfg = DaemonConfig(
+        workspace=workspace,
+        config=config,
+        models=models,
         board=board,
         workers=workers,
         max_cost_usd=budget_usd,
@@ -457,19 +496,24 @@ def daemon_logs_cmd(
 
 
 def _daemon_service_cfg(
-    board: str = "default",
+    board: str = "",
     workers: int = 2,
     budget_usd: float = 5.0,
     budget_hours: float = 24.0,
+    paths: "tuple[Path, Path, Path] | None" = None,
 ) -> "ProcessServiceConfig":  # noqa: F821
     from bauer.process_service import ProcessServiceConfig, pid_reader_from_file
+    workspace, config, models = paths or (Path("workspace"), Path("config.yaml"), Path("models.yaml"))
     return ProcessServiceConfig(
         service_name="bauer-daemon",
         task_name="BauerDaemon",
         description="Bauer Daemon — pool de workers autônomos (kanban tasks)",
         entry_args=[
             "daemon", "_run",
-            "--board", board,
+            "--workspace", str(workspace),
+            "--config", str(config),
+            "--models", str(models),
+            *(["--board", board] if board else []),
             "--workers", str(workers),
             "--budget-usd", str(budget_usd),
             "--budget-hours", str(budget_hours),
@@ -484,25 +528,30 @@ def _daemon_service_cfg(
 
 
 def _daemon_svc_manager(
-    board: str = "default",
+    board: str = "",
     workers: int = 2,
     budget_usd: float = 5.0,
     budget_hours: float = 24.0,
+    paths: "tuple[Path, Path, Path] | None" = None,
 ) -> "ProcessServiceManager":  # noqa: F821
     from bauer.process_service import ProcessServiceManager
     from ..paths import get_bauer_home
-    return ProcessServiceManager(_daemon_service_cfg(board, workers, budget_usd, budget_hours), project_dir=get_bauer_home())
+    return ProcessServiceManager(_daemon_service_cfg(board, workers, budget_usd, budget_hours, paths), project_dir=get_bauer_home())
 
 
 @daemon_service_app.command("install", help="Instala E inicia o daemon como serviço do sistema")
 def daemon_service_install(
-    board: str = typer.Option("default", "--board", "-b"),
+    workspace: Path = typer.Option(_PROJECT_WORKSPACE, "--workspace", help="Workspace cujo quadro sera atendido"),
+    config: Path = typer.Option(Path("config.yaml"), "--config"),
+    models: Path = typer.Option(Path("models.yaml"), "--models"),
+    board: str = typer.Option("", "--board", "-b"),
     workers: int = typer.Option(2, "--workers", "-w"),
     budget_usd: float = typer.Option(5.0, "--budget-usd"),
     budget_hours: float = typer.Option(24.0, "--budget-hours"),
 ):
+    paths = _daemon_paths(workspace, config, models)
     try:
-        msg = _daemon_svc_manager(board, workers, budget_usd, budget_hours).install()
+        msg = _daemon_svc_manager(board, workers, budget_usd, budget_hours, paths).install()
         console.print(f"[green]✓[/green] {msg}")
         console.print("Acompanhe: [bold]bauer daemon service status[/bold] | [bold]bauer daemon service logs[/bold]")
     except Exception as exc:

@@ -40,7 +40,7 @@ def _patches(cfg: BauerConfig, turn_responses):
         seen.setdefault("turns", []).append(r)
         return r  # (text, tool_log)
 
-    def _mk_router(cfg_, ws, llm_client=None, session_id=""):
+    def _mk_router(cfg_, ws, llm_client=None, session_id="", **_kw):
         seen["workspace"] = Path(ws)
         r = MagicMock()
         r.available_tools.return_value = []

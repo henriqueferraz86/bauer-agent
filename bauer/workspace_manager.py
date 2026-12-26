@@ -13,9 +13,16 @@ Regras:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
+from typing import Any, TypeVar, cast
+
+from .task_file import TaskFileLock, read_board, write_board
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 _VALID_STATUSES = {"TODO", "READY", "IN_PROGRESS", "DONE", "BLOCKED", "FAILED"}
 _HEADING_RE = re.compile(r"^## \[([A-Z_]+)\] (.+)$")
@@ -30,6 +37,7 @@ _META_KEYS = {
     "claimed_by",
     "run_id",
     "worker_pid",
+    "supervisor_pid",
     "heartbeat_at",
     "attempts",
     "max_retries",
@@ -78,6 +86,19 @@ class WorkspaceError(Exception):
     """Erro do workspace manager."""
 
 
+class _BoardLock(TaskFileLock):
+    error = WorkspaceError
+
+
+def _locked(method: _F) -> _F:
+    """Ler e regravar o quadro sob a mesma trava do dispatcher."""
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        with _BoardLock(self.workspace / "TASKS.md.lock"):
+            return method(self, *args, **kwargs)
+    return cast(_F, wrapper)
+
+
 class WorkspaceManager:
     """Gerencia PROJECT.md e TASKS.md dentro do workspace.
 
@@ -95,6 +116,7 @@ class WorkspaceManager:
 
     # --- inicialização -------------------------------------------------------
 
+    @_locked
     def init_project(self, name: str, description: str = "") -> list[Path]:
         """Cria workspace/ e arquivos de projeto. Nunca sobrescreve existentes."""
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -111,10 +133,10 @@ class WorkspaceManager:
             created.append(self.project_file)
 
         if not self.tasks_file.exists():
-            self.tasks_file.write_text(
+            write_board(
+                self.tasks_file,
                 "# TASKS.md — Tarefas do projeto\n\n"
                 "Status validos: TODO | READY | IN_PROGRESS | DONE | BLOCKED | FAILED\n\n---\n",
-                encoding="utf-8",
             )
             created.append(self.tasks_file)
 
@@ -122,6 +144,7 @@ class WorkspaceManager:
 
     # --- tarefas -------------------------------------------------------------
 
+    @_locked
     def add_task(
         self,
         title: str,
@@ -184,8 +207,7 @@ class WorkspaceManager:
             block += f"\n{description.strip()}\n"
         block += "\n---\n"
 
-        with self.tasks_file.open("a", encoding="utf-8") as f:
-            f.write(block)
+        write_board(self.tasks_file, read_board(self.tasks_file) + block)
 
         task = Task(
             id=task_id,
@@ -219,7 +241,7 @@ class WorkspaceManager:
         if not self.tasks_file.exists():
             return []
 
-        text = self.tasks_file.read_text(encoding="utf-8")
+        text = read_board(self.tasks_file)
         tasks: list[Task] = []
         current_status: str | None = None
         current_title: str | None = None
@@ -312,6 +334,7 @@ class WorkspaceManager:
 
         return tasks
 
+    @_locked
     def update_task_status(self, task_id: str, new_status: str) -> Task:
         """Atualiza o status de uma tarefa. ID e título são imutáveis."""
         task_id = _normalize_task_id(task_id)
@@ -324,7 +347,7 @@ class WorkspaceManager:
         if not self.tasks_file.exists():
             raise WorkspaceError("TASKS.md nao encontrado. Rode: bauer project init")
 
-        text = self.tasks_file.read_text(encoding="utf-8")
+        text = read_board(self.tasks_file)
 
         # Encontra heading seguido imediatamente pelo id: TASK_ID
         pattern = re.compile(
@@ -340,7 +363,7 @@ class WorkspaceManager:
         old_status = old_status_match.group(1) if old_status_match else ""
         new_heading = re.sub(r"\[[A-Z_]+\]", f"[{new_status}]", old_heading)
         new_text = text[: m.start(1)] + new_heading + text[m.start(1) + len(old_heading) :]
-        self.tasks_file.write_text(new_text, encoding="utf-8")
+        write_board(self.tasks_file, new_text)
 
         for t in self.list_tasks():
             if t.id == task_id:
@@ -436,15 +459,16 @@ class WorkspaceManager:
         return self.project_file.read_text(encoding="utf-8")
 
 
+    @_locked
     def _modify_task_block(self, task_id: str, apply) -> Task:  # type: ignore[no-untyped-def]
         task_id = _normalize_task_id(task_id)
         if not self.tasks_file.exists():
             raise WorkspaceError("TASKS.md nao encontrado. Rode: bauer project init")
 
-        text = self.tasks_file.read_text(encoding="utf-8")
+        text = read_board(self.tasks_file)
         start, end = _find_task_block_span(text, task_id)
         new_block = apply(text[start:end])
-        self.tasks_file.write_text(text[:start] + new_block + text[end:], encoding="utf-8")
+        write_board(self.tasks_file, text[:start] + new_block + text[end:])
         return self.get_task(task_id)
 
     def _append_event_safe(

@@ -500,7 +500,9 @@ def test_dois_executores_nao_rodam_o_mesmo_run(tmp_path):
     for t in threads:
         t.join()
     assert len(kit.chamadas) == 1
-    assert sorted(resultados) == ["completed", "recusado", "recusado", "recusado"]
+    # Quem perde é recusado ou, se já tinha lido "queued", recebe o estado do run.
+    assert len(resultados) == 4 and "completed" in resultados
+    assert set(resultados) <= {"completed", "running", "recusado"}
 
 
 # ── hooks ────────────────────────────────────────────────────────────────────
