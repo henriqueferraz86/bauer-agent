@@ -876,7 +876,7 @@ def runtime_autopilot_cmd(
     from ..autopilot import AutopilotController
     from ..autopilot_planner import AutopilotPlanner
     from ..config_loader import load_config
-    from ..core.runtime.resilience import RuntimeControl
+    from ..core.runtime.resilience import any_kill_switch_enabled, kill_switch_roots
 
     config = _runtime_config_path(config)
     cfg = load_config(config)
@@ -888,13 +888,13 @@ def runtime_autopilot_cmd(
         console.print("Autopilot desativado; use autopilot.enabled ou --enabled.")
         return
 
-    control = RuntimeControl(root=Path("memory/runtime"))
+    roots = kill_switch_roots(workspace)
     planner = AutopilotPlanner()
     controller = AutopilotController(
         workspace,
         config=cfg,
         plan_fn=planner.decompose,
-        kill_switch=control.kill_switch_enabled,
+        kill_switch=lambda: any_kill_switch_enabled(roots),
     )
     controller.run_forever()
 

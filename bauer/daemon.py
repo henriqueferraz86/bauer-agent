@@ -462,10 +462,9 @@ class BauerDaemon:
         return task.id, task.title
 
     def _kill_switch_on(self) -> bool:
-        from .core.runtime.resilience import RuntimeControl
+        from .core.runtime.resilience import any_kill_switch_enabled, kill_switch_roots
 
-        root = Path(self._cfg.workspace).resolve() / "memory" / "runtime"
-        return RuntimeControl(root=root).kill_switch_enabled()
+        return any_kill_switch_enabled(kill_switch_roots(self._cfg.workspace))
 
     async def _execute_task(self, task_id: str, task_title: str, ctx: WorkerContext) -> None:
         """Execute one claimed task and count the outcome."""

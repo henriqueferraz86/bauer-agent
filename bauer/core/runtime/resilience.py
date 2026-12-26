@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -160,6 +161,28 @@ class RuntimeControl:
     def kill_switch_enabled(self) -> bool:
         record = self.store.latest("runtime_control", "kill_switch")
         return bool(record and record.get("enabled"))
+
+
+#: Lista de pastas (separadas por ``os.pathsep``) cujo kill-switch vale para um worker.
+KILL_SWITCH_ROOTS_ENV = "BAUER_KILL_SWITCH_ROOTS"
+
+
+def kill_switch_roots(workspace: str | Path) -> list[Path]:
+    """Onde o operador pode ter ligado a parada de um trabalho autônomo.
+
+    O painel e ``bauer runtime kill-switch`` gravam na pasta de onde rodam, que
+    nem sempre é a do workspace; quem já é worker herda as pastas do supervisor.
+    """
+    herdadas = [p for p in os.environ.get(KILL_SWITCH_ROOTS_ENV, "").split(os.pathsep) if p]
+    pastas = [*herdadas, Path(workspace) / "memory" / "runtime", Path("memory/runtime")]
+    return list(dict.fromkeys(Path(p).resolve() for p in pastas))
+
+
+def any_kill_switch_enabled(roots: Iterable[str | Path]) -> bool:
+    # Só lê onde já existe estado: abrir o store criaria a pasta.
+    return any(
+        RuntimeControl(root=root).kill_switch_enabled() for root in roots if Path(root).is_dir()
+    )
 
 
 class RuntimeRecovery:

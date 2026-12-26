@@ -364,6 +364,14 @@ class KanbanToolsMixin:
             raise ToolError("kanban_complete: 'task_id' e obrigatorio.")
         ctx = self._kanban_enforce_worker_scope(task_id, "kanban_complete")
         result = str(args.get("result", ""))
+        workspace_id = self._kanban_workspace_id(task_id)
+        wm = get_workspace_manager(self.workspace)
+        if ctx["worker"] and wm.get_task(workspace_id).metadata.get("goal_id"):
+            # Meta do autopilot só fecha com a prova dos quality gates, que o
+            # dispatcher confere quando o run termina.
+            wm.add_task_comment(workspace_id, f"Worker concluiu: {result or 'sem resumo'}", "worker")
+            return (f"[kanban] {self._kanban_public_id(workspace_id)}: resultado registrado; "
+                    "a conclusão será conferida ao fim desta execução.")
         t = self._kanban_update_status(task_id, "done", f"Concluido: {result}" if result else "")
         task = self._kanban_clear_claim_metadata(self._kanban_workspace_id(task_id))
         t = self._workspace_task_to_kanban(task, get_workspace_manager(self.workspace).list_tasks())

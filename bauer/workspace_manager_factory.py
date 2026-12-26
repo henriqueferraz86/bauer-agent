@@ -27,6 +27,7 @@ As duas classes expõem a MESMA API pública e retornam o MESMO dataclass
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +59,12 @@ def board_for_workspace(workspace: str | Path) -> str:
 def resolve_task_backend(override: str | None = None) -> str:
     """Retorna ``"markdown"`` ou ``"sqlite"``.
 
-    Ordem: argumento explícito → ``agent.task_backend`` da config → default
-    ``"markdown"``. Falha de leitura da config nunca quebra o caller — cai no
+    Ordem: argumento explícito → ``BAUER_TASK_BACKEND`` (o dispatcher o passa ao
+    worker, que roda em outra pasta e leria outra config) → ``agent.task_backend``
+    da config → default ``"markdown"``. Falha de leitura da config nunca quebra o caller — cai no
     default conservador (mesmo padrão dos outros toggles do agente).
     """
+    override = override or os.environ.get("BAUER_TASK_BACKEND")
     if override:
         value = override.strip().lower()
         return value if value in ("markdown", "sqlite") else "markdown"

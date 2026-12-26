@@ -43,16 +43,17 @@ class WorkerResult:
 
 @dataclass(frozen=True)
 class WorkerLimits:
-    """Tetos de UMA task quando ninguém acompanha (``bauer daemon``).
+    """Tetos de UMA task quando ninguém acompanha (``bauer daemon`` e autopilot).
 
     Com eles o worker roda por ``bauer run``, que para sozinho ao atingir
     custo, tempo ou ferramentas e devolve o consumo real. ``orchestrate run``
     não tem essas opções.
     """
 
-    max_cost_usd: float
-    max_minutes: int
-    max_tool_calls: int
+    # None = sem teto próprio; vale o ``loop:`` do config.
+    max_cost_usd: float | None
+    max_minutes: int | None
+    max_tool_calls: int | None
     timeout_s: float
     approval: str = "threshold"
 
@@ -74,6 +75,10 @@ WorkerFn = Callable[[Task], WorkerResult | str | bool | None]
 
 class TaskDispatcherError(Exception):
     """Dispatcher-level failure."""
+
+
+#: subprocess não aceita esperas de mais de ~24 dias.
+_MAX_TIMEOUT_S = 7 * 24 * 3600
 
 
 class _TaskFileLock(TaskFileLock):
@@ -579,7 +584,12 @@ class TaskDispatcher:
             metadata={
                 "dispatch": "true",
                 "claim_id": claim_id,
-                "claim_expires": int(time.time()) + self.claim_ttl_seconds,
+                # Meta mais longa que o TTL não pode ser tomada por outro processo.
+                "claim_expires": int(time.time()) + max(
+                    self.claim_ttl_seconds,
+                    min(_to_int(budget_state.get("max_runtime_seconds")), _MAX_TIMEOUT_S) + 600
+                    if budget_state.get("max_runtime_seconds") else 0,
+                ),
                 "claimed_by": self.runner_name,
                 "run_id": run_id,
                 "heartbeat_at": _now_iso(),
@@ -757,6 +767,8 @@ class TaskDispatcher:
                 else:
                     result = WorkerResult(True, summary="" if raw is None else str(raw))
             else:
+                if limits is None and _is_autopilot_goal(task):
+                    limits = _goal_limits(task, config)
                 result = (
                     self._run_bounded_subprocess(
                         task, config=config, models=models, limits=limits
@@ -795,9 +807,6 @@ class TaskDispatcher:
         cmd = _worker_command(task, effective_ws, config=config, models=models)
         timeout = _to_int(task.metadata.get("max_runtime_seconds")) or None
         log_path = self._task_log_path(task)
-        autopilot_task = bool(task.metadata.get("goal_id")) and not (
-            task.metadata.get("orchestration_run") and task.metadata.get("orchestration_step")
-        )
         log_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             proc = subprocess.run(
@@ -809,14 +818,7 @@ class TaskDispatcher:
                 errors="replace",
                 timeout=timeout,
                 cwd=str(project_root),
-                env=_worker_env(
-                    task,
-                    effective_ws,
-                    kernel_root=(
-                        _autopilot_kernel_root(self.workspace, str(task.metadata.get("run_id", "")))
-                        if autopilot_task else None
-                    ),
-                ),
+                env=_worker_env(task, effective_ws),
             )
         except subprocess.TimeoutExpired as exc:
             _write_log(log_path, cmd, exc.stdout or "", exc.stderr or "", returncode=-1)
@@ -828,79 +830,48 @@ class TaskDispatcher:
                 message=f"timeout apos {timeout}s",
                 metadata={"timeout": timeout},
             )
-            return WorkerResult(
-                False, error=f"timeout apos {timeout}s", blocked=autopilot_task
-            )
+            return WorkerResult(False, error=f"timeout apos {timeout}s")
         _write_log(log_path, cmd, proc.stdout, proc.stderr, proc.returncode)
         if proc.returncode == 0:
-            receipt = None
-            if autopilot_task:
-                kernel_root = _autopilot_kernel_root(
-                    self.workspace, str(task.metadata.get("run_id", ""))
-                )
-                kernel_proof = _find_kernel_gate_attestation(
-                    kernel_root,
-                    task_id=task.id,
-                    claim_id=str(task.metadata.get("claim_id", "")),
-                    dispatcher_run_id=str(task.metadata.get("run_id", "")),
-                )
-                if kernel_proof is None:
-                    return WorkerResult(
-                        False,
-                        error="completed Kernel run has no matching durable gate attestation",
-                        blocked=True,
-                    )
-                require_known_cost = _to_float(task.metadata.get("budget_max_cost_usd", 1.0)) > 0
-                require_tools = _to_int(task.metadata.get("budget_max_tool_calls", 1)) > 0
-                require_time = _to_int(task.metadata.get("budget_max_minutes", 1)) > 0
-                if require_known_cost and not kernel_proof["cost_known"]:
-                    return WorkerResult(
-                        False,
-                        error="usage/custo do Kernel desconhecido com teto financeiro ativo",
-                        blocked=True,
-                    )
-                if require_tools and kernel_proof["tool_calls"] is None:
-                    return WorkerResult(False, error="Kernel tool usage missing", blocked=True)
-                if require_time and kernel_proof["elapsed_seconds"] is None:
-                    return WorkerResult(False, error="Kernel duration missing", blocked=True)
-                # The child writes no receipt file. Kernel's durable terminal
-                # status plus its persisted correlation and gate list are the
-                # authoritative proof; this parent only verifies it and mints
-                # the Kanban receipt. The per-run Kernel store lives outside
-                # the worker workspace and its path is removed from the child
-                # environment before tools execute.
-                gate_names = kernel_proof["gate_names"]
-                receipt = {
-                    "schema": "bauer.dispatch-gate-receipt.v1",
-                    "status": "passed",
-                    "verifier": "task_dispatcher",
-                    "verification_id": f"{task.metadata.get('run_id', '')}:{uuid.uuid4().hex}",
-                    "kernel_run_id": kernel_proof["kernel_run_id"],
-                    "kanban_task_id": task.id,
-                    "kanban_claim_id": str(task.metadata.get("claim_id", "")),
-                    "dispatcher_run_id": str(task.metadata.get("run_id", "")),
-                    "gate_names": gate_names,
-                    "cost_known": kernel_proof["cost_known"],
-                    "cost_usd": kernel_proof["cost_usd"],
-                    "tool_calls": kernel_proof["tool_calls"],
-                    "llm_calls": kernel_proof["llm_calls"],
-                    "elapsed_seconds": kernel_proof["elapsed_seconds"],
-                }
             summary = (proc.stdout or "").strip()[-2000:]
             artifact = self._finalize_worktree(task, worktree)
             if artifact:
                 summary = (summary + "\n\n" + artifact).strip()
-            return WorkerResult(
-                True,
-                summary=summary or "orchestrate run concluido",
-                gate_receipt=receipt,
-            )
+            return WorkerResult(True, summary=summary or "orchestrate run concluido")
         err = (proc.stderr or proc.stdout or "").strip()[-2000:]
-        return WorkerResult(
-            False,
-            error=err or f"worker exit {proc.returncode}",
-            blocked=autopilot_task,
+        return WorkerResult(False, error=err or f"worker exit {proc.returncode}")
+
+    def _goal_receipt(self, task: Task, kernel_root: Path) -> dict:
+        """Comprovante de uma meta, a partir do run gravado fora do workspace.
+
+        O worker não escreve comprovante: o status terminal e os gates gravados
+        pela governança são a prova, e este processo só os confere.
+        """
+        claim_id = str(task.metadata.get("claim_id", ""))
+        run_id = str(task.metadata.get("run_id", ""))
+        proof = _find_kernel_gate_attestation(
+            kernel_root, task_id=task.id, claim_id=claim_id, dispatcher_run_id=run_id
         )
+        if proof is None:
+            raise TaskDispatcherError(
+                "run concluído sem prova dos quality gates (confira kernel.evaluator_enabled)"
+            )
+        if _to_float(task.metadata.get("budget_max_cost_usd", 1.0)) > 0 and not proof["cost_known"]:
+            raise TaskDispatcherError("custo do run desconhecido com teto financeiro ativo")
+        if _to_int(task.metadata.get("budget_max_tool_calls", 1)) > 0 and proof["tool_calls"] is None:
+            raise TaskDispatcherError("uso de ferramentas do run desconhecido com teto ativo")
+        if _to_int(task.metadata.get("budget_max_minutes", 1)) > 0 and proof["elapsed_seconds"] is None:
+            raise TaskDispatcherError("duração do run desconhecida com teto de tempo ativo")
+        return {
+            "schema": "bauer.dispatch-gate-receipt.v1",
+            "status": "passed",
+            "verifier": "task_dispatcher",
+            "verification_id": f"{run_id}:{uuid.uuid4().hex}",
+            "kanban_task_id": task.id,
+            "kanban_claim_id": claim_id,
+            "dispatcher_run_id": run_id,
+            **proof,
+        }
 
     def _run_bounded_subprocess(
         self,
@@ -911,6 +882,11 @@ class TaskDispatcher:
         limits: WorkerLimits,
     ) -> WorkerResult:
         """Executa a task em ``bauer run`` com tetos próprios e mede o consumo."""
+        meta = _is_autopilot_goal(task)
+        kernel_root = (
+            _autopilot_kernel_root(self.workspace, str(task.metadata.get("run_id", "")))
+            if meta else None
+        )
         worktree = self._maybe_setup_worktree(task)
         effective_ws = worktree.path if worktree else self.workspace
         cmd = _bounded_worker_command(
@@ -918,19 +894,16 @@ class TaskDispatcher:
         )
         timeout = max(1.0, float(limits.timeout_s))
         task_timeout = _to_int(task.metadata.get("max_runtime_seconds"))
-        if task_timeout > 0:
+        # Na meta, max_runtime_seconds é o próprio saldo, já contado nos limites.
+        if task_timeout > 0 and not meta:
             timeout = min(timeout, float(task_timeout))
         log_path = self._task_log_path(task)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         # Fora do workspace: as ferramentas da task não alcançam o relatório.
         with tempfile.TemporaryDirectory(prefix="bauer-usage-") as pasta:
             usage_path = Path(pasta) / "usage.json"
-            env = _worker_env(task, effective_ws)
+            env = _worker_env(task, effective_ws, repo_workspace=self.workspace, kernel_root=kernel_root)
             env["BAUER_USAGE_REPORT_PATH"] = str(usage_path)
-            # Caminhos, não segredos: sem eles o worker leria outro ~/.bauer.
-            for nome in ("BAUER_HOME", "OLLAMA_HOST"):
-                if os.environ.get(nome):
-                    env[nome] = os.environ[nome]
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.DEVNULL,
@@ -946,14 +919,17 @@ class TaskDispatcher:
             )
             try:
                 with self._lock():
-                    self.wm.update_task_metadata(task.id, metadata={"worker_pid": proc.pid})
+                    self.wm.update_task_metadata(task.id, metadata={
+                        "worker_pid": proc.pid, "supervisor_pid": os.getpid(),
+                    })
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_tree(proc)
                 stdout, stderr = proc.communicate()
                 _write_log(log_path, cmd, stdout or "", stderr or "", returncode=-1)
                 return WorkerResult(
-                    False, error=f"timeout apos {timeout:.0f}s", usage=_read_usage(usage_path)
+                    False, error=f"timeout apos {timeout:.0f}s", usage=_read_usage(usage_path),
+                    blocked=meta,
                 )
             except BaseException:
                 _kill_tree(proc)
@@ -964,13 +940,24 @@ class TaskDispatcher:
         if proc.returncode != 0:
             err = (stderr or "").strip() or (stdout or "").strip()
             return WorkerResult(
-                False, error=err[-2000:] or f"worker exit {proc.returncode}", usage=usage
+                False, error=err[-450:] or f"worker exit {proc.returncode}", usage=usage,
+                # O gasto da tentativa não entra no saldo da meta: repetir sozinho
+                # poderia passar do teto.
+                blocked=meta,
             )
+        receipt = None
+        if kernel_root is not None:
+            try:
+                receipt = self._goal_receipt(task, kernel_root)
+            except TaskDispatcherError as exc:
+                return WorkerResult(False, error=str(exc), usage=usage, blocked=True)
         summary = (stdout or "").strip()[-2000:]
         artifact = self._finalize_worktree(task, worktree)
         if artifact:
             summary = (summary + "\n\n" + artifact).strip()
-        return WorkerResult(True, summary=summary or "bauer run concluido", usage=usage)
+        return WorkerResult(
+            True, summary=summary or "bauer run concluido", usage=usage, gate_receipt=receipt
+        )
 
     def _maybe_setup_worktree(self, task: Task):
         """Cria um git worktree para a task se o workspace for repo git.
@@ -1058,7 +1045,7 @@ class TaskDispatcher:
             stdin=subprocess.DEVNULL,
             cwd=str(project_root),
             text=True,
-            env=_worker_env(task, self.workspace),
+            env=_worker_env(task, self.workspace, repo_workspace=self.workspace),
         )
         handle.close()
         return int(proc.pid)
@@ -1342,20 +1329,11 @@ def _worker_command(
             task.metadata.get("claim_id", ""),
             *common,
         ]
-    budget_options: list[str] = []
-    if task.metadata.get("goal_id"):
-        cost_cap = task.metadata.get("max_cost_usd")
-        tool_cap = task.metadata.get("max_tool_calls")
-        if cost_cap not in (None, ""):
-            budget_options.extend(["--max-cost", str(cost_cap)])
-        if tool_cap not in (None, ""):
-            budget_options.extend(["--max-tool-calls", str(tool_cap)])
     return [
         *base,
         "run",
         _task_prompt(task),
         *common,
-        *budget_options,
     ]
 
 
@@ -1367,16 +1345,44 @@ def _bounded_worker_command(
     models: str | Path,
     limits: WorkerLimits,
 ) -> list[str]:
+    tetos: list[str] = []
+    if limits.max_cost_usd is not None:
+        tetos += ["--max-cost", f"{limits.max_cost_usd:.6f}"]
+    if limits.max_minutes is not None:
+        tetos += ["--max-minutes", str(limits.max_minutes)]
+    if limits.max_tool_calls is not None:
+        tetos += ["--max-tool-calls", str(limits.max_tool_calls)]
     return [
         sys.executable, "-m", "bauer.cli", "run", _task_prompt(task),
         "--workspace", str(workspace),
         "--config", str(Path(config).resolve()),
         "--models", str(Path(models).resolve()),
-        "--max-cost", f"{limits.max_cost_usd:.6f}",
-        "--max-minutes", str(limits.max_minutes),
-        "--max-tool-calls", str(limits.max_tool_calls),
+        *tetos,
         "--approval", limits.approval,
     ]
+
+
+def _is_autopilot_goal(task: Task) -> bool:
+    return bool(task.metadata.get("goal_id")) and not (
+        task.metadata.get("orchestration_run") and task.metadata.get("orchestration_step")
+    )
+
+
+def _goal_limits(task: Task, config: str | Path) -> WorkerLimits:
+    """Saldo da meta, gravado na reserva, como tetos do ``bauer run``."""
+    from .config_loader import load_config
+
+    custo = task.metadata.get("max_cost_usd")
+    tools = _to_int(task.metadata.get("max_tool_calls"))
+    segundos = min(_to_int(task.metadata.get("max_runtime_seconds")) or _MAX_TIMEOUT_S, _MAX_TIMEOUT_S)
+    return WorkerLimits(
+        max_cost_usd=_to_float(custo) if custo not in (None, "") else None,
+        max_minutes=max(1, segundos // 60),
+        max_tool_calls=tools or None,
+        # Folga para o run parar sozinho no teto e gravar o desfecho.
+        timeout_s=max(segundos, 60) + 60,
+        approval=load_config(config).autopilot.approval_mode,
+    )
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -1402,9 +1408,12 @@ def _worker_env(
     task: Task,
     workspace: Path,
     *,
+    repo_workspace: Path | None = None,
     kernel_root: Path | None = None,
 ) -> dict[str, str]:
+    from .core.runtime.resilience import KILL_SWITCH_ROOTS_ENV, kill_switch_roots
     from .secret_policy import safe_worker_env
+    from .workspace_manager_factory import resolve_task_backend
 
     env = {
             "BAUER_KANBAN_TASK": task.id,
@@ -1413,7 +1422,16 @@ def _worker_env(
             "BAUER_KANBAN_RUN_ID": task.metadata.get("run_id", ""),
             "BAUER_KANBAN_WORKSPACE": str(workspace),
             "BAUER_TOOL_CONTEXT": "worker",
+            # Sem isto o worker escolheria o quadro pela config da pasta DELE.
+            "BAUER_TASK_BACKEND": resolve_task_backend(),
+            KILL_SWITCH_ROOTS_ENV: os.pathsep.join(
+                str(p) for p in kill_switch_roots(repo_workspace or workspace)
+            ),
         }
+    # Caminhos, não segredos: sem eles o worker leria outro ~/.bauer.
+    for nome in ("BAUER_HOME", "OLLAMA_HOST"):
+        if os.environ.get(nome):
+            env[nome] = os.environ[nome]
     if kernel_root is not None:
         env["BAUER_KERNEL_RUNTIME_ROOT"] = str(kernel_root)
     return safe_worker_env(env)
