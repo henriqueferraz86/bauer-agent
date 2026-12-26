@@ -241,10 +241,12 @@ def test_agente_nao_fecha_a_propria_meta(ws, monkeypatch):
 
 def test_bauer_run_aceita_as_opcoes_que_o_dispatcher_passa(ws):
     """O defeito original: opção inexistente só aparecia ao executar."""
-    ajuda = subprocess.run([sys.executable, "-m", "bauer.cli", "run", "--help"], capture_output=True,
-                           text=True, encoding="utf-8", env={**os.environ, "COLUMNS": "200"}).stdout
+    from typer.main import get_command
+
+    from bauer.cli import app
+    aceitas = {o for p in get_command(app).commands["run"].params for o in p.opts}
     task = TaskDispatcher(ws).claim_next() if _meta(ws) else None
     cmd = td._bounded_worker_command(task, ws, config="c", models="m",
                                      limits=td._goal_limits(task, ws.parent / "config.yaml"))
     opcoes = [p for p in cmd if p.startswith("--")]
-    assert "--max-cost" in opcoes and all(o in ajuda for o in opcoes)
+    assert "--max-cost" in opcoes and set(opcoes) <= aceitas
