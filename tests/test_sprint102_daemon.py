@@ -81,10 +81,12 @@ def _roda(ws, ate, **cfg):
     async def principal():
         async def vigia():
             fim = time.monotonic() + 20
-            while time.monotonic() < fim and not ate(daemon) and not daemon._shutdown_event.is_set():
-                await asyncio.sleep(0.02)
-            if not daemon._shutdown_event.is_set():
-                daemon.request_shutdown("teste")
+            try:
+                while time.monotonic() < fim and not ate(daemon) and not daemon._shutdown_event.is_set():
+                    await asyncio.sleep(0.02)
+            finally:  # se `ate` falhar, o teste falha em vez de rodar para sempre
+                if not daemon._shutdown_event.is_set():
+                    daemon.request_shutdown("teste")
         v = asyncio.create_task(vigia())
         codigo = await daemon.start()
         await v

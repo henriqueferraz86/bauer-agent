@@ -23,6 +23,7 @@ from typing import Callable, Iterable
 
 from .agent_lanes import AgentLaneSelection, resolve_agent_lane
 from .kanban_store import KanbanStore
+from .task_file import TaskFileLock
 from .workspace_manager import Task, WorkspaceError
 from .workspace_manager_factory import get_workspace_manager
 
@@ -75,50 +76,8 @@ class TaskDispatcherError(Exception):
     """Dispatcher-level failure."""
 
 
-class _TaskFileLock:
-    """Small cross-process lock using O_EXCL; works on Windows and POSIX."""
-
-    def __init__(self, path: Path, timeout_s: float = 10.0, stale_s: float = 120.0):
-        self.path = path
-        self.timeout_s = timeout_s
-        self.stale_s = stale_s
-        self._fd: int | None = None
-
-    def __enter__(self) -> "_TaskFileLock":
-        deadline = time.time() + self.timeout_s
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = f"pid={os.getpid()} host={socket.gethostname()} at={int(time.time())}\n"
-        while True:
-            try:
-                self._fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self._fd, payload.encode("utf-8", errors="replace"))
-                return self
-            except FileExistsError:
-                if self._is_stale():
-                    try:
-                        self.path.unlink()
-                        continue
-                    except OSError:
-                        pass
-                if time.time() >= deadline:
-                    raise TaskDispatcherError(f"Timeout aguardando lock: {self.path}")
-                time.sleep(0.05)
-
-    def __exit__(self, exc_type, exc, tb) -> None:  # type: ignore[no-untyped-def]
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
-        try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
-
-    def _is_stale(self) -> bool:
-        try:
-            age = time.time() - self.path.stat().st_mtime
-        except OSError:
-            return False
-        return age > self.stale_s
+class _TaskFileLock(TaskFileLock):
+    error = TaskDispatcherError
 
 
 class TaskDispatcher:

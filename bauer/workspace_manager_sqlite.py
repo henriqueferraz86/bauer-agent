@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import kanban_db as kb
+from .task_file import write_board
 from .workspace_manager import _META_KEYS, Task, WorkspaceError, _normalize_task_id
 
 
@@ -539,7 +540,7 @@ class WorkspaceManagerSqlite:
                     lines.append(f"comment: {c.get('at','')} | {c.get('author','')} | {c.get('text','')}")
                 lines.append("")
                 lines.append("---")
-            self.tasks_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            write_board(self.tasks_file, "\n".join(lines) + "\n")
         except OSError:
             pass
 

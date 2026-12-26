@@ -5,6 +5,10 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Fixed
+
+- `TASKS.md` é gravado numa troca única e sob a trava do dispatcher: quem lia durante a gravação via o quadro vazio, e tarefas criadas ao mesmo tempo podiam sumir ou repetir o número.
+
 ### O `bauer daemon` executa tarefas (Sprint 102)
 
 - **Mudança de comportamento:** o `bauer daemon` nunca pegava tarefas, porque
