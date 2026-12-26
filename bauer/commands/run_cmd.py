@@ -261,6 +261,11 @@ def run(
     _root_gov = os.environ.pop("BAUER_KERNEL_RUNTIME_ROOT", "") or str(
         ws / "memory" / "runtime"
     )
+    # As pastas de parada também saem do ambiente antes de existir ferramenta.
+    from ..core.runtime.resilience import (
+        KILL_SWITCH_ROOTS_ENV, any_kill_switch_enabled,
+    )
+    _stop_roots = [p for p in os.environ.pop(KILL_SWITCH_ROOTS_ENV, "").split(os.pathsep) if p]
     # Mesmo cuidado: quem supervisiona lê o consumo, a task não vê o caminho.
     _usage_path = os.environ.pop("BAUER_USAGE_REPORT_PATH", "").strip()
     from ..core.events.bus import EventBus
@@ -382,7 +387,9 @@ def run(
         )
 
     def _should_stop():
-        if kill_control is not None and kill_control.kill_switch_enabled():
+        if any_kill_switch_enabled(_stop_roots) or (
+            kill_control is not None and kill_control.kill_switch_enabled()
+        ):
             return "kill_switch"
         return None
 

@@ -9,6 +9,20 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 - `TASKS.md` é gravado numa troca única e sob a trava do dispatcher: quem lia durante a gravação via o quadro vazio, e tarefas criadas ao mesmo tempo podiam sumir ou repetir o número.
 
+### Metas do autopilot executam, com teto e botão de parada (Sprint 103)
+
+- **Mudança de comportamento:** toda meta do autopilot falhava, porque o despachante
+  passava ao `orchestrate run` opções que ele não tem. Agora cada passo roda em
+  `bauer run`, com o saldo da meta como teto de custo, tempo e ferramentas. O autopilot
+  continua desligado por padrão; antes de ligar, defina os tetos em `autopilot:`.
+- O kill-switch ligado no painel, na CLI ou no workspace para o autopilot e o
+  `bauer daemon`, inclusive a tarefa em andamento.
+- O agente não consegue mais marcar a própria meta como concluída; só a prova dos
+  quality gates fecha o passo.
+- O worker em segundo plano do `bauer dispatch` usa o mesmo quadro, `BAUER_HOME` e
+  `OLLAMA_HOST` do despachante. Com o quadro SQLite ele podia abrir o Markdown, não
+  reconhecer a meta e concluir a tarefa no lugar errado.
+
 ### O `bauer daemon` executa tarefas (Sprint 102)
 
 - **Mudança de comportamento:** o `bauer daemon` nunca pegava tarefas, porque
