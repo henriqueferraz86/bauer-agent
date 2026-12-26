@@ -5,6 +5,12 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Voz da Inworld (Sprint 104)
+
+- `BAUER_TTS_PROVIDER=inworld` e `STT_PROVIDER=inworld` usam as vozes e a transcrição da
+  Inworld, as mesmas do Bauer Voice, com `INWORLD_API_KEY`. O texto e o áudio vão para a
+  Inworld, então o modo `auto` não a escolhe e `--local` a recusa.
+
 ### Fixed
 
 - `TASKS.md` é gravado numa troca única e sob a trava do dispatcher: quem lia durante a gravação via o quadro vazio, e tarefas criadas ao mesmo tempo podiam sumir ou repetir o número.

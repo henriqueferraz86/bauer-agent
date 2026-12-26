@@ -614,6 +614,10 @@ recua automaticamente para a validação pela transcrição.
   - Google Cloud Standard: `BAUER_TTS_PROVIDER=google` + `GOOGLE_TTS_API_KEY`.
     A voz masculina brasileira padrão é `pt-BR-Standard-B`; a cobrança é por
     caracteres e o Google oferece uma franquia mensal para as vozes Standard.
+  - Inworld (a mesma do Bauer Voice): `BAUER_TTS_PROVIDER=inworld` +
+    `INWORLD_API_KEY`; voz em `INWORLD_TTS_VOICE` (padrão `Heitor`). Para a
+    transcrição, `STT_PROVIDER=inworld` com a mesma chave. O texto das respostas
+    e o áudio gravado vão para a Inworld, e por isso o modo `auto` não a usa.
 
 ### Variáveis de voz no Windows e Linux
 
