@@ -39,6 +39,17 @@ class ChatResponse(BaseModel):
     tool_calls: list[ToolCallLog] = []
 
 
+@dataclass(frozen=True)
+class ExternalTurn:
+    """Turno pedido por outro assistente (porta MCP), sem operador na conversa.
+
+    Texto dele não aprova nada, e ação sensível espera a decisão no painel em vez
+    de passar com registro, como no chat de quem está olhando a tela.
+    """
+
+    on_run: Callable[[str], None]
+
+
 @dataclass
 class ChatRouteDependencies:
     """Colaboradores já construídos pela factory de ``bauer serve``."""
@@ -95,11 +106,17 @@ def _allowlist_authorization_prompt(tool_log: list[dict] | None) -> str | None:
 
 def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
     """Cria a rota ``/chat`` e preserva os dois caminhos de execução."""
+    return build_chat(deps)[0]
+
+
+def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., Any]]:
+    """A rota ``/chat`` e a função do turno, que a porta MCP também usa."""
 
     router = APIRouter()
 
-    def run_chat_turn(req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, route, message=None):
-        approvals = deps.shell_approvals
+    def run_chat_turn(req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, route, message=None,
+                      external=None):
+        approvals = None if external else deps.shell_approvals
         if message is None:
             message = approvals.resolve(session_id, req.message, active_router) if approvals else req.message
         if message != req.message:
@@ -111,7 +128,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 session_id=session_id, run_id=run_id,
                 agent_id=resolved.get("agent_id") or "serve.chat",
             )
-        prompt = approvals.prompt(session_id, deps.effective_workspace(active_router), presented=False) if approvals else _allowlist_authorization_prompt(tool_log)
+        prompt = approvals.prompt(session_id, deps.effective_workspace(active_router), presented=False) if approvals else None if external else _allowlist_authorization_prompt(tool_log)
         return prompt or response, tool_log
 
     def mark_shell_question_presented(session_id, active_router, response):
@@ -132,6 +149,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         turn_client: Any,
         turn_model: str,
         route: Any,
+        external: ExternalTurn | None = None,
     ) -> ChatResponse | JSONResponse:
         """Executa um turno pelo Kernel, que mantém custódia da conclusão."""
         from .agno_runtime import RunRequest
@@ -141,6 +159,8 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
 
         def executor(payload: dict[str, Any]) -> dict[str, Any]:
             run_id = payload["run_id"]
+            if external:
+                external.on_run(run_id)
             if payload.get("replan_attempt"):
                 del ctx.messages[base_messages:]
                 ctx.add_ephemeral_system(
@@ -174,11 +194,11 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 if "effective_message" not in captured:
                     captured["effective_message"] = (
                         deps.shell_approvals.resolve(session_id, req.message, active_router)
-                        if deps.shell_approvals else req.message
+                        if deps.shell_approvals and not external else req.message
                     )
                 response, tool_log = run_chat_turn(
                     req, session_id, run_id, active_router, turn_model, resolved, ctx, turn_client, route,
-                    captured["effective_message"],
+                    captured["effective_message"], external,
                 )
                 formatted = deps.format_response(response)
                 deps.store.save(
@@ -207,7 +227,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 task=req.message,
                 session_id=session_id,
                 agent_id=request_agent_id,
-                input=deps.run_input(req.message, "/chat", resolved),
+                input=deps.run_input(req.message, "/mcp" if external else "/chat", resolved),
                 runtime_adapter="agno",
             ),
             executor=executor,
@@ -235,7 +255,8 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 status_code=500,
                 detail="Erro interno — consulte os logs do servidor.",
             )
-        mark_shell_question_presented(session_id, active_router, out.output or "")
+        if not external:
+            mark_shell_question_presented(session_id, active_router, out.output or "")
         return ChatResponse(
             response=out.output or "",
             session_id=session_id,
@@ -250,7 +271,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         with deps.store.turn(session_id):
             return execute_chat(req, session_id)
 
-    def execute_chat(req: ChatRequest, session_id: str):
+    def execute_chat(req: ChatRequest, session_id: str, external: ExternalTurn | None = None):
         active_router, active_project_id = deps.resolve_project_router(
             session_id, req.project_id
         )
@@ -259,7 +280,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         )
         resolved["project_id"] = active_project_id
         request_agent_id = resolved.get("agent_id") or "serve.chat"
-        session_state = {"transport": "http", "endpoint": "/chat"}
+        session_state = {"transport": "mcp" if external else "http", "endpoint": "/mcp" if external else "/chat"}
         if active_project_id:
             session_state["project_id"] = active_project_id
         deps.session_manager.get_or_create_session(
@@ -275,16 +296,18 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         if deps.kernel is not None:
             return chat_via_kernel(
                 req, session_id, active_router, resolved, request_agent_id, ctx,
-                turn_client, turn_model, route,
+                turn_client, turn_model, route, external,
             )
 
         run = deps.run_manager.create_run(
             session_id=session_id,
             agent_id=request_agent_id,
             runtime_adapter="agno",
-            input=deps.run_input(req.message, "/chat", resolved),
+            input=deps.run_input(req.message, "/mcp" if external else "/chat", resolved),
             status="running",
         )
+        if external:
+            external.on_run(run.id)
         deps.publish_selected_skill(run.id, session_id, request_agent_id, resolved)
 
         from .cost_meter import cost_sink
@@ -307,6 +330,7 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
         try:
             response, tool_log = run_chat_turn(
                 req, session_id, run.id, active_router, turn_model, resolved, ctx, turn_client, route,
+                external=external,
             )
             response = deps.format_response(response)
             deps.store.save(
@@ -319,7 +343,8 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
                 cost_estimate=round(cost.total_usd, 6), llm_calls_count=cost.calls,
                 usage_known=bool(cost.calls) and cost.usage_known,
             )
-            mark_shell_question_presented(session_id, active_router, response)
+            if not external:
+                mark_shell_question_presented(session_id, active_router, response)
             return ChatResponse(
                 response=response, session_id=session_id, model=deps.state["model"],
                 tool_calls=[ToolCallLog(**item) for item in deps.public_tool_log(tool_log)],
@@ -341,4 +366,17 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
             reset_policy_approval_wait(wait_token)
             deps.record_turn_budget(cost, run.id, request_agent_id)
 
-    return router
+    def external_turn(message: str, session_id: str, project_id: str | None, on_run: Callable[[str], None]) -> str:
+        """Turno completo para a porta MCP; devolve a resposta ou levanta o motivo."""
+        from .mcp_server import McpToolFailure
+        from .tool_router import enforced_policy
+
+        deps.metrics.chat_requests_total += 1
+        req = ChatRequest(message=message, session_id=session_id, project_id=project_id)
+        with deps.store.turn(session_id), enforced_policy():
+            result = execute_chat(req, session_id, ExternalTurn(on_run))
+        if not isinstance(result, ChatResponse):
+            raise McpToolFailure("o pedido precisa ser aprovado no painel do Bauer Agent antes de começar")
+        return result.response
+
+    return router, external_turn

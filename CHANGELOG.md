@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Bauer Agent como servidor MCP (sprint 111)
+
+- Outro assistente, como o Bauer Voice pelo Hermes, pode pedir tarefas, ver o andamento, parar e
+  consultar projetos e o quadro. Porta e chave próprias (`BAUER_MCP_KEY`); sem a chave, não sobe.
+- Quem chama por MCP não aprova nada: ação sensível espera a decisão no painel, mesmo com
+  `BAUER_SERVE_POLICY=audit`, e um "sim" em texto não vale como aceite.
+
 ### Autopilot isolado: base e prova (sprint 110, plano 070, fase 0)
 
 - Novo porteiro de modelos (`bauer.autopilot_gate`): o container do autopilot usa ChatGPT e

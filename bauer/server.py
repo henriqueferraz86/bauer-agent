@@ -1450,9 +1450,9 @@ def create_app(
         _verify_key,
     )
 
-    from .server_chat import ChatRouteDependencies, build_chat_router
+    from .server_chat import ChatRouteDependencies, build_chat
 
-    app.include_router(build_chat_router(ChatRouteDependencies(
+    chat_router, external_turn = build_chat(ChatRouteDependencies(
         verify_key=_verify_key,
         metrics=_metrics,
         store=store,
@@ -1478,7 +1478,28 @@ def create_app(
         run_agno_turn=_run_agno_turn,
         logger=_log,
         shell_approvals=shell_approvals,
-    )))
+    ))
+    app.include_router(chat_router)
+
+    from .mcp_server import KEY_ENV as _MCP_KEY_ENV
+
+    app.state.mcp_app = None
+    if mcp_key := os.environ.get(_MCP_KEY_ENV, "").strip():
+        from . import projects_registry
+        from .mcp_server import McpBackend, build_mcp_app
+        from .workspace_manager_factory import get_workspace_manager
+
+        def _mcp_run_status(run_id: str) -> str | None:
+            run = run_manager.get_run(run_id)
+            return run.status if run is not None else None
+
+        app.state.mcp_app = build_mcp_app(McpBackend(
+            run_turn=external_turn,
+            run_status=_mcp_run_status,
+            cancel_run=run_manager.cancel_run,
+            projects=lambda: projects_registry.list_projects(enrich=False),
+            tasks=lambda pid: get_workspace_manager(_resolve_project_router(None, pid)[0].workspace).list_tasks(),
+        ), mcp_key)
 
     @app.post("/transcribe")
     async def transcribe(
@@ -2815,9 +2836,17 @@ def run_server(
     if pid_file is not None:
         _Path(pid_file).parent.mkdir(parents=True, exist_ok=True)
         _Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+    mcp_server = None
+    if (mcp_app := getattr(getattr(app, "state", None), "mcp_app", None)) is not None:
+        from .mcp_server import DEFAULT_PORT, serve_in_background
+
+        mcp_server = serve_in_background(
+            mcp_app, os.environ.get("BAUER_MCP_HOST", "127.0.0.1"), int(os.environ.get("BAUER_MCP_PORT", DEFAULT_PORT)))
     try:
         uvicorn.run(app, host=host, port=port)
     finally:
+        if mcp_server is not None:
+            mcp_server.should_exit = True
         if pid_file is not None:
             try:
                 _Path(pid_file).unlink(missing_ok=True)

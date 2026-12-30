@@ -99,12 +99,14 @@ services:
     ports:
       - "8000:8000"                        # único serviço exposto
       - "127.0.0.1:1455:1455"              # callback local do login OpenAI/ChatGPT
+      - "127.0.0.1:8011:8011"              # MCP; só responde com BAUER_MCP_KEY no .env
     environment:
       - PYTHONUNBUFFERED=1
       - OLLAMA_HOST=http://ollama:11434    # Ollama interno
       - BAUER_HOME=/app/memory/bauer-home # tokens OAuth persistem no volume
       - BAUER_SERVE_TURN_TIMEOUT=3600 # limite do stream: 60 minutos
       - BAUER_OAUTH_CALLBACK_HOST=0.0.0.0 # publicado só no loopback do host
+      - BAUER_MCP_HOST=0.0.0.0            # idem
     depends_on:
       ollama:
         condition: service_healthy
