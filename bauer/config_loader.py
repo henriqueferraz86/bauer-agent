@@ -151,7 +151,7 @@ class OpencodeSection(_StrictSection):
 
     Endpoint: https://opencode.ai/zen/v1 (OpenAI-compatible)
     API key:  public (sem custo, sem cadastro)
-    Modelos:  deepseek-v4-flash-free, mimo-v2.5-free, nemotron-3-super-free, big-pickle
+    Modelos:  deepseek-v4.1-flash-free, mimo-v2.6-flash-free, nemotron-3.5-lightning-free, big-pickle
     """
     timeout_seconds: int = Field(ge=1, le=600, default=60)
 
