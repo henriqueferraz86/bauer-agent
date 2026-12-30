@@ -59,6 +59,7 @@ import logging
 import os
 import re
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -94,6 +95,9 @@ from .tools.web import WebToolsMixin
 from .unicode_utils import sanitize_surrogates as _sanitize_surrogates
 
 _POLICY_APPROVAL_WAIT: ContextVar[bool] = ContextVar("policy_approval_wait", default=False)
+# Turno sem operador na conversa (porta MCP): vale "enforce" mesmo que o router,
+# compartilhado com o painel, esteja em "audit" ou "off".
+_POLICY_ENFORCED: ContextVar[bool] = ContextVar("policy_enforced", default=False)
 
 
 def set_policy_approval_wait(enabled: bool):
@@ -102,6 +106,16 @@ def set_policy_approval_wait(enabled: bool):
 
 def reset_policy_approval_wait(token) -> None:
     _POLICY_APPROVAL_WAIT.reset(token)
+
+
+@contextmanager
+def enforced_policy():
+    """Neste contexto, ação que pede aprovação espera a decisão, sem passar sozinha."""
+    token = _POLICY_ENFORCED.set(True)
+    try:
+        yield
+    finally:
+        _POLICY_ENFORCED.reset(token)
 
 
 logger = logging.getLogger(__name__)
@@ -1603,7 +1617,8 @@ class ToolRouter(
                 raise ToolError(f"run is terminal: {run.status}")
             if run.session_id != self._runtime_session_id:
                 raise ToolError("runtime session does not match run")
-        wait_for_approval = self._wait_for_policy_approval or _POLICY_APPROVAL_WAIT.get()
+        policy_mode = "enforce" if _POLICY_ENFORCED.get() else self._policy_mode
+        wait_for_approval = self._wait_for_policy_approval or _POLICY_APPROVAL_WAIT.get() or _POLICY_ENFORCED.get()
         control = current_control()
         telegram_wait = bool(
             wait_for_approval and control is not None
@@ -1666,7 +1681,7 @@ class ToolRouter(
                         logger.debug("capability approval summary failed: %s", type(exc).__name__)
             needs_command_approval = False
             if (tool_name == "run_command" and self._shell_runner is not None
-                    and (wait_for_approval or self._policy_mode == "enforce")):
+                    and (wait_for_approval or policy_mode == "enforce")):
                 from .shell_runner import BlockedCommandError, validate_command_syntax
 
                 command = args.get("command", "")
@@ -1706,7 +1721,7 @@ class ToolRouter(
                 # Escrita externa (ALWAYS_ASK_OPERATIONS) nunca é auto-aprovada.
                 from .core.policy.engine import ALWAYS_ASK_OPERATIONS
 
-                if (self._policy_mode == "audit" and not needs_command_approval
+                if (policy_mode == "audit" and not needs_command_approval
                         and operation not in ALWAYS_ASK_OPERATIONS):
                     if self._event_bus is not None:
                         self._event_bus.publish(
@@ -1904,7 +1919,7 @@ class ToolRouter(
         # current execution via ContextVar. Do not mutate this shared router:
         # other concurrent channels and direct CLI callers keep their own
         # configured policy behavior.
-        if self._restricted_builtin_only or self._policy_enabled or _POLICY_APPROVAL_WAIT.get():
+        if self._restricted_builtin_only or self._policy_enabled or _POLICY_APPROVAL_WAIT.get() or _POLICY_ENFORCED.get():
             approved_call = self._evaluate_runtime_policy(name, args) is True
         checkpoint_execution()
         approved_shell_tool = name == "run_command" or (
