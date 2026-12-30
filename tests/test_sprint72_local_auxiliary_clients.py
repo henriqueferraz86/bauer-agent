@@ -508,6 +508,7 @@ CONSTRUCAO_PERMITIDA = {
     "bauer/cli.py": (1, "bauer doctor: comando próprio, sem --local"),
     "bauer/learning_engine.py": (1, "usa model.provider principal (local sob --local)"),
     "bauer/core/runtime/adapters/agno_adapter.py": (1, "modelo do turno Agno (principal)"),
+    "bauer/autopilot_gate.py": (1, "porteiro: processo próprio, sem --local; só modelos liberados pelo operador"),
 }
 
 _SITE = re.compile(r"\b(OpenAIClient|AnthropicClient|ChatGPTBackendClient)\(|openai\.OpenAI\(|_build_client_for_provider\(")

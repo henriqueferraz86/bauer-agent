@@ -81,6 +81,7 @@ de STOP, e atualize sua linha de status ao concluir.
 | [067](067-agno-conectores-fase-2.md) | Catálogo Agno, fase 2: extras opcionais para os toolkits de leitura (Wikipedia, arXiv, yfinance, YouTube, busca com chave, SearXNG, AWS, Kubernetes) e conectores de escrita sob aprovação (Slack, Linear, GitLab) | Agentes, tools | P2 | M (sprints 73–75) | 057 e 064 mesclados | DONE (PRs #171 e #172; passo de CI dos extras pendente de token com escopo `workflow`) |
 | [068](068-runtime-sqlite-conexoes.md) | Reutilizar as conexões SQLite do runtime em vez de abrir e fechar uma por operação: menos latência por evento e fim do travamento intermitente no Windows | Runtime, CI | P2 | M (sprint 76) | 064 mesclado | DONE (sprint 76: pool por arquivo com âncora e limite LRU; conexões por turno de 279 para 29; 5 runs seguidas verdes nos dois jobs do Windows em `125dd3d`) |
 | [069](069-agno-runtime-unico.md) | Agno como runtime único: remover o motor `bauer_native` e o Bauer Kernel, levando a governança para hooks do Agno | Agentes, execução governada | P1 | XXL (8 fases) | Sprints 35–40 (062); substitui a ADR 001 pela ADR 002 | IN PROGRESS (fase 0 concluída na sprint 86) |
+| [070](070-autopilot-por-projeto.md) | Autopilot por projeto: container isolado, porteiro de modelos e controle pelo painel | Autopilot, segurança | P1 | XL (5 fases) | Sprint 103 | IN PROGRESS (fase 0 concluída na sprint 110) |
 
 Status válidos: `TODO` | `IN PROGRESS` | `DONE` | `BLOCKED (motivo)` | `REJECTED (motivo)`
 
