@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .card_edit import revision, running
 from .privacy import redact_data, redact_text
 
 MAX_EVENTS = 50
@@ -38,14 +39,16 @@ def board_view(tasks: list[Any], workspace: str | Path) -> dict[str, Any]:
 def card_view(task: Any, workspace: str | Path) -> dict[str, Any]:
     meta = task.metadata or {}
     events, runs = _history(workspace, task.id)
-    return redact_data({
+    # Mascarado aqui significa que salvar o campo trocaria o original pela máscara.
+    masked = [key for key in ("title", "description", "assignee") if redact_data(getattr(task, key)) != getattr(task, key)]
+    return {"revision": revision(task), "masked": masked, "running": running(task), **redact_data({
         "id": task.id, "title": task.title, "status": task.status, "description": task.description,
         "priority": task.priority, "assignee": task.assignee, "parent_id": task.parent_id, "spec_id": task.spec_id,
         "created_at": task.created_at, "last_error": str(meta.get("last_error") or ""),
         "comments": [{"at": str(item.get("at") or ""), "author": str(item.get("author") or ""),
                       "text": str(item.get("text") or "")} for item in task.comments],
         "events": events, "runs": runs,
-    })
+    })}
 
 
 def _last_moves(workspace: str | Path) -> dict[str, str]:

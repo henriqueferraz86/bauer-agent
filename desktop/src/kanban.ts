@@ -10,6 +10,8 @@ export interface Board {
 export interface CardDetail {
   id: string; title: string; status: string; description: string; priority: string; assignee: string;
   parent_id: string; spec_id: string; created_at: string; last_error: string;
+  revision: string; masked: string[]; running: boolean; can_detail: boolean;
+  detail: { status: "" | "running" | "failed"; since: string; error: string };
   comments: { at: string; author: string; text: string }[];
   events: { at: string; type: string; actor: string; from: string; to: string; message: string }[];
   runs: { status: string; started_at: string; finished_at: string; summary: string; error: string }[];
@@ -20,6 +22,25 @@ export const COLUMNS: [string, string][] = [
   ["BLOCKED", "Bloqueada"], ["DONE", "Concluída"], ["FAILED", "Falhou"],
 ];
 export const columnLabel = (status: string) => COLUMNS.find(([key]) => key === status)?.[1] ?? status;
+
+export interface TrashCard { id: string; title: string; status: string; deleted_at: string }
+export interface CardFields { title: string; description: string; priority: string; assignee: string }
+export const EMPTY_CARD: CardFields = { title: "", description: "", priority: "medium", assignee: "" };
+export const PRIORITIES = ["critical", "high", "medium", "low"];
+
+/** Endereço do quadro com o projeto que está na tela, nunca o ativo no momento. */
+export const kanbanUrl = (project: string, path = "", query: Record<string, string> = {}) => {
+  const params = new URLSearchParams({ ...(project ? { project_id: project } : {}), ...query }).toString();
+  return `/api/kanban${path}${params ? `?${params}` : ""}`;
+};
+export const cardFields = (card: CardFields): CardFields =>
+  ({ title: card.title, description: card.description, priority: card.priority, assignee: card.assignee });
+/** Só o que a pessoa mudou vai para o servidor. */
+export function changedFields(before: CardFields, after: CardFields): Partial<CardFields> {
+  return Object.fromEntries(Object.entries(after).filter(([key, value]) => before[key as keyof CardFields] !== value));
+}
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^\d+: /, "");
+export const isConflict = (err: unknown) => err instanceof Error && err.message.startsWith("409: ") && err.message.includes("mudou enquanto");
 
 const PRIORITY: Record<string, string> = { critical: "crítica", urgent: "urgente", high: "alta", medium: "média", low: "baixa" };
 export const priorityLabel = (value: string) => PRIORITY[value?.toLowerCase()] ?? value;
@@ -43,6 +64,13 @@ export function eventText(event: CardDetail["events"][number]): string {
   if (event.to && event.to !== event.from) {
     return event.from ? `${columnLabel(event.from)} → ${columnLabel(event.to)}` : `Movida para ${columnLabel(event.to)}`;
   }
+  if (event.type === "task.edited") {
+    const fields: Record<string, string> = { title: "título", description: "descrição", priority: "prioridade", assignee: "responsável" };
+    const names = event.message.split(", ").map((key) => fields[key] ?? key).join(", ");
+    return event.actor === "bauer" ? `Bauer detalhou o card (${names})` : `Editado: ${names}`;
+  }
+  if (event.type === "task.deleted") return "Enviado para a lixeira";
+  if (event.type === "task.restored") return "Recuperado da lixeira";
   if (event.type === "task.commented") return "Comentário adicionado";
   if (event.type === "task.metadata_updated") return "Dados do card atualizados";
   if (event.type === "task.created") return "Card criado";

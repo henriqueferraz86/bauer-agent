@@ -20,7 +20,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+from . import card_edit
 from .task_file import TaskFileLock, read_board, write_board
+from .workspace_errors import WorkspaceError as WorkspaceError
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -80,10 +82,6 @@ class Task:
     created_at: str = ""
     comments: list[dict[str, str]] = field(default_factory=list)
     metadata: dict[str, str] = field(default_factory=dict)
-
-
-class WorkspaceError(Exception):
-    """Erro do workspace manager."""
 
 
 class _BoardLock(TaskFileLock):
@@ -175,8 +173,8 @@ class WorkspaceManager:
         if not self.tasks_file.exists():
             self.init_project("Projeto")
 
-        existing = self.list_tasks()
-        task_id = str(len(existing) + 1).zfill(3)
+        title = _single_line(title)
+        task_id = self._next_id()
         ts = _today()
 
         priority = (priority or "medium").strip().lower()
@@ -204,7 +202,7 @@ class WorkspaceManager:
                 extra_metadata[meta_key] = meta_value
                 block += f"{meta_key}: {meta_value}\n"
         if description.strip():
-            block += f"\n{description.strip()}\n"
+            block += f"\n{escape_description(description)}\n"
         block += "\n---\n"
 
         write_board(self.tasks_file, read_board(self.tasks_file) + block)
@@ -314,7 +312,7 @@ class WorkspaceManager:
                     current_comments.append(_parse_comment(line[8:].strip()))
                     continue
                 if line.strip() != "---":
-                    desc_lines.append(line.rstrip())
+                    desc_lines.append(_unescape_line(line.rstrip()))
 
         if current_id:
             tasks.append(Task(
@@ -443,6 +441,74 @@ class WorkspaceManager:
         )
         return task
 
+    def _next_id(self) -> str:
+        """Número nunca usado: o de um card excluído misturaria os dois históricos."""
+        used = [task.id for task in self.list_tasks()] + [item["id"] for item in self._trash().trash_list()]
+        return str(max((int(item) for item in used if item.isdigit()), default=0) + 1).zfill(3)
+
+    def _trash(self) -> Any:
+        from .kanban_store import KanbanStore
+
+        return KanbanStore(self.workspace)
+
+    @_locked
+    def edit_task(
+        self, task_id: str, *, title: str | None = None, description: str | None = None,
+        priority: str | None = None, assignee: str | None = None,
+        expected_revision: str | None = None, actor: str = "usuario",
+    ) -> Task:
+        """Troca o que a pessoa edita. Com ``expected_revision``, não passa por cima de outra mudança."""
+        task = self.get_task(task_id)
+        changes = card_edit.clean_changes(
+            {"title": title, "description": description, "priority": priority, "assignee": assignee})
+        card_edit.ensure_free(task, expected_revision)
+        before = {key: getattr(task, key) for key, value in changes.items() if getattr(task, key) != value}
+        if not before:
+            return task
+
+        def _apply(block: str) -> str:
+            if "title" in before:
+                heading, rest = block.split("\n", 1)
+                block = f"{heading[:heading.index(']') + 1]} {changes['title']}\n{rest}"
+            fields: dict[str, str] = {key: changes[key] for key in ("priority", "assignee") if key in before}
+            block = _upsert_metadata(block, fields) if fields else block
+            return _replace_description(block, changes["description"]) if "description" in before else block
+
+        edited = self._modify_task_block(task.id, _apply)
+        self._append_event_safe(task.id, "task.edited", actor=actor, message=", ".join(before), metadata={"previous": before})
+        return edited
+
+    @_locked
+    def delete_task(self, task_id: str, *, expected_revision: str | None = None, actor: str = "usuario") -> Task:
+        """Manda para a lixeira. O card sai do quadro só depois de estar guardado."""
+        task = self.get_task(task_id)
+        card_edit.ensure_free(task, expected_revision)
+        card_edit.ensure_no_dependents(task.id, self.list_tasks())
+        text = read_board(self.tasks_file)
+        start, end = _find_task_block_span(text, task.id)
+        self._trash().trash_put(task.id, title=task.title, status=task.status, block=text[start:end])
+        write_board(self.tasks_file, text[:start] + text[end:])
+        self._append_event_safe(task.id, "task.deleted", actor=actor, message=task.title)
+        return task
+
+    def list_trash(self) -> list[dict[str, str]]:
+        on_board = {task.id for task in self.list_tasks()}
+        return [{key: item[key] for key in ("id", "title", "status", "deleted_at")}
+                for item in self._trash().trash_list() if item["id"] not in on_board]
+
+    @_locked
+    def restore_task(self, task_id: str, *, actor: str = "usuario") -> Task:
+        task_id = _normalize_task_id(task_id)
+        trash = self._trash()
+        item = next((row for row in trash.trash_list() if row["id"] == task_id), None)
+        if item is None:
+            raise WorkspaceError("Este card não está na lixeira.")
+        if not any(task.id == task_id for task in self.list_tasks()):
+            write_board(self.tasks_file, read_board(self.tasks_file).rstrip("\n") + "\n\n" + item["block"].strip() + "\n")
+        trash.trash_remove(task_id)
+        self._append_event_safe(task_id, "task.restored", actor=actor, message=item["title"])
+        return self.get_task(task_id)
+
     def get_task(self, task_id: str) -> Task:
         """Retorna uma tarefa por ID, aceitando '001' ou alias 'T0001'."""
         task_id = _normalize_task_id(task_id)
@@ -527,6 +593,33 @@ def _parse_comment(value: str) -> dict[str, str]:
     if len(parts) == 3:
         return {"at": parts[0], "author": parts[1], "text": parts[2]}
     return {"at": "", "author": "", "text": value.strip()}
+
+
+def _is_reserved(line: str) -> bool:
+    """A linha seria lida como parte do quadro, e não como texto da descrição."""
+    key, sep, _ = line.partition(":")
+    return (line.strip() == "---" or _HEADING_RE.match(line) is not None
+            or bool(sep) and key.strip().lower() in _META_KEYS | {"id", "criado", "spec", "comment"})
+
+
+def escape_description(text: str) -> str:
+    """Descrição pronta para o ``TASKS.md``: linha que o quadro entenderia ganha uma barra."""
+    lines = [line.rstrip() for line in text.strip().splitlines()]
+    return "\n".join("\\" + line if _is_reserved(line.lstrip("\\")) else line for line in lines)
+
+
+def _unescape_line(line: str) -> str:
+    return line[1:] if line.startswith("\\") and _is_reserved(line.lstrip("\\")) else line
+
+
+def _replace_description(block: str, description: str) -> str:
+    heading, *rest = block.splitlines()
+    fields = [line for line in rest if _is_reserved(line) and line.strip() != "---"]
+    comments = [line for line in fields if line.startswith("comment:")]
+    out = [heading, *(line for line in fields if not line.startswith("comment:"))]
+    if description.strip():
+        out += ["", escape_description(description)]
+    return "\n".join([*out, *comments, "", "---"]) + "\n\n"
 
 
 def _find_task_block_span(text: str, task_id: str) -> tuple[int, int]:

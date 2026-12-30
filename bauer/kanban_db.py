@@ -63,10 +63,12 @@ STATUS_REVIEW    = "review"
 STATUS_DONE      = "done"
 STATUS_ARCHIVED  = "archived"
 STATUS_FAILED    = "failed"
+STATUS_TRASHED   = "trashed"  # na lixeira: fora das listas, recuperável
 
 VALID_STATUSES: frozenset[str] = frozenset({
     STATUS_TRIAGE, STATUS_TODO, STATUS_READY, STATUS_BLOCKED,
     STATUS_RUNNING, STATUS_REVIEW, STATUS_DONE, STATUS_ARCHIVED, STATUS_FAILED,
+    STATUS_TRASHED,
 })
 
 # Terminal statuses — won't transition further without manual intervention.
@@ -537,6 +539,9 @@ def list_tasks(
     if status is not None:
         clauses.append("t.status = ?")
         params.append(_normalize_status(status))
+    else:
+        clauses.append("t.status != ?")
+        params.append(STATUS_TRASHED)
     if assignee is not None:
         clauses.append("t.assignee = ?")
         params.append(assignee)
