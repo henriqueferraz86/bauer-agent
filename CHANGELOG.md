@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Autopilot isolado: base e prova (sprint 110, plano 070, fase 0)
+
+- Novo porteiro de modelos (`bauer.autopilot_gate`): o container do autopilot usa ChatGPT e
+  OpenRouter sem receber login nem chave, com limite de pedidos, tokens, custo e tempo.
+- Internet só por HTTPS e só para endereços públicos; rede da casa, VPN, host e outros containers
+  ficam fora de alcance, sem mudar o firewall da máquina.
+- `scripts/check_autopilot_isolation.py` tenta escapar do container e relata o que conseguiu.
+- Nada disso está ligado ao autopilot ainda; ele continua desligado.
+
 ### Catálogo do Agno enxuto e Finanças no chat (Sprint 109)
 
 - 53 itens que repetem o Bauer ou são peças internas do Agno saem da tela. Continuam
