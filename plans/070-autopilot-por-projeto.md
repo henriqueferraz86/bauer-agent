@@ -1,6 +1,6 @@
 # Plano 070: autopilot por projeto, isolado e controlado pelo painel
 
-**Situação:** aprovado em 30/12/2026. Fase 0 concluída (sprint 110). O autopilot continua desligado.
+**Situação:** aprovado em 30/12/2026. Fases 0 (sprint 110) e 1 (sprint 115) concluídas. O autopilot continua desligado.
 
 ## O que você vai ter
 

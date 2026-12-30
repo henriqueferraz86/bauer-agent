@@ -14,6 +14,14 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 - `bauer runtime wait-idle` espera os pedidos em andamento antes de atualizar.
 - Teste do Daemon espera mais no Windows do CI, que às vezes leva mais de 20 s para abrir um worker.
 
+### Autopilot dentro do container (sprint 115, plano 070, fase 1)
+
+- `bauer autopilot run` trabalha uma meta em uma cópia do projeto, em container isolado, e guarda o que
+  mudou para revisão. A pasta original não é alterada. `list` e `show` mostram as execuções.
+- Usa a assinatura do ChatGPT ou o OpenRouter pelo porteiro, com limite de tempo, pedidos, tokens e custo,
+  e reserva opcional. O container não recebe login nem chave.
+- Sem isolamento disponível, não liga. Nada disso roda sozinho.
+
 ### Tarefas agendadas (sprint 114)
 
 - Nova aba em Autonomia contínua: o que está agendado, projeto ou "sem projeto", próxima execução,
