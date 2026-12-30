@@ -24,7 +24,39 @@ pytestmark = pytest.mark.skipif(
 )
 
 OPENCODE_HOST = "https://opencode.ai/zen"
-OPENCODE_MODEL = "deepseek-v4-flash-free"
+
+
+@pytest.fixture(scope="module")
+def modelo() -> str:
+    """Primeiro modelo oferecido pelo Bauer que o provedor aceita agora.
+
+    Nome que saiu do catálogo é defeito nosso e falha. Cota gratuita esgotada ou
+    modelo fora do ar é do provedor: pula, dizendo o motivo.
+    """
+    from bauer.model_switcher import OPENCODE_MODELS
+    from bauer.openai_client import OpenAIClientError
+
+    client = _make_client()
+    oferecidos = [nome for nome, _ in OPENCODE_MODELS]
+    fora = sorted(set(oferecidos) - set(client.list_models()))
+    assert not fora, f"modelos que o provedor não lista mais: {fora}"
+    recusas = []
+    for nome in oferecidos:
+        try:
+            if "".join(client.chat_stream(nome, [{"role": "user", "content": "Responda apenas: OK"}])).strip():
+                return nome
+            recusas.append(f"{nome}: resposta vazia")
+        except OpenAIClientError as exc:
+            texto = str(exc)
+            if "Model is unavailable" in texto:
+                recusas.append(f"{nome}: fora do ar")
+            elif "429" in texto or "FreeUsageLimit" in texto:
+                recusas.append(f"{nome}: cota gratuita esgotada")
+            else:
+                raise
+    if all("resposta vazia" in r for r in recusas):
+        pytest.fail("todos os modelos responderam vazio")
+    pytest.skip("provedor gratuito indisponível — " + " | ".join(recusas))
 
 
 def _make_client():
@@ -37,29 +69,29 @@ def _make_client():
 
 
 class TestSmokeOpencode:
-    def test_chat_simples_responde(self):
+    def test_chat_simples_responde(self, modelo):
         client = _make_client()
         parts = list(client.chat_stream(
-            OPENCODE_MODEL,
+            modelo,
             [{"role": "user", "content": "Responda apenas: OK"}],
         ))
         response = "".join(parts)
         assert response.strip(), "provider real retornou resposta vazia"
 
-    def test_multi_turn_nao_retorna_vazio(self):
+    def test_multi_turn_nao_retorna_vazio(self, modelo):
         """Regressão do bug gemma4: 2º turno retornava vazio."""
         client = _make_client()
         messages = [{"role": "user", "content": "Diga 'um'"}]
-        r1 = "".join(client.chat_stream(OPENCODE_MODEL, messages))
+        r1 = "".join(client.chat_stream(modelo, messages))
         assert r1.strip()
         messages += [
             {"role": "assistant", "content": r1},
             {"role": "user", "content": "Agora diga 'dois'"},
         ]
-        r2 = "".join(client.chat_stream(OPENCODE_MODEL, messages))
+        r2 = "".join(client.chat_stream(modelo, messages))
         assert r2.strip(), "segundo turno retornou vazio (bug classe gemma4)"
 
-    def test_compressao_forcada_e_retry(self):
+    def test_compressao_forcada_e_retry(self, modelo):
         """force_compress num histórico real seguido de chamada real."""
         from bauer.context_manager import ContextManager
 
@@ -88,5 +120,5 @@ class TestSmokeOpencode:
         assert ctx.used_tokens < before
         # Pós-compressão o modelo ainda responde
         ctx.add_user("Responda apenas: FIM")
-        parts = list(client.chat_stream(OPENCODE_MODEL, ctx.get_payload()))
+        parts = list(client.chat_stream(modelo, ctx.get_payload()))
         assert "".join(parts).strip()

@@ -261,7 +261,7 @@ openrouter:
 opencode:
   timeout_seconds: 60
   # Env var: OPENCODE_API_KEY (opcional; "public" se omitido)
-  # Modelos: deepseek-v4-flash-free, mimo-v2.5-free, big-pickle
+  # Modelos: deepseek-v4.1-flash-free, mimo-v2.6-flash-free, big-pickle
 
 
 # =============================================================================

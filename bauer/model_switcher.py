@@ -128,10 +128,10 @@ GROQ_MODELS: list[tuple[str, str]] = [
 ]
 
 OPENCODE_MODELS: list[tuple[str, str]] = [
-    ("deepseek-v4-flash-free",  "DeepSeek V4 Flash — gratuito, rápido (recomendado)"),
-    ("mimo-v2.5-free",          "MiMo 2.5 — raciocínio, gratuito"),
-    ("nemotron-3-super-free",   "Nemotron 3 Super — NVIDIA, gratuito"),
-    ("big-pickle",              "Big Pickle — opencode flagship, gratuito"),
+    ("deepseek-v4.1-flash-free",    "DeepSeek V4.1 Flash — gratuito, rápido (recomendado)"),
+    ("mimo-v2.6-flash-free",        "MiMo 2.6 Flash — gratuito"),
+    ("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning — NVIDIA, gratuito"),
+    ("big-pickle",                  "Big Pickle — opencode flagship, gratuito"),
 ]
 
 ANTHROPIC_MODELS: list[tuple[str, str]] = [

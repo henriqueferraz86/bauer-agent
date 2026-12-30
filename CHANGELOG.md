@@ -5,6 +5,11 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Modelos gratuitos do OpenCode Zen (Sprint 105)
+
+- A lista de modelos gratuitos usava nomes que saíram do ar, inclusive o recomendado.
+  O teste semanal com provedor real agora confere a lista com o catálogo do provedor.
+
 ### Voz da Inworld (Sprint 104)
 
 - `BAUER_TTS_PROVIDER=inworld` e `STT_PROVIDER=inworld` usam as vozes e a transcrição da
