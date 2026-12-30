@@ -93,7 +93,7 @@ export default function ClaudeCodeCard() {
             Autorize na janela que abriu (ou <a href={loginUrl} target="_blank" rel="noreferrer">abra o link</a>) e cole aqui o código mostrado:
           </label>
           <div className="row" style={{ gap: 8, marginTop: 6 }}>
-            <input id="claude-code" className="input" type="password" autoComplete="off" style={{ flex: 1 }}
+            <input id="claude-code" className="in" type="password" autoComplete="off" style={{ flex: 1 }}
               value={code} onChange={(e) => setCode(e.target.value)} />
             <button className="btn primary" type="submit" disabled={busy || !code.trim()}>
               {busy ? "Conectando…" : "Concluir"}
