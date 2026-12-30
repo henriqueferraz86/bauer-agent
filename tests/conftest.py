@@ -308,3 +308,16 @@ def modelo_do_cliente(monkeypatch):
         return modelo
 
     monkeypatch.setattr(AgnoRuntimeAdapter, "_build_model", constroi)
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI: fica só com a parte da suíte desta máquina (ver tests/sharding.py)."""
+    from tests.sharding import parse_shard, shard_of
+
+    shard = parse_shard(os.environ.get("BAUER_TEST_SHARD", ""))
+    if shard is None:
+        return
+    index, total = shard
+    keep = [item for item in items if shard_of(item.nodeid, total) == index]
+    config.hook.pytest_deselected(items=[i for i in items if shard_of(i.nodeid, total) != index])
+    items[:] = keep
