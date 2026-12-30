@@ -282,9 +282,9 @@ jobs:
         run: npm audit --audit-level=high
 
   tauri-build:
-    # Build do app nativo (Bauer Desktop Fase 2 — Tauri) nos 3 SOs.
+    # Build do app nativo (Bauer Desktop Fase 2 — Tauri) em Windows e Linux; Mac não é alvo.
     # Em runners limpos (sem WDAC) o binário executa e o bundle é gerado.
-    # macOS/Linux non-blocking enquanto a toolchain cross-platform estabiliza.
+    # Linux non-blocking enquanto a toolchain cross-platform estabiliza.
     name: Tauri build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os != 'windows-latest' }}
@@ -293,7 +293,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
 
     steps:
       - name: Checkout

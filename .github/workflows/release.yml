@@ -1,6 +1,6 @@
 name: Release
 
-# Corta uma release do Bauer Desktop (app nativo Tauri) nos 3 SOs.
+# Corta uma release do Bauer Desktop (app nativo Tauri) em Windows e Linux.
 #   - push de tag v*  → cria uma GitHub Release DRAFT + latest.json (auto-update).
 #   - workflow_dispatch → só builda (sem release), para validar o pipeline.
 #
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
 
     steps:
       - name: Checkout
