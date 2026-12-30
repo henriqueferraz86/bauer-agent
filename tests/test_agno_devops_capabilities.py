@@ -264,5 +264,5 @@ def test_kubernetes_requires_explicit_context_and_namespace(tmp_path, monkeypatc
 
 def test_sdk_devops_toolkits_are_incompatible():
     rows = {row["id"]: row for row in catalog_entries()}
-    for capability_id in ("agno.docker", "agno.aws_lambda", "agno.aws_ses"):
+    for capability_id in ("agno.docker",):
         assert rows[capability_id]["state"] == "incompatible"

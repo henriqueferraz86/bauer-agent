@@ -80,7 +80,11 @@ class AgnoCapabilityCatalog:
         ]
         known = {entry["id"] for entry in entries}
         entries.extend(
-            entry for entry in catalog_entries(agent_tools=list(enabled)) if entry["id"] not in known
+            entry for entry in catalog_entries(agent_tools=list(enabled))
+            # Duplicatas do Bauer e peças internas do SDK só poluem a tela. A
+            # policy continua registrada: seguem recusadas se alguém as citar,
+            # e ``bauer tools capabilities`` ainda mostra o motivo.
+            if entry["id"] not in known and entry["review"] != "incompatible"
         )
         return sorted(entries, key=lambda item: (str(item["category"]), str(item["name"])))
 

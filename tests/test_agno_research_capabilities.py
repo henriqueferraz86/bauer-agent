@@ -53,7 +53,7 @@ def _tools(adapter: AgnoRuntimeAdapter, ref: str) -> dict:
 
 def test_url_fetchers_are_incompatible_and_point_to_bauer_web_fetch():
     rows = {row["id"]: row for row in catalog_entries()}
-    for capability_id in ("agno.website", "agno.jina", "agno.firecrawl", "agno.webbrowser", "agno.api"):
+    for capability_id in ("agno.website", "agno.jina", "agno.crawl4ai", "agno.webbrowser", "agno.api"):
         assert rows[capability_id]["state"] == "incompatible"
         assert "bauer.web_fetch" in rows[capability_id]["reason"]
     from bauer.core.runtime.agno_catalog import AgnoCapabilityCatalog

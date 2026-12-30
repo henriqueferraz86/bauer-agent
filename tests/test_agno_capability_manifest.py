@@ -11,7 +11,7 @@ import importlib
 import pytest
 
 from bauer.core.runtime.agno_capabilities.catalog import _REF
-from bauer.core.runtime.agno_capabilities.discovery import discover_sdk_modules, module_spec_exists
+from bauer.core.runtime.agno_capabilities.discovery import discover_sdk_modules
 from bauer.core.runtime.agno_capabilities.manifest import reviewed_policies
 
 pytest.importorskip("agno")
@@ -38,10 +38,11 @@ def test_every_reviewed_sdk_action_exists_in_installed_agno():
         missing = [a.name for a in policy.actions if a.name not in discovered]
         if not missing:
             continue
-        # Inherited tools (e.g. DuckDuckGoTools ← WebSearchTools): check the class.
-        if not all(module_spec_exists(dep) for dep in policy.requires):
+        # Inherited tools (DuckDuckGoTools ← WebSearchTools) or tools registered by name (FinanceTools): check the class.
+        try:
+            cls = getattr(importlib.import_module(policy.module), policy.class_name)
+        except ImportError:
             pytest.fail(f"{policy.id}: ações {missing} não encontradas por AST e dependência ausente")
-        cls = getattr(importlib.import_module(policy.module), policy.class_name)
         assert all(callable(getattr(cls, name, None)) for name in missing), (policy.id, missing)
 
 

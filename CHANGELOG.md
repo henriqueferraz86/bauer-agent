@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Catálogo do Agno enxuto e Finanças no chat (Sprint 109)
+
+- 53 itens que repetem o Bauer ou são peças internas do Agno saem da tela. Continuam
+  recusados se alguém os citar; `bauer tools capabilities` ainda mostra o motivo.
+- 15 itens com uso próprio (coleta de sites, código remoto, BigQuery, Redshift, Neo4j,
+  Docling, MoviePy, AWS) passam de incompatíveis a bloqueados, com o que falta adaptar.
+- **Finanças**, só leitura: cotações, histórico, balanços e notícias pelo Yahoo Finance.
+  O chat recebe as consultas quando a imagem é montada com `YFINANCE_VERSION`.
+
 ### CI mais rápido (Sprint 108)
 
 - Os testes do Windows rodam em quatro partes simultâneas, a cobertura sai da própria

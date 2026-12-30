@@ -42,7 +42,7 @@ const CAPABILITY_STATE_LABELS: Record<string, string> = {
   adapter_required: "adapter necessário",
   dependency_missing: "dependência ausente",
   needs_configuration: "precisa configurar",
-  blocked_by_policy: "bloqueada por policy",
+  blocked_by_policy: "bloqueada · falta adaptar",
   incompatible: "incompatível",
   unreviewed: "não revisada · inativa",
 };
@@ -154,7 +154,7 @@ export default function Agents() {
                   {capability.id} · ações: {capability.actions.join(", ") || "a classificar"}
                   {capability.state === "dependency_missing" && capability.package && ` · dependência: ${capability.package}`}
                   {capability.missing && capability.missing.length > 0 && ` · faltando: ${capability.missing.join(", ")}`}
-                  {(capability.state === "incompatible" || capability.state === "unreviewed") && capability.reason && ` · ${capability.reason}`}
+                  {["incompatible", "unreviewed", "blocked_by_policy"].includes(capability.state) && capability.reason && ` · ${capability.reason}`}
                   {enabledAgents.length > 0 && ` · agentes: ${enabledAgents.join(", ")}`}
                 </div>
               </div>

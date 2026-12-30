@@ -411,9 +411,6 @@ for _capability_id, _title in (
     ("agno.sql", "SQLTools"),
     ("agno.postgres", "PostgresTools"),
     ("agno.duckdb", "DuckDbTools"),
-    ("agno.redshift", "RedshiftTools"),
-    ("agno.neo4j", "Neo4jTools"),
-    ("agno.google.bigquery", "BigQuery"),
 ):
     register_policy(
         ToolkitPolicy(
@@ -424,6 +421,25 @@ for _capability_id, _title in (
             incompatible=(
                 "Executa SQL arbitrário sem modo read-only verificável, allowlist de tabelas "
                 "ou cancelamento por timeout. Use bauer.sql (conexões nomeadas, read-only no driver)."
+            ),
+        )
+    )
+
+# Bancos que bauer.sql não atende: visíveis, com o que falta para liberar.
+for _capability_id, _title in (
+    ("agno.redshift", "Redshift"),
+    ("agno.neo4j", "Neo4j"),
+    ("agno.google.bigquery", "BigQuery"),
+):
+    register_policy(
+        ToolkitPolicy(
+            id=_capability_id,
+            title=_title,
+            category="Dados",
+            description="Consulta a banco de dados que o Bauer ainda não atende.",
+            blocked=(
+                "Aceita qualquer comando, inclusive de escrita. Falta adaptador só leitura no próprio banco, "
+                "com lista de tabelas e limite de tempo, como em bauer.sql."
             ),
         )
     )
