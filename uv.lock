@@ -522,7 +522,6 @@ gateway = [
 ]
 keychain = [
     { name = "keyring" },
-    { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 server = [
     { name = "argon2-cffi" },
@@ -622,7 +621,6 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'voice-tts'", specifier = ">=4.57,<5" },
     { name = "typer", specifier = ">=0.12" },
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2024.1" },
-    { name = "tzdata", marker = "sys_platform == 'win32' and extra == 'keychain'", specifier = ">=2024.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.27" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'all'", specifier = ">=0.27" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'dev'", specifier = ">=0.27" },
