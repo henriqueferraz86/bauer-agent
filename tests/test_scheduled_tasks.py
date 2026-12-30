@@ -267,3 +267,15 @@ def test_real_turn_waits_for_approval_and_stays_out_of_the_active_project(enviro
     assert (last()["status"], last()["answer"]) == ("completed", "duas etapas verificadas")
     assert (workspace / "effects.txt").read_text().splitlines() == ["1", "2"]
     assert not (active / "effects.txt").exists()
+
+
+def test_utc_does_not_need_the_timezone_list(monkeypatch):
+    import bauer.automation_store as store
+
+    def missing(name):
+        raise store.ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr(store, "ZoneInfo", missing)
+    assert next_run_after(parse_schedule("daily 09:00", timezone_name="UTC"), after=START) == "2027-01-05T09:00:00+00:00"
+    with pytest.raises(ValueError):
+        parse_schedule("daily 09:00", timezone_name=SP)

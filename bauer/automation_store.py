@@ -13,7 +13,7 @@ import sqlite3
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -469,8 +469,9 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _zone(schedule: dict[str, Any]) -> ZoneInfo:
-    return ZoneInfo(str(schedule.get("timezone") or "UTC"))
+def _zone(schedule: dict[str, Any]) -> tzinfo:
+    name = str(schedule.get("timezone") or "UTC")
+    return timezone.utc if name == "UTC" else ZoneInfo(name)  # o Windows não traz nem "UTC" na lista
 
 
 def _next_cron(schedule: dict[str, Any], base: datetime) -> datetime:
