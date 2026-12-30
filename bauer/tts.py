@@ -67,6 +67,8 @@ warnings.filterwarnings(
 # Mesmo limite documentado da API OpenAI TTS — aplicado a todos os providers
 # para manter o contrato de erro previsível independente de qual foi usado.
 MAX_TEXT_CHARS = 4096
+# A Inworld recebe o texto em trechos; o teto só evita um custo inesperado.
+INWORLD_MAX_TEXT_CHARS = 20_000
 
 OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech"
 OPENAI_TTS_MODEL = os.environ.get("TTS_OPENAI_MODEL", "tts-1")
@@ -190,8 +192,9 @@ def _validate_text(text: str) -> str | None:
     """Retorna mensagem de erro ou None se o texto é sintetizável."""
     if not text or not text.strip():
         return "Texto vazio."
-    if len(text) > MAX_TEXT_CHARS:
-        return f"Texto de {len(text)} chars excede o limite de {MAX_TEXT_CHARS}."
+    limit = INWORLD_MAX_TEXT_CHARS if _tts_provider_pref() == "inworld" else MAX_TEXT_CHARS
+    if len(text) > limit:
+        return f"Texto de {len(text)} chars excede o limite de {limit}."
     return None
 
 

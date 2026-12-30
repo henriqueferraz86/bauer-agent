@@ -1582,6 +1582,7 @@ def create_app(
             raise HTTPException(status_code=503, detail="Síntese de voz indisponível.") from exc
 
         if not result.get("success"):
+            _log.warning("text-to-speech unavailable: %s", result.get("error"))
             temp_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=503,

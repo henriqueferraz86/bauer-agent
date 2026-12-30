@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Respostas longas faladas por inteiro (Sprint 106)
+
+- Resposta com mais de 4.096 caracteres era recusada pela síntese, e o painel a lia com a
+  voz do navegador. Agora o painel a fala em partes, com a voz configurada, e o som começa
+  antes. Se uma parte falhar, ele avisa em vez de trocar de voz no meio.
+- Clicar no microfone interrompe a fala do Bauer.
+
 ### Modelos gratuitos do OpenCode Zen (Sprint 105)
 
 - A lista de modelos gratuitos usava nomes que saíram do ar, inclusive o recomendado.
