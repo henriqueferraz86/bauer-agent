@@ -5,6 +5,16 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Claude Code oficial no Bauer (Sprint 107)
+
+- Configurações ganhou o cartão **Claude Code**: abre o login da Anthropic no navegador e
+  repassa o código ao Claude Code instalado no servidor. O Bauer não lê nem guarda a
+  credencial.
+- Conectado, o agente ganha a ferramenta `claude_code`, que entrega uma tarefa de leitura
+  sobre a pasta de trabalho. Pede aprovação, não edita nem roda comandos, não lê `.env` e
+  para com o botão de parar.
+- A imagem só traz o Claude Code quando montada com `CLAUDE_CODE_VERSION`.
+
 ### Respostas longas faladas por inteiro (Sprint 106)
 
 - Resposta com mais de 4.096 caracteres era recusada pela síntese, e o painel a lia com a

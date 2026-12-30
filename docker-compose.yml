@@ -51,7 +51,11 @@ services:
 
   # ── Bauer Agent — único ponto de entrada externo ───────────────────────────
   bauer:
-    build: .
+    build:
+      context: .
+      args:
+        # Ex.: CLAUDE_CODE_VERSION=2.1.353 no .env instala o Claude Code oficial.
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
     container_name: bauer-agent
     env_file:
       - path: .env
@@ -109,7 +113,11 @@ services:
   # ── AgentOS — superfície Agno sobre o catálogo formal do Bauer ────────────
   # É um processo separado do servidor governado do Bauer (porta 8000).
   agentos:
-    build: .
+    build:
+      context: .
+      args:
+        # Ex.: CLAUDE_CODE_VERSION=2.1.353 no .env instala o Claude Code oficial.
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
     container_name: bauer-agentos
     env_file:
       - path: .env
