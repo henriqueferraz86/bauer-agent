@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import GoogleButton from "../auth/GoogleButton";
-import ClaudeCodeCard from "../components/ClaudeCodeCard";
 import SettingsBudgetCard from "../components/SettingsBudgetCard";
 import {
   startOpenAIBrowserAuth,
@@ -220,8 +219,6 @@ export default function Config() {
             </div>
           )}
         </div>
-
-        <ClaudeCodeCard />
 
         {/* Segredos de provider (.env) */}
         <div className="card" style={{ marginBottom: 16 }}>

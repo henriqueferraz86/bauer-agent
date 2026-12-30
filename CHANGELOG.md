@@ -5,6 +5,11 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Claude Code removido (sprint 112)
+
+- Saem o login em Configurações, a ferramenta `claude_code` e a instalação na imagem (sprint 107).
+  Modelos Claude continuam disponíveis no chat por OpenRouter ou por chave da API da Anthropic.
+
 ### Bauer Agent como servidor MCP (sprint 111)
 
 - Outro assistente, como o Bauer Voice pelo Hermes, pode pedir tarefas, ver o andamento, parar e

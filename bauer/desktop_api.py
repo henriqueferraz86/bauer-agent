@@ -319,7 +319,6 @@ def build_desktop_router(
     start_loop: Optional[Callable[[str, Optional[str], Optional[Path]], Dict[str, Any]]] = None,
     kernel: Any | None = None,
     openai_auth_broker: Any | None = None,
-    claude_code_login: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
 ):
     """Monta o APIRouter ``/api`` do desktop. Tudo opcional/injetável p/ testes.
@@ -346,9 +345,6 @@ def build_desktop_router(
             on_connected=on_openai_auth_connected,
         )
     _openai_auth = openai_auth_broker
-    from .claude_code import ClaudeCodeError, ClaudeCodeLogin
-
-    _claude_code = claude_code_login or ClaudeCodeLogin()
 
     try:
         from .config_loader import ContinuousAutonomySection, load_config
@@ -1738,37 +1734,6 @@ def build_desktop_router(
     @router.post("/auth/openai/logout")
     def openai_auth_logout():
         return {"disconnected": bool(_openai_auth.logout())}
-
-    # ── Claude Code oficial: o login acontece no binário da Anthropic ─────
-    @router.get("/auth/claude-code/status")
-    def claude_code_status():
-        return _claude_code.status()
-
-    @router.post("/auth/claude-code/start")
-    def claude_code_start():
-        try:
-            return _claude_code.start()
-        except ClaudeCodeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    @router.post("/auth/claude-code/code")
-    def claude_code_submit(payload: dict = Body(...)):
-        try:
-            return _claude_code.submit_code(str(payload.get("code") or ""))
-        except ClaudeCodeError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    @router.post("/auth/claude-code/cancel")
-    def claude_code_cancel():
-        _claude_code.cancel()
-        return {"cancelled": True}
-
-    @router.post("/auth/claude-code/logout")
-    def claude_code_logout():
-        try:
-            return {"disconnected": _claude_code.logout()}
-        except ClaudeCodeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     # ── Logs ──────────────────────────────────────────────────────────────
     @router.get("/logs/{name}/tail")

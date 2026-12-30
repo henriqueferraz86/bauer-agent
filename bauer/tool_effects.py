@@ -52,7 +52,7 @@ EFFECT_TOOLS: frozenset[str] = frozenset({
     "channel_send", "send_message", "social_post", "web_fetch", "http_request",
     "browser_navigate", "browser_click", "browser_type", "browser_press",
     "browser_dialog", "browser_cdp", "browser_back", "image_generate",
-    "text_to_speech", "delegate_task", "mixture_of_agents", "claude_code",
+    "text_to_speech", "delegate_task", "mixture_of_agents",
 })
 
 
