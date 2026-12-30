@@ -10,7 +10,10 @@ interface Agent {
   provider?: string;
   model?: string;
   source?: string;
+  model_choice?: ModelOption;
 }
+
+interface ModelOption { provider: string; model: string }
 
 interface AgentActivity {
   agent_id: string;
@@ -53,6 +56,17 @@ function lastUsed(value?: string | null): string {
   return Number.isNaN(date.getTime()) ? "Último uso desconhecido" : `Último uso: ${date.toLocaleString()}`;
 }
 
+function automaticLabel(agent: Agent, auto: boolean): string {
+  if (agent.model_choice) return "automático (segue o chat)";
+  if (auto && agent.source !== "runtime") return "automático (por complexidade)";
+  return `automático (${agent.provider || "provedor"} / ${agent.model || "padrão"})`;
+}
+
+function withChoice(options: ModelOption[], choice?: ModelOption): ModelOption[] {
+  const known = !choice || options.some((item) => item.provider === choice.provider && item.model === choice.model);
+  return known ? options : [...options, choice];
+}
+
 export default function Agents() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [activity, setActivity] = useState<Record<string, AgentActivity>>({});
@@ -60,9 +74,36 @@ export default function Agents() {
   const [capabilityQuery, setCapabilityQuery] = useState("");
   const [capabilityState, setCapabilityState] = useState("");
   const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<ModelOption[]>([]);
+  const [auto, setAuto] = useState(false);
+  const [modelError, setModelError] = useState("");
+
+  const loadAgents = () => api
+    .get<{ agents: Agent[]; model_options?: ModelOption[]; auto?: boolean }>("/api/agents")
+    .then((r) => { setAgents(r.agents); setOptions(r.model_options || []); setAuto(Boolean(r.auto)); })
+    .catch(() => {});
+
+  async function chooseModel(agent: Agent, value: string) {
+    let choice = { provider: "", model: "" };
+    if (value === "other") {
+      const typed = window.prompt("Provedor e modelo, por exemplo: openrouter deepseek/deepseek-chat")?.trim();
+      if (!typed) return;
+      const [provider, ...model] = typed.split(/\s+/);
+      choice = { provider, model: model.join(" ") };
+    } else if (value) {
+      choice = JSON.parse(value) as ModelOption;
+    }
+    setModelError("");
+    try {
+      await api.put(`/api/agents/${encodeURIComponent(agent.id || agent.name)}/model`, choice);
+      await loadAgents();
+    } catch (error) {
+      setModelError(`${agent.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   useEffect(() => {
-    api.get<{ agents: Agent[] }>("/api/agents").then((r) => setAgents(r.agents)).catch(() => {});
+    void loadAgents();
     api.get<{ capabilities: Capability[] }>("/api/agno/catalog")
       .then((r) => setCapabilities(r.capabilities || [])).catch(() => {});
     const loadActivity = () => api.get<{ agents: Record<string, AgentActivity> }>("/api/obs/agent-activity")
@@ -84,6 +125,7 @@ export default function Agents() {
         <input className="in" style={{ width: 240 }} placeholder="Buscar agent" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="content">
+        {modelError && <div className="empty" role="alert">{modelError}</div>}
         {filtered.length === 0 ? <div className="empty">Nenhum agent encontrado.</div> : filtered.map((agent) => {
           const status = activity[agent.id || ""] || activity[agent.name] || { status: "idle", run_count: 0 };
           return <div className="list-item" key={`${agent.source}/${agent.id || agent.name}`} style={{ cursor: "default", alignItems: "flex-start" }}>
@@ -94,7 +136,19 @@ export default function Agents() {
                 <span className={"tag" + (status.status === "running" ? " accent" : status.status === "failed" ? " red" : " green")}>
                   {status.status === "running" ? "trabalhando" : status.status === "failed" ? "falhou" : "ocioso"}
                 </span>
-                {(agent.provider || agent.model) && <span className="tag accent">{agent.provider || "provider"} / {agent.model || "default"}</span>}
+                <select
+                  className="in" style={{ width: "auto", flex: "0 1 auto" }} aria-label={`Modelo de ${agent.name}`}
+                  value={agent.model_choice ? JSON.stringify(agent.model_choice) : ""}
+                  onChange={(event) => { void chooseModel(agent, event.target.value); }}
+                >
+                  <option value="">{automaticLabel(agent, auto)}</option>
+                  {withChoice(options, agent.model_choice).map((item) => (
+                    <option key={`${item.provider}/${item.model}`} value={JSON.stringify({ provider: item.provider, model: item.model })}>
+                      {item.provider} / {item.model}
+                    </option>
+                  ))}
+                  <option value="other">outro modelo…</option>
+                </select>
               </div>
               <div className="muted" style={{ marginBottom: 8 }}>{agent.description}</div>
               <div className="row" style={{ flexWrap: "wrap" }}>{(agent.capabilities || agent.tools || []).slice(0, 10).map((item) => <span className="tag" key={item}>{item}</span>)}</div>

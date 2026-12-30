@@ -5,6 +5,16 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Modelo automático e modelo por agente (sprint 113)
+
+- "Automático por complexidade" em Modelos: cada pedido usa o modelo do seu nível
+  (`model.profiles` + `model.router_enabled`). Escolher um modelo à mão desliga o automático.
+- Modelo por agente em Agents, com a assinatura do ChatGPT ou qualquer provedor configurado. Agente no
+  automático segue o chat; antes, times e tarefas delegadas usavam o modelo padrão do `config.yaml`.
+- O chat mostra o modelo que atendeu, inclusive quando a reserva (`model.fallback_models`) assume.
+- Falta de chave é avisada ao escolher o modelo; credencial recusada e limite de uso aparecem no chat.
+- O login do ChatGPT é renovado antes do turno, para não cair na reserva paga por login vencido.
+
 ### Claude Code removido (sprint 112)
 
 - Saem o login em Configurações, a ferramenta `claude_code` e a instalação na imagem (sprint 107).

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api/client";
-import { MODEL_SELECTION_EVENT, refreshModelSelection, switchModel } from "./modelSelection";
+import { MODEL_SELECTION_EVENT, refreshModelSelection, selectAutomatic, switchModel } from "./modelSelection";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -18,7 +18,7 @@ describe("model selection publication", () => {
   it("publishes the backend's actual model/provider after switching", async () => {
     const emitted = events();
     vi.spyOn(api, "post").mockResolvedValue({ active: "resolved-model", provider: "ollama" });
-    expect(await switchModel("requested-model", "ollama")).toEqual({ model: "resolved-model", provider: "ollama" });
+    expect(await switchModel("requested-model", "ollama")).toEqual({ model: "resolved-model", provider: "ollama", auto: false });
     expect(emitted[0]).toMatchObject({ type: MODEL_SELECTION_EVENT, detail: { model: "resolved-model", provider: "ollama" } });
   });
 
@@ -37,7 +37,7 @@ describe("model selection publication", () => {
   it("publishes status changes made by another component", async () => {
     const emitted = events();
     vi.spyOn(api, "get").mockResolvedValue({ model: "updated", provider: "ollama" });
-    expect(await refreshModelSelection()).toEqual({ model: "updated", provider: "ollama" });
+    expect(await refreshModelSelection()).toEqual({ model: "updated", provider: "ollama", auto: false });
     expect(emitted[0]).toMatchObject({ detail: { model: "updated", provider: "ollama" } });
   });
 
@@ -54,5 +54,12 @@ describe("model selection publication", () => {
     resolveStatus({ model: "old", provider: "ollama" });
     expect(await loading).toBeNull();
     expect(emitted).toHaveLength(1);
+  });
+
+  it("turns the automatic mode on without naming a model", async () => {
+    events();
+    const post = vi.spyOn(api, "post").mockResolvedValue({ active: "base", provider: "openai", auto: true });
+    expect(await selectAutomatic()).toEqual({ model: "base", provider: "openai", auto: true });
+    expect(post).toHaveBeenCalledWith("/models/switch", { auto: true });
   });
 });

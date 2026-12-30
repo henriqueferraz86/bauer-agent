@@ -728,6 +728,7 @@ def create_app(
         # Contexto MORA no _state, não mais numa closure imutável do boot: ele
         # muda junto com o modelo (ver `resolver_contexto_aplicado`).
         "applied_context": applied_context,
+        "auto": False,  # troca por complexidade; resolvido junto com o roteador
     }
 
     # ── Garantia `--local` (sprint 62, WEB-03) ───────────────────────────────
@@ -822,6 +823,7 @@ def create_app(
     def _run_agno_turn(
         ctx: Any, active_router: Any, turn_client: Any, turn_model: str, route: Any,
         *, session_id: str, run_id: str, agent_id: str, on_event: Any | None = None,
+        on_model: Any | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         """Turno do chat pelo Agno: ``(resposta, tool_log)``.
 
@@ -833,13 +835,32 @@ def create_app(
 
         cfg = config_do_turno(config_path, _state["provider"], turn_model)
         provider, fallbacks = _agno_targets(cfg, route, turn_model)
-        response, tool_log = run_agno_round(
-            cfg, active_router, ctx, provider=provider, model=turn_model, fallbacks=fallbacks,
-            run_id=run_id, session_id=session_id, agent_id=agent_id, user_id="serve-user",
-            runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=turn_client,
-            adapter_extra={"runtime_policy_mode": _SERVE_POLICY_MODE,
-                           "activity_sink": _publish_agno_activity, "event_sink": on_event},
-        )
+
+        def reserve(position: int, _exc: Exception) -> None:
+            """O reserva que assumiu aparece no chat e na Observabilidade."""
+            data = dict(zip(("provider", "model"), fallbacks[position - 1], strict=True))
+            event_bus.publish("model.fallback.selected", run_id=run_id, session_id=session_id,
+                              agent_id=agent_id, status="fallback", data=data)
+            if on_model is not None:
+                on_model(data)
+
+        def for_agent(name: str) -> tuple[Any, str] | None:
+            own = _agent_choice(name)
+            return (own[1], own[2]) if own else None
+
+        token = model_selection.TURN_MODEL.set(
+            model_selection.TurnModel(turn_client, turn_model, for_agent))
+        try:
+            response, tool_log = run_agno_round(
+                cfg, active_router, ctx, provider=provider, model=turn_model, fallbacks=fallbacks,
+                run_id=run_id, session_id=session_id, agent_id=agent_id, user_id="serve-user",
+                runtime_root=runtime_root, event_bus=event_bus, chatgpt_client=turn_client,
+                adapter_extra={"runtime_policy_mode": _SERVE_POLICY_MODE,
+                               "activity_sink": _publish_agno_activity, "event_sink": on_event},
+                on_fallback=reserve,
+            )
+        finally:
+            model_selection.TURN_MODEL.reset(token)
         current_run = run_manager.get_run(run_id)
         if current_run is not None and (
             current_run.status == "cancelled"
@@ -897,9 +918,65 @@ def create_app(
             _log.debug("build profile client failed (%s): %s", provider, exc)
             return None
 
-    def _resolve_turn_model(message: str, session_id: str | None = None):
-        """(client, model, decision). Sem routing / na dúvida → (primário, None)."""
-        if not _router_enabled or not _router_profiles:
+    from . import model_selection
+
+    _auto_available = _router_enabled and bool(_router_profiles)
+    _saved_auto = model_selection.chat_auto(runtime_root)
+    _state["auto"] = _auto_available and (_saved_auto if _saved_auto is not None else True)
+
+    def _save_selection() -> None:
+        try:
+            model_selection.save_chat_selection(
+                runtime_root, _state["provider"], _state["model"],
+                auto=_state["auto"] if _auto_available else None)
+        except OSError as exc:
+            _log.warning("model selection persistence failed: %s", exc)
+
+    def _renew_chatgpt_client() -> None:
+        """Login vencido ou trocado: sem isto o turno cairia calado na reserva paga."""
+        if _state["provider"] == "openai":
+            current = _state["client"]
+        else:
+            current = _profile_clients.get("openai")
+        held = getattr(current, "_access_token", None)
+        if not isinstance(held, str) or not held or config_path is None:
+            return
+        try:
+            from .auth import AuthManager
+            from .auxiliary_client import _build_client_for_provider
+            from .config_loader import load_config
+
+            token = AuthManager().store.load("openai")
+            if token is None or (token.access_token == held and not token.is_expired):
+                return
+            renewed = _build_client_for_provider("openai", _state["model"], load_config(config_path))
+        except Exception as exc:  # noqa: BLE001 - o turno segue com o cliente atual
+            _log.warning("ChatGPT login renewal failed: %s", type(exc).__name__)
+            return
+        if renewed is None:
+            return
+        if _state["provider"] == "openai":
+            _state["client"] = renewed
+        else:
+            _profile_clients["openai"] = renewed
+
+    def _agent_choice(agent_id: str) -> tuple[str, Any, str] | None:
+        """(provider, client, modelo) escolhidos no painel para o agente."""
+        pair = model_selection.agent_models(runtime_root).get(agent_id)
+        chosen = _client_for_profile(pair[0]) if pair else None
+        return (pair[0], chosen, pair[1]) if pair and chosen is not None else None
+
+    def _resolve_turn_model(message: str, session_id: str | None = None, agent_id: str = ""):
+        """(client, model, decision). Escolha do agente > automático > modelo do chat."""
+        _renew_chatgpt_client()
+        own = _agent_choice(agent_id)
+        if own is not None:
+            from .model_router import RouteDecision
+
+            return own[1], own[2], RouteDecision(
+                task_type="agent", complexity="", profile="agente", provider=own[0], model=own[2],
+                reason=f"modelo escolhido para {agent_id}", source="agent")
+        if not _state["auto"]:
             return _state["client"], _state["model"], None
         try:
             from .routing_runtime import decide_route
@@ -1307,6 +1384,7 @@ def create_app(
         return {
             "model": _state["model"],
             "provider": _state["provider"],
+            "auto": _state["auto"],
             "runtime_mode": "agno",
             "context_tokens": _state["applied_context"],
             "tools": router.available_tools(),
@@ -1337,10 +1415,21 @@ def create_app(
         return {
             "active": _state["model"],
             "installed": installed,
+            "auto": _state["auto"],
+            "auto_available": _auto_available,
+            "tiers": {name: {"provider": p.provider, "model": p.model} for name, p in _router_profiles.items()},
         }
 
     @app.post("/models/switch")
     def models_switch(body: dict, _: None = Depends(_verify_key)):
+        if body.get("auto") is True:
+            if not _auto_available:
+                raise HTTPException(status_code=409, detail=(
+                    "Automático indisponível: ligue model.router_enabled e defina model.profiles no config."))
+            _state["auto"] = True
+            _save_selection()
+            return {"active": _state["model"], "provider": _state["provider"],
+                    "context_tokens": _state["applied_context"], "auto": True}
         new_model = (body.get("model") or "").strip()
         new_provider = (body.get("provider") or "").strip().lower()
         if not new_model:
@@ -1378,7 +1467,13 @@ def create_app(
                     from .auxiliary_client import _build_client_for_provider
                     from .config_loader import load_config
                     cfg = load_config(config_path)
+                    if model_selection.credential_missing(new_provider, cfg):
+                        raise HTTPException(status_code=400, detail=(
+                            f"Falta a chave ou o login de '{new_provider}'. "
+                            "Configure em Configurações antes de usar este modelo."))
                     new_client = _build_client_for_provider(new_provider, new_model, cfg)
+                except HTTPException:
+                    raise
                 except Exception as exc:
                     _log.warning(
                         "model switch failed for provider=%s model=%s: %s",
@@ -1412,17 +1507,8 @@ def create_app(
         _state["applied_context"] = resolver_contexto_aplicado(
             _state["provider"], _ctx_pedido
         )
-        try:
-            _model_state_file.parent.mkdir(parents=True, exist_ok=True)
-            _model_state_file.write_text(
-                json.dumps(
-                    {"provider": _state["provider"], "model": _state["model"]},
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            _log.warning("model selection persistence failed: %s", exc)
+        _state["auto"] = False  # modelo escolhido à mão vale para todos os turnos
+        _save_selection()
 
         # Warmup: sobe o modelo local na GPU já no switch (background), pra a
         # primeira mensagem não travar carregando vários GB. Só para Ollama.
@@ -1434,6 +1520,7 @@ def create_app(
             "active": _state["model"],
             "provider": _state["provider"],
             "context_tokens": _state["applied_context"],
+            "auto": False,
         }
 
     _register_observability_routes(
@@ -1750,7 +1837,7 @@ def create_app(
         # Roteamento por-turno resolvido AQUI (fora da thread): o par
         # (client, model) é capturado pelo worker; a decisão vira evento SSE
         # `route` no gerador + evento de runtime na Observabilidade.
-        _turn_client, _turn_model, _route = _resolve_turn_model(message, sid)
+        _turn_client, _turn_model, _route = _resolve_turn_model(message, sid, request_agent_id)
         _publish_route(run.id, sid, request_agent_id, _route)
 
         # A desconexão de uma UI enquanto a aprovação ainda está pendente não
@@ -1863,6 +1950,7 @@ def create_app(
                             ctx, active_router, _turn_client, _turn_model, _route,
                             session_id=sid, run_id=run.id, agent_id=request_agent_id,
                             on_event=_on_agno_event,
+                            on_model=lambda data: events.put(("route", {**data, "tier": "reserva"})),
                         )
                     result["response"] = shell_approvals.prompt(sid, _effective_ws(active_router), presented=False) or resp
                     result["tool_log"] = tool_log
@@ -1948,6 +2036,7 @@ def create_app(
                     _json.dumps({
                         "internal": True,
                         "tier": _route.profile,
+                        "provider": _route.provider,
                         "model": _route.model,
                         "task_type": _route.task_type,
                     }, ensure_ascii=False),
@@ -2193,6 +2282,8 @@ def create_app(
                     except Exception:  # noqa: BLE001
                         _tool_data = _json.dumps({"internal": True})
                     yield _sse(_tool_data, event="tool")
+                elif kind == "route":
+                    yield _sse(_json.dumps({"internal": True, **payload}, ensure_ascii=False), event="route")
                 elif kind == "agent":
                     # O payload já foi projetado por allowlist em
                     # `_on_agno_event`; o frontend ainda aplica sua própria
@@ -2227,8 +2318,9 @@ def create_app(
             # resta emitir o texto final ao cliente ainda conectado.
             if "error" in result:
                 yield _sse(
-                    "[Erro: resposta indisponível — consulte os logs "
-                    "sanitizados e tente novamente.]",
+                    "[Erro: resposta indisponível — " + model_selection.failure_reason(
+                        result["error"], (_route.provider if _route else "") or _state["provider"], _turn_model,
+                    ) + "]",
                 )
                 yield _sse(sid, event="done")
                 return
@@ -2413,7 +2505,7 @@ def create_app(
             )
 
         ctx = _new_context(active_router)
-        _turn_client, _turn_model, _route = _resolve_turn_model(req.message, sid)
+        _turn_client, _turn_model, _route = _resolve_turn_model(req.message, sid, request_agent_id)
         _publish_route(run.id, sid, request_agent_id, _route)
         _turn_provider, _turn_fallbacks = _agno_targets(loop_cfg, _route, _turn_model)
 
@@ -2771,14 +2863,7 @@ def create_app(
         _state["applied_context"] = resolver_contexto_aplicado(
             "openai", requested_context
         )
-        try:
-            _model_state_file.parent.mkdir(parents=True, exist_ok=True)
-            _model_state_file.write_text(
-                json.dumps({"provider": "openai", "model": "gpt-5.6-luna"}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except OSError as exc:
-            _log.warning("model selection persistence failed after OAuth: %s", exc)
+        _save_selection()
         return None
 
     # --- Desktop API (SPA das 8 telas) ------------------------------------------

@@ -30,8 +30,20 @@ export interface ChatTurnState {
   sessionId: string;
   busy: boolean;
   tokensPerSecond?: number;
+  /** Modelo que atende este turno, quando difere do configurado. */
+  turnModel?: string;
   projectContext?: ChatProjectContext;
   activity?: ChatActivitySnapshot;
+}
+
+export function parseRouteModel(data: string): string {
+  try {
+    const route = JSON.parse(data) as { provider?: unknown; model?: unknown };
+    if (typeof route.model !== "string" || !route.model) return "";
+    return typeof route.provider === "string" && route.provider ? `${route.provider} / ${route.model}` : route.model;
+  } catch {
+    return "";
+  }
 }
 
 let active: ChatTurnState | null = null;
@@ -148,7 +160,11 @@ export async function runChatTurn(
           last.toolActivities = [...(last.toolActivities ?? []), activity].slice(-20);
           last.toolActivityCount = (last.toolActivityCount ?? 0) + 1;
         });
-      } else if (["skill", "route", "tool_result", "debug", "internal"].includes(event.event)) {
+      } else if (event.event === "route") {
+        const turnModel = parseRouteModel(event.data);
+        if (!turnModel) return;
+        active = { ...active, turnModel };
+      } else if (["skill", "tool_result", "debug", "internal"].includes(event.event)) {
         return;
       } else if (event.event === "done") {
         active = { ...active, sessionId: event.data };

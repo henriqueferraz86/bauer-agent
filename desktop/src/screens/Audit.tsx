@@ -246,6 +246,7 @@ function eventLabel(e: RunAudit["event_details"][number]): { label: string; icon
   if (t === "run.failed") return { label: "Falhou", icon: "ti-alert-triangle", tone: "bad" };
   if (t === "run.cancelled") return { label: "Cancelou", icon: "ti-ban", tone: "warn" };
   if (t === "skill.selected") return { label: `Skill: ${e.skill_id || "?"}`, icon: "ti-sparkles", tone: "" };
+  if (t === "model.fallback.selected") return { label: `Reserva: ${d.model || "?"}`, icon: "ti-lifebuoy", tone: "warn" };
   if (t === "model.route.selected") return { label: `Modelo: ${d.model || "?"} (${d.tier || "?"})`, icon: "ti-arrows-shuffle", tone: "" };
   if (t.startsWith("tool.call")) return { label: TOOL_LABEL[e.tool_name || ""] || e.tool_name || "tool", icon: "ti-tool", tone: t.endsWith("failed") ? "bad" : "" };
   if (t === "policy.evaluated") return { label: `Policy: ${d.operation || "?"}`, icon: "ti-shield-half", tone: "" };

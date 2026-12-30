@@ -339,14 +339,16 @@ def test_local_switch_between_local_models_still_works(tmp_path):
     assert res.json()["provider"] == "ollama"
 
 
-def test_default_mode_switch_to_cloud_is_unchanged(tmp_path):
+def test_default_mode_switch_to_cloud_is_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "teste")
     client = TestClient(_app(tmp_path))
     with patch("bauer.auxiliary_client._build_client_for_provider", return_value=_cloud()):
         res = client.post("/models/switch", json={"provider": "openai", "model": "fake-cloud"})
     assert res.status_code == 200 and res.json()["provider"] == "openai"
 
 
-def test_local_mode_ignores_saved_cloud_selection(tmp_path):
+def test_local_mode_ignores_saved_cloud_selection(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "teste")
     with patch("bauer.auxiliary_client._build_client_for_provider", return_value=_cloud()):
         client = TestClient(_app(tmp_path))
         assert client.post("/models/switch",

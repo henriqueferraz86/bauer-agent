@@ -51,6 +51,8 @@ DEFAULT_CHATGPT_BASE = "https://chatgpt.com/backend-api/codex"
 # responde sobre o que você pergunta: ao acrescentar modelo novo aqui, conferir
 # a lista oficial em vez de extrapolar padrão de nome.
 CHATGPT_MODEL_CANDIDATES: tuple[str, ...] = (
+    # Aceitos por conta com assinatura em 2026-12-30
+    "gpt-6.2-sol", "gpt-6-sol", "gpt-6-luna",
     # Geração atual (GPT-5.6)
     "gpt-5.6-sol",           # flagship — recusado em conta free (2026-08-08)
     "gpt-5.6-terra",         # equilibrado, dia a dia

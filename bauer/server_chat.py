@@ -67,7 +67,7 @@ class ChatRouteDependencies:
     effective_workspace: Callable[[Any], Any]
     apply_request_context: Callable[[Any, dict[str, Any]], None]
     new_context: Callable[[], Any]
-    resolve_turn_model: Callable[[str], tuple[Any, str, Any]]
+    resolve_turn_model: Callable[..., tuple[Any, str, Any]]
     run_input: Callable[[str, str, dict[str, Any]], dict[str, Any]]
     publish_selected_skill: Callable[[str, str, str, dict[str, Any]], None]
     publish_route: Callable[[str, str, str, Any], None]
@@ -291,7 +291,7 @@ def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., An
         ctx.messages = deps.store.load(session_id)
         deps.apply_request_context(ctx, resolved)
         ctx.add_user(req.message)
-        turn_client, turn_model, route = deps.resolve_turn_model(req.message)
+        turn_client, turn_model, route = deps.resolve_turn_model(req.message, session_id, request_agent_id)
 
         if deps.kernel is not None:
             return chat_via_kernel(

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { currentChatTurn, runChatTurn, subscribeChatTurn, updateChatApproval, ChatTurnState } from "./chatStream";
+import { currentChatTurn, parseRouteModel, runChatTurn, subscribeChatTurn, updateChatApproval, ChatTurnState } from "./chatStream";
 import { SSEEvent } from "./api/client";
 import { ChatActivitySnapshot, chatActivityStore } from "./chatActivity";
 
@@ -214,5 +214,11 @@ describe("chat stream lifecycle", () => {
       expect(answer).toBe("completed");
       expect(currentChatTurn()).toBeNull();
     } finally { unsubscribe(); }
+  });
+
+  it("shows which model is answering, and ignores a damaged notice", () => {
+    expect(parseRouteModel('{"provider":"openai","model":"gpt-6-sol"}')).toBe("openai / gpt-6-sol");
+    expect(parseRouteModel('{"model":"x"}')).toBe("x");
+    expect(parseRouteModel("{")).toBe("");
   });
 });

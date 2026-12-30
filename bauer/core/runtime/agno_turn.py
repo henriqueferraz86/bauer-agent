@@ -304,8 +304,9 @@ def run_agno_round(
                         on_compress()
                     continue
             # Falha de conexão só chega aqui depois das novas tentativas: o
-            # provider está fora do ar.
-            troca = falha.should_fallback or falha.reason is FailReason.TIMEOUT
+            # provider está fora do ar. Modelo retirado da conta também não volta
+            # sozinho: sem a reserva, o chat pararia até alguém mudar o config.
+            troca = falha.should_fallback or falha.reason in {FailReason.TIMEOUT, FailReason.MODEL_NOT_FOUND}
             if isinstance(exc, AgnoTurnError) and indice < len(alvos) - 1 and troca:
                 indice += 1
                 logging.getLogger("bauer.agno_turn").info(
