@@ -76,6 +76,10 @@ OPERACOES_CORE = {
 OPERACOES_API = {
     "DELETE /api/projects/{pid}",
     "GET /api/agents",
+    "GET /api/scheduled-tasks",
+    "POST /api/scheduled-tasks",
+    "POST /api/scheduled-tasks/{task_id}/{action}",
+    "DELETE /api/scheduled-tasks/{task_id}",
     "PUT /api/agents/{agent_id}/model",
     "GET /api/agno/catalog",
     "GET /api/audit/report",

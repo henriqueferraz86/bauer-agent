@@ -731,16 +731,20 @@ class ToolRouter(
         self._tools["cronjob"] = {
             "fn": self._cronjob,
             "description": (
-                "Cria e gerencia tarefas agendadas persistentes. "
+                "Cria e gerencia tarefas agendadas persistentes. Para o Bauer fazer algo na hora marcada "
+                "(ex.: 'todo dia às 9h resuma as notícias'), use create com 'prompt'. "
                 "Acoes: create, list, delete, run, pause, resume."
             ),
             "args": {
                 "action": "str — create | list | delete | run | pause | resume (obrigatorio)",
                 "name": "str — nome unico do job (obrigatorio para create/delete/run/pause/resume)",
-                "command": "str — codigo Python ou comando shell a executar (obrigatorio para create)",
+                "prompt": "str — o que o Bauer deve fazer a cada execucao, em texto completo (recomendado)",
+                "project": "str — nome do projeto. Se o usuario disser 'sem projeto', envie 'nenhum'; omitido = projeto atual (so com prompt)",
+                "command": "str — alternativa a prompt: codigo Python ou shell, que so roda com action=run",
                 "schedule": (
                     "str — quando executar: 'every 30m' | 'every 2h' | 'every 1d' | "
-                    "'daily 09:00' | 'cron: */5 * * * *' (obrigatorio para create)"
+                    "'daily 09:00' | 'weekly mon,fri 18:30' | 'at 2027-01-31T10:00' | "
+                    "'cron: */5 * * * *' (obrigatorio para create; hora local)"
                 ),
                 "mode": "str — python | shell (default: python)",
             },

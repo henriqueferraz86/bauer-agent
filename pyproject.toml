@@ -37,6 +37,8 @@ dependencies = [
     "argon2-cffi>=25.1",
     "google-auth>=2.40",
     "keyring>=24.0",
+    # O Windows não traz a lista de fusos que o zoneinfo usa.
+    "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

@@ -318,6 +318,7 @@ def build_desktop_router(
     logs_dir: Optional[Path] = None,
     start_loop: Optional[Callable[[str, Optional[str], Optional[Path]], Dict[str, Any]]] = None,
     kernel: Any | None = None,
+    scheduled_tasks: Any | None = None,
     openai_auth_broker: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
 ):
@@ -1486,6 +1487,13 @@ def build_desktop_router(
                     })
         except Exception as exc:  # noqa: BLE001
             logger.debug("os home scheduler load failed: %s", exc)
+        if scheduled_tasks is not None:
+            for item in scheduled_tasks.list(runs=1)["tasks"]:
+                last = item["runs"][0] if item["runs"] else {}
+                if last.get("status") == "failed":
+                    failed_scheduled.append({
+                        "id": item["id"], "name": item["name"], "last_error": last["error"],
+                        "last_run_id": last["run_id"], "next_run_at": item["next_run_at"]})
 
         # Budget do dia: limite/uso vem do autonomy profile; custo do dia do ledger.
         budget: Dict[str, Any] = {}
@@ -1630,6 +1638,36 @@ def build_desktop_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"agent_id": agent_id, "provider": provider, "model": model}
+
+    if scheduled_tasks is not None:
+        from .scheduled_tasks import ScheduledTaskError
+
+        def _scheduled(action: Callable[[], Any]) -> Any:
+            try:
+                return action()
+            except ScheduledTaskError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        @router.get("/scheduled-tasks")
+        def scheduled_tasks_list():
+            return scheduled_tasks.list(runs=10)
+
+        @router.post("/scheduled-tasks")
+        def scheduled_tasks_create(body: dict = Body(...)):
+            fields = {key: str(body.get(key) or "") for key in ("name", "prompt", "schedule", "project")}
+            return _scheduled(lambda: scheduled_tasks.create(**fields, tz=str(body.get("timezone") or "")))
+
+        @router.post("/scheduled-tasks/{task_id}/{action}")
+        def scheduled_tasks_action(task_id: str, action: str):
+            actions = {"pause": scheduled_tasks.pause, "resume": scheduled_tasks.resume, "run": scheduled_tasks.run_now}
+            if action not in actions:
+                raise HTTPException(status_code=404, detail="Ação desconhecida.")
+            return _scheduled(lambda: actions[action](task_id))
+
+        @router.delete("/scheduled-tasks/{task_id}")
+        def scheduled_tasks_delete(task_id: str):
+            _scheduled(lambda: scheduled_tasks.delete(task_id))
+            return {"deleted": task_id}
 
     @router.get("/agno/catalog")
     def agno_capability_catalog(agent_id: Optional[str] = Query(None)):

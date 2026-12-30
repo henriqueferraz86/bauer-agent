@@ -113,7 +113,7 @@ export default function Home() {
               <div
                 className="metric"
                 style={{ cursor: data.failed_scheduled_count ? "pointer" : "default" }}
-                onClick={() => data.failed_scheduled_count && navigate("/observability")}
+                onClick={() => data.failed_scheduled_count && navigate("/autonomy")}
                 title="Tarefas agendadas com falha"
               >
                 <div className="lbl">tarefas agendadas falharam</div>
@@ -185,7 +185,7 @@ export default function Home() {
                       <div
                         className="list-item"
                         key={task.id}
-                        onClick={() => navigate("/observability")}
+                        onClick={() => navigate("/autonomy")}
                         style={{ cursor: "pointer" }}
                       >
                         <div style={{ flex: 1 }}>
