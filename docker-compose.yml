@@ -56,6 +56,8 @@ services:
       args:
         # Ex.: CLAUDE_CODE_VERSION=2.1.353 no .env instala o Claude Code oficial.
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
+        # Ex.: YFINANCE_VERSION=1.7.0 liga as consultas de Finanças no chat.
+        YFINANCE_VERSION: ${YFINANCE_VERSION:-}
     container_name: bauer-agent
     env_file:
       - path: .env
@@ -118,6 +120,8 @@ services:
       args:
         # Ex.: CLAUDE_CODE_VERSION=2.1.353 no .env instala o Claude Code oficial.
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
+        # Ex.: YFINANCE_VERSION=1.7.0 liga as consultas de Finanças no chat.
+        YFINANCE_VERSION: ${YFINANCE_VERSION:-}
     container_name: bauer-agentos
     env_file:
       - path: .env

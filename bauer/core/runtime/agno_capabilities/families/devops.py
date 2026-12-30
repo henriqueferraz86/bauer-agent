@@ -17,7 +17,7 @@ Three Bauer-native read-only capabilities. Each one makes mutation
 No implicit default context/profile/region is ever used. ``exec``, ``apply``,
 ``delete``, deploy, scale and IAM operations are not classified anywhere.
 Agno's ``DockerTools`` (mixed read/write), ``AWSLambdaTools`` (invoke runs
-code) and ``AWSSESTool`` (sends email) are catalogued as incompatible.
+code) and ``AWSSESTool`` (sends email) stay blocked until a Bauer adapter exists.
 """
 
 from __future__ import annotations
@@ -656,8 +656,6 @@ register_factory("bauer.kubernetes", _factory_for(_kube_actions, KubernetesSetti
 
 for _capability_id, _title, _reason in (
     ("agno.docker", "DockerTools", "mistura leitura com run/stop/remove/pull/build no mesmo toolkit e devolve env/logs sem redação; use bauer.docker"),
-    ("agno.aws_lambda", "AWSLambdaTools", "invoke executa código remoto; sem capability de leitura equivalente segura; use bauer.aws para inventário"),
-    ("agno.aws_ses", "AWSSESTool", "envia e-mail (efeito externo) e está fora do piloto de escrita da sprint 57"),
 ):
     register_policy(ToolkitPolicy(
         id=_capability_id,
@@ -665,4 +663,14 @@ for _capability_id, _title, _reason in (
         category="DevOps",
         description="Toolkit DevOps/cloud do SDK Agno.",
         incompatible=f"O toolkit {_reason}.",
+    ))
+
+for _capability_id, _title, _description, _reason in (
+    ("agno.aws_lambda", "AWS Lambda", "Executa funções na Amazon.",
+     "Roda código remoto com a sua conta. Falta adaptador com funções nomeadas e aprovação por chamada."),
+    ("agno.aws_ses", "AWS SES", "Envia e-mail pela Amazon.",
+     "Envia e-mail sem pedir confirmação. Falta adaptador com destinatários permitidos e aprovação por envio."),
+):
+    register_policy(ToolkitPolicy(
+        id=_capability_id, title=_title, category="DevOps", description=_description, blocked=_reason,
     ))

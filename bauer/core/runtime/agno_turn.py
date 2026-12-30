@@ -45,6 +45,35 @@ def _separa(payload: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     return "\n\n".join(i for i in instrucoes if i), [m for m in payload if m.get("role") != "system"]
 
 
+#: Consultas de mercado do chat; as demais ações de ``agno.finance`` ficam para agentes que as declarem.
+_FINANCAS = ("agno.finance:search_symbols,get_quote,get_price_history,get_company_profile,"
+             "get_key_metrics,get_news,get_financials")
+
+
+def _ferramentas(router: Any) -> list[str]:
+    """Tools do turno: as do router e, com o pacote instalado, as consultas de Finanças.
+
+    Só leitura e só onde o turno já pode buscar na web sem lista própria de
+    tools. Qualquer falha aqui deixa Finanças de fora, nunca derruba o turno.
+    """
+    nomes = [n for n in router.available_tools() if not str(n).startswith("agno_finance__")]
+    if ("web_search" not in nomes or getattr(router, "_tool_allowlist", None)
+            or getattr(router, "_restricted_builtin_only", False)):
+        return nomes
+    from .agno_capabilities.catalog import CapabilityError, resolve_capability
+    from .agno_capabilities.settings import CapabilitySettingsError
+
+    try:
+        resolve_capability(_FINANCAS)
+        import yfinance  # noqa: F401
+    except (CapabilityError, CapabilitySettingsError):
+        return nomes
+    except Exception as exc:  # noqa: BLE001 - pacote quebrado não pode parar a conversa
+        logging.getLogger("bauer.agno_capabilities").warning("finanças indisponível: %s", type(exc).__name__)
+        return nomes
+    return [*nomes, _FINANCAS]
+
+
 def _executa(
     config: Any, router: Any, *, provider: str, model: str, instrucoes: str,
     run_id: str, session_id: str, agent_id: str, user_id: str,
@@ -83,7 +112,7 @@ def _executa(
             "provider": provider,
             "model": model,
             "instructions": instrucoes,
-            "tools": router.available_tools(),
+            "tools": _ferramentas(router),
             "session_id": session_id,
             "user_id": user_id,
             **(spec_extra or {}),

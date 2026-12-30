@@ -127,12 +127,26 @@ for _capability_id, _title in (
     ("agno.newspaper4k", "Newspaper4k"),
     ("agno.trafilatura", "Trafilatura"),
     ("agno.crawl4ai", "Crawl4AI"),
-    ("agno.spider", "Spider"),
-    ("agno.firecrawl", "Firecrawl"),
     ("agno.api", "API HTTP genérica"),
     ("agno.llms_txt", "llms.txt"),
+):
+    register_policy(_url_fetcher(_capability_id, _title))
+
+# Leem sites que recusam o bauer.web_fetch: visíveis, com o que falta (sprint 109).
+for _capability_id, _title in (
+    ("agno.spider", "Spider"),
+    ("agno.firecrawl", "Firecrawl"),
     ("agno.brightdata", "Bright Data"),
     ("agno.oxylabs", "Oxylabs"),
     ("agno.scrapegraph", "ScrapeGraph"),
 ):
-    register_policy(_url_fetcher(_capability_id, _title))
+    register_policy(ToolkitPolicy(
+        id=_capability_id,
+        title=_title,
+        category="Pesquisa e conteúdo web",
+        description="Serviço pago que lê sites difíceis.",
+        blocked=(
+            "Aceita qualquer endereço e cobra por uso. Falta adaptador com a checagem de endereços do Bauer e limite "
+            "de custo. Para sites comuns, use bauer.web_fetch."
+        ),
+    ))

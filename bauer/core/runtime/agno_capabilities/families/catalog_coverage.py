@@ -139,6 +139,13 @@ _sdk_read("agno.yfinance", "Yahoo Finance", _DATA, "Cotações, fundamentos e no
                 "get_technical_indicators"),
           requires=("yfinance",), install_hint=_RESEARCH_EXTRA,
           notes="Caches de cookie/fuso do yfinance ficam em $BAUER_HOME/cache/yfinance (sprint 73).")
+_sdk_read("agno.finance", "Finanças", _DATA,
+          "Busca de códigos, cotações, histórico, balanços, resultados e notícias de empresas (Yahoo Finance).",
+          "agno.tools.finance", "FinanceTools",
+          _read("search_symbols", "get_quote", "get_price_history", "get_company_profile", "get_key_metrics", "get_news",
+                "get_analyst_recommendations", "get_financials", "get_insider_trades", "get_earnings", "get_sec_filings"),
+          requires=("yfinance",), install_hint=_RESEARCH_EXTRA,
+          notes="Fonte fixa no Yahoo Finance, sem chave; dados não oficiais, para uso pessoal (sprint 109).")
 _sdk_read("agno.financial_datasets", "Financial Datasets", _DATA, "Demonstrativos, preços e filings.",
           "agno.tools.financial_datasets", "FinancialDatasetsTools",
           _read("get_income_statements", "get_balance_sheets", "get_cash_flow_statements", "get_segmented_financials",
@@ -213,6 +220,21 @@ for _cid, _title in (
 ):
     _blocked(_cid, _title, _MEDIA, _MEDIA_REASON)
 
+# ── uso próprio, falta adaptador Bauer (sprint 109) ─────────────────────────
+# Não duplicam nada do Bauer; ``blocked`` e não ``incompatible`` para seguirem
+# visíveis no catálogo com o que falta para liberar.
+
+_REMOTE_CODE = (
+    "Roda código fora da sua máquina, em serviço pago. Falta adaptador com aprovação por chamada, limite de custo "
+    "e bloqueio de envio de segredos."
+)
+for _cid, _title in (("agno.e2b", "E2B"), ("agno.daytona", "Daytona"), ("agno.superserve", "Superserve")):
+    _blocked(_cid, _title, _EXEC, _REMOTE_CODE)
+_blocked("agno.moviepy_video", "MoviePy", _MEDIA,
+         "Edita vídeo. Falta adaptador que limite leitura e gravação à pasta de trabalho.")
+_blocked("agno.docling", "Docling", _DATA,
+         "Converte documentos em texto. Falta adaptador que limite a leitura à pasta de trabalho e recuse URLs livres.")
+
 # ── incompatible with Bauer's architecture ──────────────────────────────────
 
 _RUNTIME_REASON = (
@@ -225,22 +247,17 @@ for _cid, _title in (
     ("agno.knowledge", "Knowledge"), ("agno.knowledge.management", "Knowledge management"),
     ("agno.mem0", "Mem0"), ("agno.zep", "Zep"), ("agno.reasoning", "Reasoning"),
     ("agno.user_control_flow", "User control flow"), ("agno.user_feedback", "User feedback"),
-    ("agno.workspace", "Workspace"), ("agno.code.code_mode", "Code mode"), ("agno.finance", "Finance base"),
+    ("agno.workspace", "Workspace"), ("agno.code.code_mode", "Code mode"),
     ("agno.google.base", "Google base"), ("agno.sleep", "Sleep"),
 ):
     _incompatible(_cid, _title, _RUNTIME, _RUNTIME_REASON)
 
 for _cid, _title, _cat, _reason in (
-    ("agno.e2b", "E2B", _EXEC, "Executa código/comandos em sandbox remota fora do shell governado do Bauer."),
-    ("agno.daytona", "Daytona", _EXEC, "Executa código/comandos em sandbox remota fora do shell governado do Bauer."),
-    ("agno.superserve", "Superserve", _EXEC, "Executa código e anexa segredos em sandbox remota."),
     ("agno.antigravity", "Antigravity", _EXEC, "Cria/executa/apaga agentes remotos."),
     ("agno.evm", "EVM", _DATA, "Assina e envia transações em blockchain (transferência de fundos): nunca habilitável."),
     ("agno.xai_auth", "xAI auth", _RUNTIME, "Fluxo de login de terceiros; credenciais são do cofre Bauer."),
     ("agno.opencv", "OpenCV", _MEDIA, "Captura câmera/vídeo do dispositivo."),
-    ("agno.moviepy_video", "MoviePy", _MEDIA, "Lê/grava arquivos de vídeo em caminhos livres, fora do workspace isolado."),
     ("agno.mlx_transcribe", "MLX Transcribe", _MEDIA, "Lê arquivos de áudio de caminhos livres; Bauer já tem transcrição própria (/transcribe)."),
-    ("agno.docling", "Docling", _DATA, "Converte arquivos de caminhos livres/URLs sem escopo; use bauer.data/bauer.web_fetch."),
     ("agno.file.generation", "File generation", _DATA, "Grava arquivos em diretório arbitrário; use bauer.data (artefatos) ou bauer.write_file."),
     ("agno.airflow", "Airflow", _DEV, "Lê/grava arquivos de DAG em caminho livre; use bauer.read_file/write_file."),
 ):

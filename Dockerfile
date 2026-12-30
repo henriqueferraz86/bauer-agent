@@ -54,6 +54,11 @@ RUN if [ -n "$CLAUDE_CODE_VERSION" ]; then \
       ln -s /root/.local/bin/claude /usr/local/bin/claude && claude --version; \
     fi
 
+# Finanças (Yahoo Finance, só leitura), opcional: vazio não instala. Com o pacote,
+# o chat ganha cotações, balanços e notícias. Dados não oficiais, para uso pessoal.
+ARG YFINANCE_VERSION=""
+RUN if [ -n "$YFINANCE_VERSION" ]; then pip install --no-cache-dir "yfinance==$YFINANCE_VERSION"; fi
+
 # Código da aplicação (após deps — muda mais frequentemente)
 COPY bauer/ ./bauer/
 

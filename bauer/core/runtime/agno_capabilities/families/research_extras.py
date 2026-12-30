@@ -16,6 +16,8 @@ need once their dependency is really present:
   parses the PDF **in memory** — nothing is written to disk.
 * ``agno.yfinance`` — the library keeps cookie/timezone caches; they are
   pinned under ``$BAUER_HOME/cache/yfinance`` instead of the user cache dir.
+* ``agno.finance`` — provider fixed to Yahoo Finance (never picked from the
+  environment) and ticker format checked before any request (sprint 109).
 * ``agno.searxng`` — Bauer-native client for an operator-configured,
   self-hosted SearXNG instance with the ``url_safety`` SSRF guard (private
   network only when the operator opts in; metadata/link-local never).
@@ -32,7 +34,9 @@ import json
 import re
 import socket
 import urllib.parse
+import warnings
 from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 import httpx
@@ -263,7 +267,7 @@ register_factory("agno.arxiv", _arxiv_factory)
 # ── Yahoo Finance: caches under $BAUER_HOME ──────────────────────────────────
 
 
-def _yfinance_factory(resolved: Any, section: Any, context: Any = None) -> dict[str, ActionImpl]:
+def _pin_yfinance_cache() -> None:
     import yfinance
 
     from .....paths import get_bauer_home
@@ -271,10 +275,70 @@ def _yfinance_factory(resolved: Any, section: Any, context: Any = None) -> dict[
     cache_dir = get_bauer_home() / "cache" / "yfinance"
     cache_dir.mkdir(parents=True, exist_ok=True)
     yfinance.set_tz_cache_location(str(cache_dir))
+    # O pacote ainda usa ``inplace`` do pandas: dezenas de avisos por consulta no log.
+    warnings.filterwarnings("ignore", message=r"The inplace keyword", module=r"yfinance\.")
+
+
+def _yfinance_factory(resolved: Any, section: Any, context: Any = None) -> dict[str, ActionImpl]:
+    _pin_yfinance_cache()
     return sdk_toolkit_factory(resolved, section, context)
 
 
 register_factory("agno.yfinance", _yfinance_factory)
+
+
+# ── Finanças: fonte fixa e argumentos conferidos antes da rede ───────────────
+
+FINANCE_TIMEOUT_SECONDS = 20
+_TICKER = re.compile(r"[A-Za-z0-9^][A-Za-z0-9.^=_-]{0,19}")
+_B3_HINT = " Ações da B3 usam o sufixo .SA (ex.: PETR4.SA)."
+
+
+def _check_finance_args(args: dict[str, Any]) -> None:
+    """O código da ação entra na URL do Yahoo: só o formato de ticker passa."""
+    if "symbol" in args and not _TICKER.fullmatch(str(args["symbol"] or "").strip()):
+        raise ToolError("symbol inválido: use só o código da ação (ex.: NVDA, PETR4.SA)")
+    if len(str(args.get("query") or "")) > 100:
+        raise ToolError("query longa demais: use o nome da empresa (até 100 caracteres)")
+
+
+def _finance_news(symbol: str, limit: int = 10) -> str:
+    """Manchetes pela busca do Yahoo; o endereço que ``Ticker.news`` usa saiu do ar (2026-12-30)."""
+    import yfinance
+
+    code = symbol.strip().upper()
+    count = max(1, min(int(limit), 50))
+    try:
+        found = yfinance.Search(code, max_results=1, news_count=count, timeout=FINANCE_TIMEOUT_SECONDS).news or []
+    except Exception as exc:  # noqa: BLE001 - erro do serviço vira aviso para o modelo, sem detalhe interno
+        return json.dumps({"symbol": code, "error": f"notícias indisponíveis ({type(exc).__name__})", "provider": "yfinance"})
+    results = []
+    for item in found[:count]:
+        when = item.get("providerPublishTime")
+        results.append({
+            "title": item.get("title"), "url": item.get("link"), "source": item.get("publisher"),
+            "published_at": datetime.fromtimestamp(when, timezone.utc).isoformat() if isinstance(when, (int, float)) else None,
+        })
+    payload: dict[str, Any] = {"symbol": code, "results": results, "provider": "yfinance"}
+    if not results:
+        payload["hint"] = "Sem notícias no Yahoo para este código; pesquise o nome da empresa com web_search."
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _finance_factory(resolved: Any, section: Any, context: Any = None) -> dict[str, ActionImpl]:
+    _pin_yfinance_cache()
+    impls = sdk_toolkit_factory(
+        resolved, section, context, init_kwargs={"provider": "yfinance", "timeout": FINANCE_TIMEOUT_SECONDS},
+    )
+    if "get_news" in impls:
+        impls["get_news"].fn = _finance_news
+    for impl in impls.values():
+        impl.preflight = _check_finance_args
+        impl.description += _B3_HINT
+    return impls
+
+
+register_factory("agno.finance", _finance_factory)
 
 
 # ── Tavily: one restricted SDK instance per search variant ───────────────────
