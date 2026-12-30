@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Kanban vivo e cards que abrem (sprint 117, plano 071, etapa 1)
+
+- O quadro se atualiza sozinho, mostra a hora da última atualização e avisa quando não consegue, em vez de
+  ficar velho ou vazio sem dizer nada.
+- Card abre com descrição, comentários, histórico, execuções e último erro. Dá para escolher o projeto.
+- Telas abertas do painel não consomem mais a cota de acessos dos pedidos do usuário.
+
 ### Retomada após reinício e atividade visível (sprint 116)
 
 - Pedido do chat cortado por um reinício do Bauer é fechado, avisado na conversa com o que já foi feito e

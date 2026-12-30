@@ -246,6 +246,14 @@ class KanbanStore:
             rows = conn.execute(sql, params).fetchall()
         return [_event_from_row(row) for row in rows]
 
+    def last_moves(self) -> dict[str, str]:
+        """Quando cada tarefa mudou de coluna pela última vez."""
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT task_id, MAX(at) AS at FROM task_events WHERE status_to != '' GROUP BY task_id"
+            ).fetchall()
+        return {row["task_id"]: row["at"] for row in rows}
+
     def _connect(self) -> sqlite3.Connection:
         self.dispatch_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path)
