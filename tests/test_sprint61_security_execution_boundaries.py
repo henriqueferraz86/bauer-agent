@@ -318,7 +318,9 @@ def test_lot6_kanban_metadata_is_write_and_legacy_orphans_removed(ws):
     assert legacy & set(_TOOL_SECURITY) == set()
 
 
-def test_lot6_security_table_matches_builtin_inventory(ws):
+def test_lot6_security_table_matches_builtin_inventory(ws, monkeypatch):
+    # claude_code só se registra com o Claude Code conectado (sprint 107).
+    monkeypatch.setattr("bauer.tool_router._claude_code_ready", lambda: True)
     router = ToolRouter(workspace=ws, shell_runner=ShellRunner(workspace=ws), web_enabled=True,
                         audit_enabled=False)
     builtins = {name for name in router._tools if name not in _CAPABILITY_TOOLS}

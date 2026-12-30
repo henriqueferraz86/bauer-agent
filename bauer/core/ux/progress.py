@@ -48,6 +48,7 @@ _EXACT: dict[str, ToolPhase] = {
     "transcribe_audio": ToolPhase("Transcrevendo áudio", "microphone"),
     "vision_analyze": ToolPhase("Analisando imagem", "eye"),
     "video_analyze": ToolPhase("Analisando vídeo", "video"),
+    "claude_code": ToolPhase("Consultando o Claude Code", "robot"),
     "delegate_task": ToolPhase("Delegando a especialista", "users"),
     "mixture_of_agents": ToolPhase("Consultando especialistas", "users"),
     "calculate": ToolPhase("Calculando", "calculator"),
