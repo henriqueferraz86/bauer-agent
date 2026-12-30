@@ -10,9 +10,15 @@ on:
     - cron: "0 9 * * 1"
   workflow_dispatch: {}
 
+# Envio novo na mesma PR cancela a rodada anterior. Push na master nunca é
+# cancelado: cada um tem o próprio grupo.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    name: Tests (Python ${{ matrix.python-version }} / ${{ matrix.os }})
+    name: Tests (Python ${{ matrix.python-version }} / ${{ matrix.os }} / ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     # Windows e Ubuntu ambos bloqueantes: o 1º run confirmou a suíte verde no
     # windows-latest (3.11 e 3.12), então o SO que o produto mira é gate real.
@@ -20,8 +26,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.12"]
+        # O Windows leva até 5x mais que o Linux na mesma suíte; por isso roda em
+        # 4 partes (tests/sharding.py). test_sharding.py confere que não falta parte.
+        include:
+          - { os: ubuntu-latest, python-version: "3.11", shard: "1/1", coverage: true }
+          - { os: ubuntu-latest, python-version: "3.12", shard: "1/1" }
+          - { os: windows-latest, python-version: "3.11", shard: "1/4" }
+          - { os: windows-latest, python-version: "3.11", shard: "2/4" }
+          - { os: windows-latest, python-version: "3.11", shard: "3/4" }
+          - { os: windows-latest, python-version: "3.11", shard: "4/4" }
+          - { os: windows-latest, python-version: "3.12", shard: "1/4" }
+          - { os: windows-latest, python-version: "3.12", shard: "2/4" }
+          - { os: windows-latest, python-version: "3.12", shard: "3/4" }
+          - { os: windows-latest, python-version: "3.12", shard: "4/4" }
 
     steps:
       - name: Checkout
@@ -59,7 +76,17 @@ jobs:
           uv run python -c "from bauer.server import _RateLimiter"
 
       - name: Run tests
-        run: uv run pytest tests/ -q --tb=short
+        env:
+          BAUER_TEST_SHARD: ${{ matrix.shard }}
+        run: uv run pytest tests/ -q --tb=short ${{ matrix.coverage && '--cov=bauer --cov-report=term-missing --cov-report=xml' || '' }}
+
+      - name: Upload coverage report
+        if: matrix.coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage.xml
+          retention-days: 7
 
   lint-critical:
     name: Lint critico (bloqueante)
@@ -176,38 +203,6 @@ jobs:
       - name: Coleta de testes sem erro de plugin
         run: uv run pytest --collect-only -q
 
-  coverage:
-    name: Coverage report
-    runs-on: ubuntu-latest
-    needs: test
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          cache: pip
-
-      - name: Install uv
-        run: pip install uv
-
-      - name: Instalar dependencias TRAVADAS no uv.lock
-        run: uv sync --frozen --extra dev
-
-      - name: Run tests with coverage
-        run: |
-          uv run pytest tests/ --cov=bauer --cov-report=term-missing --cov-report=xml -q
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report
-          path: coverage.xml
-          retention-days: 7
-
   changes:
     # Detecta o escopo do diff. Sem isso, uma PR que só toca Python esperava
     # ~5min de build Node/Rust à toa E podia ser BLOQUEADA por uma falha sem
@@ -287,9 +282,9 @@ jobs:
         run: npm audit --audit-level=high
 
   tauri-build:
-    # Build do app nativo (Bauer Desktop Fase 2 — Tauri) nos 3 SOs.
+    # Build do app nativo (Bauer Desktop Fase 2 — Tauri) em Windows e Linux; Mac não é alvo.
     # Em runners limpos (sem WDAC) o binário executa e o bundle é gerado.
-    # macOS/Linux non-blocking enquanto a toolchain cross-platform estabiliza.
+    # Linux non-blocking enquanto a toolchain cross-platform estabiliza.
     name: Tauri build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os != 'windows-latest' }}
@@ -298,7 +293,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
 
     steps:
       - name: Checkout

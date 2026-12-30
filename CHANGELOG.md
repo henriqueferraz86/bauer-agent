@@ -5,6 +5,13 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### CI mais rápido (Sprint 108)
+
+- Os testes do Windows rodam em quatro partes simultâneas, a cobertura sai da própria
+  rodada do Linux, e um envio novo na PR cancela a rodada anterior. Nenhum teste saiu.
+- O app para Mac deixa de ser montado nas PRs e nas versões publicadas: não é um alvo do
+  Bauer, e a fila de máquinas Mac do GitHub atrasava os merges.
+
 ### Claude Code oficial no Bauer (Sprint 107)
 
 - Configurações ganhou o cartão **Claude Code**: abre o login da Anthropic no navegador e
