@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 ACTIVE_JOB_STATUSES = {"active"}
@@ -70,13 +71,14 @@ class AutomationStore:
         status: str = "active",
         next_run_at: str = "",
         metadata: dict[str, Any] | None = None,
+        schedule_data: dict[str, Any] | None = None,
     ) -> AutomationJob:
         clean_name = _clean_name(name)
         if not clean_name:
             raise ValueError("automation job name is required")
         if not prompt.strip():
             raise ValueError("automation job prompt is required")
-        parsed = parse_schedule(schedule)
+        parsed = schedule_data or parse_schedule(schedule)
         now = now_iso()
         next_run_at = next_run_at or next_run_after(parsed, after=now)
         job_id = job_id or f"auto-{uuid.uuid4().hex[:12]}"
@@ -116,6 +118,7 @@ class AutomationStore:
         metadata: dict[str, Any] | None = None,
     ) -> AutomationJob | None:
         with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # lê e grava sem outra thread no meio
             row = self._select_job_row(conn, job_id_or_name)
             if row is None:
                 return None
@@ -150,6 +153,7 @@ class AutomationStore:
             if row is None:
                 return False
             conn.execute("DELETE FROM automation_jobs WHERE job_id = ?", (row["job_id"],))
+            conn.execute("DELETE FROM automation_runs WHERE job_id = ?", (row["job_id"],))
         return True
 
     def get_job(self, job_id_or_name: str) -> AutomationJob | None:
@@ -219,6 +223,7 @@ class AutomationStore:
         metadata: dict[str, Any] | None = None,
     ) -> AutomationRun | None:
         with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM automation_runs WHERE run_id = ?", (run_id,)).fetchone()
             if row is None:
                 return None
@@ -248,6 +253,25 @@ class AutomationStore:
             row = conn.execute("SELECT * FROM automation_runs WHERE run_id = ?", (run_id,)).fetchone()
         return _run_from_row(row)
 
+    def get_run(self, run_id: str) -> AutomationRun | None:
+        with self._connection() as conn:
+            row = conn.execute("SELECT * FROM automation_runs WHERE run_id = ?", (run_id,)).fetchone()
+        return _run_from_row(row) if row else None
+
+    def delete_runs(self, job_id: str) -> None:
+        with self._connection() as conn:
+            conn.execute("DELETE FROM automation_runs WHERE job_id = ?", (job_id,))
+
+    def prune_runs(self, job_id: str, *, keep: int) -> None:
+        with self._connection() as conn:
+            conn.execute(
+                """
+                DELETE FROM automation_runs WHERE job_id = ? AND status != 'running' AND run_id NOT IN (
+                    SELECT run_id FROM automation_runs WHERE job_id = ? ORDER BY queued_at DESC, rowid DESC LIMIT ?)
+                """,
+                (job_id, job_id, keep),
+            )
+
     def list_runs(
         self,
         *,
@@ -259,7 +283,7 @@ class AutomationStore:
         if job_id:
             sql += " WHERE job_id = ?"
             params.append(job_id)
-        sql += " ORDER BY queued_at DESC LIMIT ?"
+        sql += " ORDER BY queued_at DESC, rowid DESC LIMIT ?"
         params.append(max(1, int(limit)))
         with self._connection() as conn:
             rows = conn.execute(sql, params).fetchall()
@@ -331,7 +355,33 @@ class AutomationStore:
         )
 
 
-def parse_schedule(schedule: str) -> dict[str, Any]:
+_WEEKDAYS = {name: index for index, names in enumerate((
+    ("mon", "seg"), ("tue", "ter"), ("wed", "qua"), ("thu", "qui"), ("fri", "sex"), ("sat", "sab"), ("sun", "dom"),
+)) for name in names}
+
+
+def parse_schedule(schedule: str, *, timezone_name: str = "") -> dict[str, Any]:
+    """Texto → agenda. ``timezone_name`` é o fuso dos horários; vazio mantém UTC."""
+    if not timezone_name or timezone_name == "UTC":
+        return _parse_schedule(schedule)
+    try:
+        zone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(f"unknown timezone: {timezone_name}") from exc
+    raw = schedule.strip()
+    moment = raw[3:].strip() if raw.lower().startswith("at ") else raw
+    try:
+        naive = datetime.fromisoformat(moment)
+    except ValueError:
+        pass
+    else:
+        if naive.tzinfo is None:
+            raw = f"at {naive.replace(tzinfo=zone).isoformat()}"
+    parsed = _parse_schedule(raw)
+    return {**parsed, "timezone": timezone_name} if parsed["type"] != "interval" else parsed
+
+
+def _parse_schedule(schedule: str) -> dict[str, Any]:
     raw = schedule.strip()
     lowered = raw.lower()
     if not raw:
@@ -353,6 +403,15 @@ def parse_schedule(schedule: str) -> dict[str, Any]:
         if hour > 23 or minute > 59:
             raise ValueError("daily schedule must use HH:MM in 24h time")
         return {"type": "daily", "hour": hour, "minute": minute}
+
+    match = re.match(r"^weekly\s+([a-z]{3}(?:,[a-z]{3})*)\s+(\d{1,2}):(\d{2})$", lowered)
+    if match:
+        unknown = [name for name in match.group(1).split(",") if name not in _WEEKDAYS]
+        hour, minute = int(match.group(2)), int(match.group(3))
+        if unknown or hour > 23 or minute > 59:
+            raise ValueError("weekly schedule must be like 'weekly mon,fri 09:00'")
+        days = sorted({_WEEKDAYS[name] for name in match.group(1).split(",")})
+        return {"type": "weekly", "days": days, "hour": hour, "minute": minute}
 
     if lowered.startswith("at "):
         return {"type": "once", "at": _parse_datetime(raw[3:].strip()).isoformat()}
@@ -383,16 +442,16 @@ def next_run_after(schedule: dict[str, Any], *, after: str | datetime | None = N
     kind = schedule.get("type")
     if kind == "interval":
         return (base + timedelta(seconds=int(schedule["seconds"]))).isoformat()
-    if kind == "daily":
-        candidate = base.replace(
-            hour=int(schedule["hour"]),
-            minute=int(schedule["minute"]),
-            second=0,
-            microsecond=0,
-        )
-        if candidate <= base:
-            candidate += timedelta(days=1)
-        return candidate.isoformat()
+    if kind in {"daily", "weekly"}:
+        # O dia é o do fuso da agenda; somar dias no relógio local atravessa o horário de verão.
+        local = base.astimezone(_zone(schedule)).replace(tzinfo=None)
+        clock = local.replace(hour=int(schedule["hour"]), minute=int(schedule["minute"]), second=0, microsecond=0)
+        for offset in range(9):
+            day = clock + timedelta(days=offset)
+            candidate = day.replace(tzinfo=_zone(schedule)).astimezone(timezone.utc)
+            if candidate > base and (kind == "daily" or day.weekday() in schedule["days"]):
+                return candidate.isoformat()
+        raise ValueError("could not compute next run")
     if kind == "once":
         return _parse_datetime(str(schedule["at"])).isoformat()
     if kind == "cron":
@@ -410,13 +469,19 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _zone(schedule: dict[str, Any]) -> ZoneInfo:
+    return ZoneInfo(str(schedule.get("timezone") or "UTC"))
+
+
 def _next_cron(schedule: dict[str, Any], base: datetime) -> datetime:
     minute_field = str(schedule["minute"])
     hour_field = str(schedule["hour"])
     candidate = (base + timedelta(minutes=1)).replace(second=0, microsecond=0)
     deadline = candidate + timedelta(days=370)
+    zone = _zone(schedule)
     while candidate <= deadline:
-        if _cron_matches(candidate.minute, minute_field, 0, 59) and _cron_matches(candidate.hour, hour_field, 0, 23):
+        local = candidate.astimezone(zone)
+        if _cron_matches(local.minute, minute_field, 0, 59) and _cron_matches(local.hour, hour_field, 0, 23):
             return candidate
         candidate += timedelta(minutes=1)
     raise ValueError("could not compute next cron run within one year")

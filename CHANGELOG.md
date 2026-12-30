@@ -5,6 +5,17 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Tarefas agendadas (sprint 114)
+
+- Nova aba em Autonomia contínua: o que está agendado, projeto ou "sem projeto", próxima execução,
+  últimas execuções com sucesso, falha e motivo, e botões de rodar agora, pausar e excluir.
+- `bauer serve` passa a executar as tarefas no horário, uma vez cada. Hora perdida por mais de uma hora é
+  registrada, não repetida; cinco falhas seguidas pausam a tarefa.
+- No chat, `cronjob` com `prompt` cria a mesma tarefa que a tela mostra. Job de comando continua manual.
+- Ninguém aprova nada pela tarefa: ação sensível espera a decisão no painel.
+- `BAUER_TIMEZONE` define o fuso dos horários pedidos no chat; sem ele vale UTC.
+- A resposta de `/chat` informa o modelo que atendeu, não o padrão.
+
 ### Modelo automático e modelo por agente (sprint 113)
 
 - "Automático por complexidade" em Modelos: cada pedido usa o modelo do seu nível

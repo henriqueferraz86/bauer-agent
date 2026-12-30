@@ -260,7 +260,7 @@ def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., An
         return ChatResponse(
             response=out.output or "",
             session_id=session_id,
-            model=deps.state["model"],
+            model=turn_model,
             tool_calls=[ToolCallLog(**item) for item in deps.public_tool_log(captured.get("tool_log"))],
         )
 
@@ -346,7 +346,7 @@ def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., An
             if not external:
                 mark_shell_question_presented(session_id, active_router, response)
             return ChatResponse(
-                response=response, session_id=session_id, model=deps.state["model"],
+                response=response, session_id=session_id, model=turn_model,
                 tool_calls=[ToolCallLog(**item) for item in deps.public_tool_log(tool_log)],
             )
         except Exception as exc:  # noqa: BLE001 - HTTP boundary

@@ -57,6 +57,19 @@ class CronjobToolsMixin:
         if not action:
             raise ToolError("cronjob requer 'action': create | list | delete | run | pause | resume.")
 
+        from ..scheduled_tasks import IN_SCHEDULED_RUN
+
+        if IN_SCHEDULED_RUN.get():
+            raise ToolError("cronjob: esta já é a execução agendada. Faça o pedido e responda com o resultado.")
+        service = getattr(self, "_scheduled_tasks", None)
+        name = str(args.get("name", "")).strip()
+        if service is not None:
+            scheduled = self._scheduled_task(service, action, name, args)
+            if scheduled is not None:
+                return scheduled
+        elif str(args.get("prompt") or "").strip():
+            raise ToolError("cronjob com 'prompt' só funciona no painel (bauer serve), que executa na hora marcada.")
+
         jobs = self._cronjob_load()
 
         # ── create ──────────────────────────────────────────────────────────
@@ -106,7 +119,9 @@ class CronjobToolsMixin:
                 f"  Modo:      {mode}\n"
                 f"  Schedule:  {schedule_str}\n"
                 f"  Prox. run: {next_run}\n"
-                f"  Comando:   {command[:80]}{'...' if len(command) > 80 else ''}"
+                f"  Comando:   {command[:80]}{'...' if len(command) > 80 else ''}\n"
+                "Atenção: job de comando NÃO dispara sozinho; use action=run. "
+                "Para executar no horário, crie com 'prompt' no painel."
             )
 
         # ── list ────────────────────────────────────────────────────────────
@@ -176,6 +191,44 @@ class CronjobToolsMixin:
             raise ToolError(
                 f"Acao '{action}' desconhecida. Use: create | list | delete | run | pause | resume."
             )
+
+    def _scheduled_task(self, service, action: str, name: str, args: dict) -> str | None:
+        """Tarefa em texto, executada pelo painel. ``None``: o pedido é sobre um job de comando."""
+        from ..projects_registry import find_project_for_cwd
+        from ..scheduled_tasks import ScheduledTaskError
+
+        prompt = str(args.get("prompt") or "").strip()
+        try:
+            if action == "create" and prompt:
+                project = str(args.get("project") or "").strip()
+                if project.casefold() in {"none", "nenhum", "sem projeto"}:
+                    project = ""
+                elif not project:
+                    project = find_project_for_cwd(self.workspace) or ""
+                task = service.create(name=name, prompt=prompt, schedule=str(args.get("schedule") or ""), project=project)
+                where = task["project"]["name"] if task["project"] else "sem projeto"
+                return (f"Tarefa agendada '{task['name']}' criada ({where}).\n  Quando: {task['schedule']} "
+                        f"({task['timezone'] or 'UTC'})\n  Próxima execução: {task['next_run_at']}\n"
+                        "Acompanhe em Autonomia contínua > Tarefas agendadas.")
+            tasks = service.list(runs=1)["tasks"]
+            if action == "list":
+                lines = [f"Tarefas agendadas ({len(tasks)}):"]
+                lines += [f"  {t['name']} [{t['status']}] {t['schedule']} | próxima: {t['next_run_at'] or '-'} | "
+                          f"última: {t['runs'][0]['status'] if t['runs'] else 'nunca rodou'}" for t in tasks]
+                commands = self._cronjob_load()
+                if commands:
+                    lines.append(f"Jobs de comando, só manuais: {', '.join(sorted(commands))}")
+                return "\n".join(lines)
+            task = next((t for t in tasks if name and name.casefold() in (t["name"].casefold(), t["id"])), None)
+            if task is None or action not in {"delete", "run", "pause", "resume"}:
+                return None
+            if action == "delete":
+                service.delete(task["id"])
+                return f"Tarefa agendada '{task['name']}' excluída."
+            {"run": service.run_now, "pause": service.pause, "resume": service.resume}[action](task["id"])
+            return f"Tarefa agendada '{task['name']}': {'execução iniciada' if action == 'run' else 'atualizada'}."
+        except ScheduledTaskError as exc:
+            raise ToolError(f"cronjob: {exc}") from exc
 
     def _cronjob_run_governed(self, job: dict, args: dict) -> str:
         """Roda o comando persistido pelo MESMO caminho de run_command/execute_code (T01).

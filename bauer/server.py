@@ -322,6 +322,9 @@ def create_app(
         policy_rules_path=getattr(router, "_policy_rules_path", None),
     )
 
+    # Preenchido depois do chat, que é quem executa as tarefas agendadas.
+    _scheduled: dict[str, Any] = {}
+
     def _wire_router_to_serve(r) -> None:
         """Aponta o EventBus/policy_root de um ToolRouter para os DESTE serve.
 
@@ -342,6 +345,7 @@ def create_app(
             # Só os workers /stream e /loop ativam a espera via ContextVar.
             # Chamadas HTTP síncronas devolvem a solicitação pendente.
             r._wait_for_policy_approval = False  # type: ignore[attr-defined]
+            r._scheduled_tasks = _scheduled.get("tasks")  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001
             from .logging_config import log_suppressed
             log_suppressed("serve.wire_router", exc)
@@ -383,8 +387,12 @@ def create_app(
         except Exception as exc:  # noqa: BLE001
             _log.debug("project resolve: registry indisponível: %s", exc)
             active_id = None
+        from .scheduled_tasks import NO_PROJECT
+
         pid = (explicit_project_id or "").strip() or None
         source = "explicit" if pid else "default"
+        if pid == NO_PROJECT:
+            pid, sid, active_id, active_entry = None, None, None, None
         if not pid and sid:
             try:
                 existing = session_manager.get_session(sid)
@@ -1568,21 +1576,33 @@ def create_app(
     ))
     app.include_router(chat_router)
 
+    from . import projects_registry
+    from .core.runtime.resilience import RuntimeControl as _RuntimeControl
+    from .scheduled_tasks import Backend as _ScheduleBackend, ScheduledTasks
+
+    def _external_run_status(run_id: str) -> str | None:
+        run = run_manager.get_run(run_id)
+        return run.status if run is not None else None
+
+    _runtime_control = _RuntimeControl(root=runtime_root)
+    _scheduled["tasks"] = app.state.scheduled_tasks = ScheduledTasks(runtime_root, _ScheduleBackend(
+        run_turn=external_turn,
+        run_status=_external_run_status,
+        projects=lambda: projects_registry.list_projects(enrich=False),
+        kill_switch=_runtime_control.kill_switch_enabled,
+    ))
+    router._scheduled_tasks = app.state.scheduled_tasks
+
     from .mcp_server import KEY_ENV as _MCP_KEY_ENV
 
     app.state.mcp_app = None
     if mcp_key := os.environ.get(_MCP_KEY_ENV, "").strip():
-        from . import projects_registry
         from .mcp_server import McpBackend, build_mcp_app
         from .workspace_manager_factory import get_workspace_manager
 
-        def _mcp_run_status(run_id: str) -> str | None:
-            run = run_manager.get_run(run_id)
-            return run.status if run is not None else None
-
         app.state.mcp_app = build_mcp_app(McpBackend(
             run_turn=external_turn,
-            run_status=_mcp_run_status,
+            run_status=_external_run_status,
             cancel_run=run_manager.cancel_run,
             projects=lambda: projects_registry.list_projects(enrich=False),
             tasks=lambda pid: get_workspace_manager(_resolve_project_router(None, pid)[0].workspace).list_tasks(),
@@ -2889,6 +2909,7 @@ def create_app(
             get_config_path=(lambda: config_path) if config_path else None,
             resolve_project_workspace=_kanban_project_workspace,
             kernel=_kernel,
+            scheduled_tasks=app.state.scheduled_tasks,
             on_openai_auth_connected=_on_openai_auth_connected,
                     start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(
                 LoopStartRequest(message=message, project_id=project_id), workspace_override,
@@ -2927,9 +2948,14 @@ def run_server(
 
         mcp_server = serve_in_background(
             mcp_app, os.environ.get("BAUER_MCP_HOST", "127.0.0.1"), int(os.environ.get("BAUER_MCP_PORT", DEFAULT_PORT)))
+    scheduled = getattr(getattr(app, "state", None), "scheduled_tasks", None)
+    if scheduled is not None:
+        scheduled.start()
     try:
         uvicorn.run(app, host=host, port=port)
     finally:
+        if scheduled is not None:
+            scheduled.stop()
         if mcp_server is not None:
             mcp_server.should_exit = True
         if pid_file is not None:

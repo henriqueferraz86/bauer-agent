@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { autonomyStateLabel, canStopAutonomy } from "../autonomy";
+import ScheduledTasks from "./ScheduledTasks";
 
 type Target = {
   id: string; name: string; url: string; state: string; enabled: boolean;
@@ -24,6 +25,7 @@ type AutonomyStatus = {
 
 export default function Autonomy() {
   const [data, setData] = useState<AutonomyStatus | null>(null);
+  const [tab, setTab] = useState<"scheduled" | "observer">("scheduled");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [kind, setKind] = useState("application");
@@ -130,8 +132,10 @@ export default function Autonomy() {
       <div className="page-head">
         <i className="ti ti-eye head-icon" />
         <span className="title">Autonomia contínua</span>
-        <span className="tag">{autonomyStateLabel(state)}</span>
+        <button className={"btn" + (tab === "scheduled" ? " primary" : "")} aria-pressed={tab === "scheduled"} onClick={() => setTab("scheduled")}>Tarefas agendadas</button>
+        <button className={"btn" + (tab === "observer" ? " primary" : "")} aria-pressed={tab === "observer"} onClick={() => setTab("observer")}>Observação e autopilot</button>
         <div className="spacer" />
+        {tab === "observer" && <><span className="tag">{autonomyStateLabel(state)}</span>
         <button
           className={"btn" + (data?.config_enabled ? " primary" : "")}
           onClick={() => setGlobalEnabled(!(data?.config_enabled || false))}
@@ -141,9 +145,9 @@ export default function Autonomy() {
         </button>
         {canStopAutonomy(state) ?
           <button className="btn" onClick={stop}><i className="ti ti-player-stop" /> Parar imediatamente</button> :
-          <button className="btn primary" onClick={start}><i className="ti ti-player-play" /> Iniciar observação</button>}
+          <button className="btn primary" onClick={start}><i className="ti ti-player-play" /> Iniciar observação</button>}</>}
       </div>
-      <div className="content">
+      {tab === "scheduled" ? <div className="content"><ScheduledTasks /></div> : <div className="content">
         {error && <div className="card" style={{ color: "var(--bauer-bad)", marginBottom: 12 }}>{error}</div>}
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="row" style={{ justifyContent: "space-between" }}>
@@ -232,7 +236,7 @@ export default function Autonomy() {
           {data?.incidents.slice(-5).reverse().map((incident) => <div className="list-item" key={incident.id}><div style={{ flex: 1 }}><div className="mono">{incident.target}</div><div className="muted">{formatWhen(incident.created_at)} · {incident.message}</div></div><span className="tag red">incidente</span></div>)}
           {data?.recommendations.slice(-5).reverse().map((item) => <div className="list-item" key={item.id}><div style={{ flex: 1 }}><div>{item.message}</div><div className="muted">{formatWhen(item.created_at)} · ação segura: {item.safe_action}</div></div><span className="tag accent">revisar</span></div>)}
         </>}
-      </div>
+      </div>}
     </div>
   );
 }
