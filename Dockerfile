@@ -43,17 +43,6 @@ RUN pip install --no-cache-dir "pytest>=8,<10"
 # Instala Chromium e bibliotecas de sistema necessárias às browser tools.
 RUN python -m playwright install --with-deps chromium
 
-# Claude Code oficial, opcional: vazio não instala. O login é feito pelo dono em
-# Configurações; a credencial fica em BAUER_HOME/claude-code, nunca na imagem.
-ARG CLAUDE_CODE_VERSION=""
-RUN if [ -n "$CLAUDE_CODE_VERSION" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
-      rm -rf /var/lib/apt/lists/* && \
-      curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh && \
-      bash /tmp/claude-install.sh "$CLAUDE_CODE_VERSION" && rm /tmp/claude-install.sh && \
-      ln -s /root/.local/bin/claude /usr/local/bin/claude && claude --version; \
-    fi
-
 # Finanças (Yahoo Finance, só leitura), opcional: vazio não instala. Com o pacote,
 # o chat ganha cotações, balanços e notícias. Dados não oficiais, para uso pessoal.
 ARG YFINANCE_VERSION=""

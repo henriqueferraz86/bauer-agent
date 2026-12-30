@@ -66,7 +66,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from .claude_code import is_ready as _claude_code_ready
 from .tool_policy import load_tool_policy
 from .tool_schema import parameters_from_descriptions
 from .tool_effects import call_has_side_effects as _call_has_side_effects
@@ -74,7 +73,6 @@ from .runtime_ids import get_runtime_ids
 from .runtime_ids import reset_runtime_ids, set_runtime_ids  # noqa: F401 - API pública legada
 from .tools.agent_misc import MiscToolsMixin
 from .tools.browser import BrowserToolsMixin
-from .tools.claude_code import ClaudeCodeToolsMixin
 from .tools.code_intel import CodeIntelToolsMixin
 from .tools.cronjob import CronjobToolsMixin
 from .tools.execution import ExecToolsMixin
@@ -225,8 +223,6 @@ _TOOL_SECURITY: dict[str, dict] = {
     "browser_vision": {"permission": "network", "risk": "low",    "approval": False},
     "browser_dialog": {"permission": "network", "risk": "medium", "approval": False},
     "browser_cdp":    {"permission": "network", "risk": "high",   "approval": True},
-    # Manda arquivos da pasta para a Anthropic e gasta a assinatura do dono.
-    "claude_code":    {"permission": "network", "risk": "medium", "approval": True},
     # mcp_list_servers só lê a config; mcp_list_tools inicia o servidor (mesmo
     # custo e mesmos modos de falha do mcp_call), mas não executa nenhuma tool.
     "sqlite_query":   {"permission": "read",    "risk": "low",    "approval": False},
@@ -253,7 +249,6 @@ _TOOL_TIMEOUTS: dict[str, int] = {
     "execute_code":   120,
     "run_command":    120,
     "delegate_task":  600,
-    "claude_code":    600,
     "mixture_of_agents": 300,
     # Network tools — prevent hung connections
     "web_fetch":       60,
@@ -334,7 +329,6 @@ def _normalize_tool_context(value: str | None) -> str:
 
 class ToolRouter(
     BrowserToolsMixin,
-    ClaudeCodeToolsMixin,
     CodeIntelToolsMixin,
     CronjobToolsMixin,
     ExecToolsMixin,
@@ -1103,21 +1097,6 @@ class ToolRouter(
                 "limit": f"int — maximo de linhas (default {_SQLITE_DEFAULT_ROWS})",
             },
         }
-
-        # ── Tool claude_code — só aparece com o Claude Code conectado ────────
-        if _claude_code_ready():
-            self._tools["claude_code"] = {
-                "fn": self._claude_code,
-                "description": (
-                    "Entrega uma tarefa ao Claude Code do dono, que LE a pasta de trabalho "
-                    "e responde em texto. Nao edita arquivos nem roda comandos. Use quando "
-                    "o dono pedir o Claude Code. Gasta a assinatura dele."
-                ),
-                "args": {
-                    "task": "str — tarefa completa, com o contexto necessario (obrigatorio)",
-                    "model": "str — haiku, sonnet ou opus (opcional; padrao do plano)",
-                },
-            }
 
         # ── Tools MCP — descoberta (pull) + chamada ─────────────────────────
         self._tools["mcp_list_servers"] = {
@@ -2462,7 +2441,6 @@ def _policy_operation_for_tool(tool_name: str) -> str | None:
         # Sprint 69: built-in com approval=True sem operação própria passa
         # pela mesma aprovação humana das extensões (default ask).
         "lsp_rename": "tool.approval",
-        "claude_code": "tool.approval",
         "social_post": "social.publish",
         "channel_send": "social.publish",
         "send_message": "social.publish",
