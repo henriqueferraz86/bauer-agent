@@ -68,6 +68,7 @@ from bauer.commands.project_cmd import project_app  # noqa: E402
 from bauer.commands.task_cmd import task_app  # noqa: E402
 from bauer.commands.dispatch_cmd import dispatch_app  # noqa: E402
 from bauer.commands.ops_cmd import ops_app  # noqa: E402
+from bauer.commands.autopilot_cmd import autopilot_app  # noqa: E402
 from bauer.commands.runtime_cmd import runtime_app  # noqa: E402
 from bauer.commands.cron_cmd import cron_app  # noqa: E402
 from bauer.commands.research_cmd import research_app  # noqa: E402
@@ -131,6 +132,7 @@ app.add_typer(orchestrate_app, name="orchestrate", rich_help_panel=PANEL_AUTO)
 app.add_typer(dispatch_app, name="dispatch", rich_help_panel=PANEL_AUTO)
 app.add_typer(daemon_app, name="daemon", rich_help_panel=PANEL_AUTO)
 app.add_typer(runtime_app, name="runtime", rich_help_panel=PANEL_AUTO)
+app.add_typer(autopilot_app, name="autopilot", rich_help_panel=PANEL_AUTO)
 app.add_typer(cron_app, name="cron", rich_help_panel=PANEL_AUTO)
 
 # ── Observabilidade & custo ───────────────────────────────────────────────────

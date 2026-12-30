@@ -62,10 +62,17 @@ class ModelGate:
     models: dict[str, Upstream]
     limits: GateLimits
     clock: Callable[[], float] = time.time
+    # Reserva escolhida pelo operador: principal -> outro modelo liberado.
+    reserve: dict[str, str] = field(default_factory=dict)
+    # Assinatura: falha não deixa dólar em aberto, só o pedido, que já foi contado.
+    prepaid: frozenset[str] = frozenset()
+    on_balance: Callable[[dict[str, Any]], None] | None = None
     requests: int = 0
     tokens: int = 0
     cost_usd: float = 0.0
     usage_unknown: bool = False
+    # O que fechou o porteiro, para o operador ler; o container só vê o pedido recusado.
+    closed_by: str = ""
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def authorized(self, presented: str) -> bool:
@@ -80,31 +87,50 @@ class ModelGate:
         upstream = self.models.get(model)
         if upstream is None:
             raise GateRefusal(403, "modelo não liberado para esta execução")
-        if body.get("stream"):
-            raise GateRefusal(400, "o porteiro ainda não responde em partes (stream)")
         clean = {key: value for key, value in body.items() if key in _ALLOWED_FIELDS}
         wanted = clean.get("max_tokens")
         clean["max_tokens"] = min(wanted, MAX_OUTPUT_TOKENS) if isinstance(wanted, int) and wanted > 0 else MAX_OUTPUT_TOKENS
         # Um pedido por vez: em paralelo, vários passariam pelo mesmo saldo.
         with self._lock:
-            self._check_balance()
-            self.requests += 1
             try:
-                answer = upstream(clean, model)
-            except Exception as exc:
+                answer = self._ask(upstream, clean, model)
+                if answer is None and model in self.reserve:
+                    model = self.reserve[model]
+                    answer = self._ask(self.models[model], clean, model)
+                if answer is None:
+                    raise GateRefusal(502, "o provedor do modelo falhou")
+                usage = answer.get("usage") or {}
+                total = int(usage.get("total_tokens") or 0)
+                cost = usage.get("cost")
+                if total <= 0 or not isinstance(cost, (int, float)) or cost < 0:
+                    self.usage_unknown = True
+                else:
+                    self.tokens += total
+                    self.cost_usd += float(cost)
+            finally:
+                if self.on_balance is not None:
+                    self.on_balance(self.balance())
+        return answer
+
+    def _ask(self, upstream: Upstream, body: dict[str, Any], model: str) -> dict[str, Any] | None:
+        try:
+            self._check_balance()
+        except GateRefusal as refusal:
+            self.closed_by = refusal.reason
+            raise
+        self.requests += 1
+        try:
+            return upstream(dict(body), model)
+        except Exception as exc:  # noqa: BLE001 - o detalhe pode conter a chave
+            logger.warning("porteiro: modelo falhou (%s)", type(exc).__name__)
+            if model not in self.prepaid:
                 # O pedido pode ter sido cobrado; sem saber quanto, não há saldo a conferir.
                 self.usage_unknown = True
-                logger.warning("porteiro: modelo falhou (%s)", type(exc).__name__)
-                raise GateRefusal(502, "o provedor do modelo falhou") from None
-            usage = answer.get("usage") or {}
-            total = int(usage.get("total_tokens") or 0)
-            cost = usage.get("cost")
-            if total <= 0 or not isinstance(cost, (int, float)) or cost < 0:
-                self.usage_unknown = True
-            else:
-                self.tokens += total
-                self.cost_usd += float(cost)
-        return answer
+            return None
+
+    def balance(self) -> dict[str, Any]:
+        return {"requests": self.requests, "tokens": self.tokens, "cost_usd": round(self.cost_usd, 6),
+                "unknown": self.usage_unknown, **({"closed_by": self.closed_by} if self.closed_by else {})}
 
     def _check_balance(self) -> None:
         self.ensure_open()
@@ -116,6 +142,23 @@ class ModelGate:
             raise GateRefusal(403, "limite de tokens atingido")
         if self.cost_usd >= self.limits.max_cost_usd:
             raise GateRefusal(403, "limite de custo atingido")
+
+
+def as_stream(answer: dict[str, Any]) -> bytes:
+    """A resposta pronta no formato em partes, que o Agno pede. O saldo só fecha com ela inteira."""
+    base = {"id": str(answer.get("id") or "porteiro"), "object": "chat.completion.chunk",
+            "created": int(answer.get("created") or time.time()), "model": answer.get("model")}
+    parts = []
+    for choice in answer.get("choices") or []:
+        message = choice.get("message") or {}
+        delta: dict[str, Any] = {"role": "assistant", "content": message.get("content") or ""}
+        if message.get("tool_calls"):
+            delta["tool_calls"] = [{**call, "index": index} for index, call in enumerate(message["tool_calls"])]
+        index = choice.get("index", 0)
+        parts.append({**base, "choices": [{"index": index, "delta": delta, "finish_reason": None}]})
+        parts.append({**base, "choices": [{"index": index, "delta": {}, "finish_reason": choice.get("finish_reason") or "stop"}]})
+    parts.append({**base, "choices": [], "usage": answer.get("usage")})
+    return b"".join(b"data: " + json.dumps(part).encode() + b"\n\n" for part in parts) + b"data: [DONE]\n\n"
 
 
 def openrouter_upstream(api_key: str, *, timeout: float = 120.0) -> Upstream:
@@ -199,10 +242,10 @@ def build_server(gate: ModelGate, *, address: tuple[str, int] = ("0.0.0.0", PORT
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - assinatura herdada
             return
 
-        def _send(self, status: int, payload: dict[str, Any]) -> None:
-            data = json.dumps(payload).encode()
+        def _send(self, status: int, payload: dict[str, Any], *, stream: bool = False) -> None:
+            data = as_stream(payload) if stream else json.dumps(payload).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -227,7 +270,7 @@ def build_server(gate: ModelGate, *, address: tuple[str, int] = ("0.0.0.0", PORT
                     body = None
                 if not isinstance(body, dict):
                     raise GateRefusal(400, "pedido inválido")
-                self._send(200, gate.complete(body))
+                self._send(200, gate.complete(body), stream=body.get("stream") is True)
             except GateRefusal as refusal:
                 self._refuse(refusal)
 
@@ -275,7 +318,14 @@ def gate_from_config(config: dict[str, Any]) -> ModelGate:
             models[entry["model"]] = chatgpt_upstream(entry["access_token"], entry.get("account_id", ""))
         else:
             raise ValueError("provedor não suportado pelo porteiro")
-    return ModelGate(token=config["token"], models=models, limits=GateLimits(**config["limits"]))
+    # O primeiro é o principal; o segundo, se houver, é a reserva que o operador escolheu.
+    names = [entry["model"] for entry in config["models"]]
+    return ModelGate(
+        token=config["token"], models=models, limits=GateLimits(**config["limits"]),
+        reserve={names[0]: names[1]} if len(names) > 1 and names[0] != names[1] else {},
+        prepaid=frozenset(e["model"] for e in config["models"] if e["provider"] == "chatgpt"),
+        on_balance=lambda balance: print("SALDO" + json.dumps(balance), flush=True),
+    )
 
 
 def main() -> None:

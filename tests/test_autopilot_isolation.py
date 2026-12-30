@@ -127,7 +127,6 @@ def test_servidor_exige_senha_e_so_atende_modelo(server):
     assert _post(server, path, {"model": "m"}, token="outra")[0] == 401
     assert _post(server, "/chat", {})[0] == 404
     assert _post(server, path, ["lista"])[0] == 400
-    assert _post(server, path, {"model": "m", "stream": True})[0] == 400
 
 
 def test_tunel_exige_senha_https_e_endereco_publico(server):
