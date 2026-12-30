@@ -5,6 +5,11 @@ import {
   requestMicrophone,
   speakBrowserFallback,
   shouldStopRecording,
+  SPEECH_FIRST_PART_CHARS,
+  SPEECH_PART_CHARS,
+  SpeechPlayback,
+  SpeechPlayer,
+  splitSpeechText,
   VOICE_MAX_RECORDING_MS,
   VOICE_NO_SPEECH_TIMEOUT_MS,
   VOICE_SILENCE_MS,
@@ -132,5 +137,82 @@ describe("automatic recording stop", () => {
       silentForMs: 10,
       noSpeechForMs: VOICE_MAX_RECORDING_MS,
     })).toBe(true);
+  });
+});
+
+describe("long spoken answers", () => {
+  const longText = Array.from({ length: 90 }, (_, i) => `- Item ${i} do resumo do projeto, com detalhes.`).join("\n");
+
+  function fakePlayer(synthesize: (text: string) => Promise<Blob>) {
+    const finish: Array<() => void> = [];
+    const stopped: number[] = [];
+    const player = new SpeechPlayer(synthesize, () => {
+      const index = finish.length;
+      let end: () => void = () => {};
+      const ended = new Promise<void>((resolve) => { end = resolve; });
+      finish.push(end);
+      return { started: Promise.resolve(), ended, stop: () => { stopped.push(index); end(); } } as SpeechPlayback;
+    });
+    return { player, finish, stopped };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("splits without losing text and keeps every part under the server limit", () => {
+    for (const text of [longText, "a".repeat(5000), "palavra ".repeat(900), "Curta."]) {
+      const parts = splitSpeechText(text);
+      expect(parts[0].length).toBeLessThanOrEqual(SPEECH_FIRST_PART_CHARS);
+      expect(parts.every((part) => part.length <= SPEECH_PART_CHARS)).toBe(true);
+      expect(parts.join("").replace(/\s/g, "")).toBe(text.replace(/\s/g, ""));
+    }
+  });
+
+  it("skips parts that have nothing to say", () => {
+    expect(splitSpeechText("---")).toEqual([]);
+    expect(splitSpeechText("   ")).toEqual([]);
+  });
+
+  it("speaks every part in order, fetching only one ahead", async () => {
+    const asked: string[] = [];
+    const { player, finish } = fakePlayer(async (text) => { asked.push(text); return new Blob(); });
+    const parts = splitSpeechText(longText);
+    expect(longText.length).toBeGreaterThan(4096);
+    await player.speak(longText, () => { throw new Error("não deveria cortar"); });
+    for (let i = 0; i < parts.length; i += 1) {
+      await settle();
+      expect(finish.length).toBe(i + 1);
+      expect(asked.length).toBe(Math.min(i + 2, parts.length));
+      finish[i]();
+    }
+    await settle();
+    expect(asked).toEqual(parts);
+  });
+
+  it("stops for good when interrupted", async () => {
+    const { player, finish, stopped } = fakePlayer(async () => new Blob());
+    await player.speak(longText, () => {});
+    player.stop();
+    await settle();
+    expect(stopped).toEqual([0]);
+    expect(finish.length).toBe(1);
+  });
+
+  it("retries a later part once, then reports the cut without rejecting", async () => {
+    let calls = 0;
+    const { player, finish } = fakePlayer(async () => {
+      calls += 1;
+      if (calls > 1) throw new Error("503");
+      return new Blob();
+    });
+    const onCut = vi.fn();
+    await player.speak(longText, onCut);
+    finish[0]();
+    await settle();
+    expect(calls).toBe(3);
+    expect(onCut).toHaveBeenCalledOnce();
+  });
+
+  it("rejects when nothing could be spoken, so the browser voice can take over", async () => {
+    const { player } = fakePlayer(async () => { throw new Error("503"); });
+    await expect(player.speak("Oi", () => {})).rejects.toThrow("503");
   });
 });

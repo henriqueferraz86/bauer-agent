@@ -142,3 +142,13 @@ def test_conversa_por_voz_toca_o_audio(monkeypatch):
     monkeypatch.setattr(voice_session.BargeInController, "from_environment", lambda _e: None)
     voice_session.speak_response("Olá", client=None)
     assert tocado == [b"RIFF"]
+
+
+def test_resposta_longa_cabe_na_inworld_mas_tem_teto(monkeypatch, tmp_path):
+    calls = _post(monkeypatch, lambda *_: httpx.Response(200, json={"audioContent": _wav()}))
+    assert tts.synthesize_speech("Uma frase comum. " * 265, tmp_path / "a.wav")["success"]
+    feitas = len(calls)
+    out = tts.synthesize_speech("a" * (tts.INWORLD_MAX_TEXT_CHARS + 1), tmp_path / "a.wav")
+    assert "excede" in out["error"] and len(calls) == feitas
+    monkeypatch.setenv("BAUER_TTS_PROVIDER", "openai")
+    assert "4096" in tts.synthesize_speech("a" * 4097, tmp_path / "a.wav")["error"]

@@ -20,6 +20,8 @@ import {
   requestMicrophone,
   speakBrowserFallback,
   shouldStopRecording,
+  playAudioBlob,
+  SpeechPlayer,
   VOICE_LEVEL_THRESHOLD,
 } from "../voice";
 
@@ -145,8 +147,7 @@ export default function Chat() {
   const navigate = useNavigate();
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const responseAudioRef = useRef<HTMLAudioElement | null>(null);
-  const responseAudioUrlRef = useRef<string | null>(null);
+  const speechRef = useRef(new SpeechPlayer((text) => api.audio("/speak", { text }), playAudioBlob));
   const voiceModeRef = useRef<VoiceMode>("once");
   const recordingRef = useRef(false);
   const transcribingRef = useRef(false);
@@ -244,9 +245,9 @@ export default function Chat() {
     scroll();
   }, []);
 
-  useEffect(() => () => {
-    responseAudioRef.current?.pause();
-    if (responseAudioUrlRef.current) URL.revokeObjectURL(responseAudioUrlRef.current);
+  useEffect(() => {
+    const speech = speechRef.current;
+    return () => speech.stop();
   }, []);
 
   function appendInfo(text: string) {
@@ -503,19 +504,9 @@ export default function Chat() {
   async function playResponseAudio(text: string): Promise<void> {
     if (!text.trim()) return;
     try {
-      const blob = await api.audio("/speak", { text });
-      const url = URL.createObjectURL(blob);
-      responseAudioRef.current?.pause();
-      if (responseAudioUrlRef.current) URL.revokeObjectURL(responseAudioUrlRef.current);
-      const audio = new Audio(url);
-      responseAudioRef.current = audio;
-      responseAudioUrlRef.current = url;
-      audio.onended = () => {
-        if (responseAudioRef.current === audio) responseAudioRef.current = null;
-        if (responseAudioUrlRef.current === url) responseAudioUrlRef.current = null;
-        URL.revokeObjectURL(url);
-      };
-      await audio.play();
+      await speechRef.current.speak(text, () => {
+        setVoiceStatus("O áudio parou antes do fim; a resposta completa está no texto.");
+      });
     } catch {
       // O servidor continua sendo a primeira opção. Em instalações sem
       // provider TTS, a Web Speech API mantém a conversa audível no browser.
@@ -587,6 +578,7 @@ export default function Chat() {
     voiceModeRef.current = "once";
     setVoiceMode("once");
     setVoiceStatus("Escuta pausada.");
+    speechRef.current.stop();
     if (voiceRestartTimerRef.current !== null) {
       window.clearTimeout(voiceRestartTimerRef.current);
       voiceRestartTimerRef.current = null;
@@ -722,6 +714,7 @@ export default function Chat() {
   }
 
   async function toggleRecording(mode: VoiceMode = "once") {
+    speechRef.current.stop(); // clicar no microfone também cala o Bauer
     if (mode !== "once") {
       voiceModeRef.current = mode;
       setVoiceMode(mode);
