@@ -392,7 +392,9 @@ def build_desktop_router(
         if resolve_project_workspace is not None:
             try:
                 return resolve_project_workspace(project_id)
-            except Exception:  # noqa: BLE001 — nunca derruba o painel
+            except Exception as exc:  # noqa: BLE001 — nunca derruba o painel
+                if project_id:  # o quadro de outro projeto no lugar do pedido enganaria
+                    raise HTTPException(status_code=404, detail="Projeto não encontrado.") from exc
                 logger.debug("kanban: resolução de projeto falhou; usando default")
         return get_workspace()
 
@@ -448,24 +450,31 @@ def build_desktop_router(
     def kanban_board(
         project_id: str = Query("", description="projeto explicito (default: ativo global)"),
     ):
-        try:
-            from .workspace_manager_factory import get_workspace_manager
+        """Falha de leitura é erro, não quadro vazio: vazio pareceria que as tarefas sumiram."""
+        from .kanban_view import board_view
+        from .workspace_manager_factory import get_workspace_manager
 
-            wm = get_workspace_manager(_kanban_workspace(project_id or None))
-            tasks = wm.list_tasks()
-        except Exception:  # noqa: BLE001
-            tasks = []
-        columns: Dict[str, List[Dict[str, Any]]] = {}
-        for t in tasks:
-            card = {
-                "id": getattr(t, "id", ""),
-                "title": getattr(t, "title", ""),
-                "status": getattr(t, "status", ""),
-                "priority": getattr(t, "priority", "medium"),
-                "assignee": getattr(t, "assignee", ""),
-            }
-            columns.setdefault(card["status"] or "TODO", []).append(card)
-        return {"columns": columns, "total": len(tasks)}
+        workspace = _kanban_workspace(project_id or None)
+        try:
+            tasks = get_workspace_manager(workspace).list_tasks()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("kanban: leitura do quadro falhou: %s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Não foi possível ler o quadro agora.") from exc
+        project = pr.get_project(pr.project_id(workspace))
+        return {**board_view(tasks, workspace), "project": {"id": project["id"], "name": project["name"]} if project else None}
+
+    @router.get("/kanban/{task_id}")
+    def kanban_card(task_id: str, project_id: str = Query("")):
+        from .kanban_view import card_view
+        from .workspace_manager import WorkspaceError
+        from .workspace_manager_factory import get_workspace_manager
+
+        workspace = _kanban_workspace(project_id or None)
+        try:
+            task = get_workspace_manager(workspace).get_task(task_id)
+        except WorkspaceError as exc:
+            raise HTTPException(status_code=404, detail="Este card não existe mais.") from exc
+        return card_view(task, workspace)
 
     # ── Modelos (catálogo) ────────────────────────────────────────────────
     # Providers primários exibidos no filtro do Desktop (ordem de exibição)

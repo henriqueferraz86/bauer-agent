@@ -93,6 +93,7 @@ OPERACOES_API = {
     "GET /api/events",
     "GET /api/gateway/status",
     "GET /api/kanban",
+    "GET /api/kanban/{task_id}",
     "GET /api/logs/{name}/tail",
     "GET /api/models/catalog",
     "GET /api/models/providers",

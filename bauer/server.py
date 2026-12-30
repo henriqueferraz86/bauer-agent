@@ -1025,6 +1025,9 @@ def create_app(
         max_requests=rate_limit_requests,
         window_s=rate_limit_window_s,
     )
+    # O painel aberto consulta sozinho: com a cota comum, as telas se bloqueavam e
+    # bloqueavam o próximo pedido do usuário. Só vale para leitura com login válido.
+    _panel_limiter = _RateLimiter(max_requests=rate_limit_requests * 10, window_s=rate_limit_window_s)
     # Setup/login/recovery merecem um bucket próprio e mais restritivo; não
     # compartilham cota com /health nem podem ser liberados por rate_limit=0.
     _auth_limiter = _RateLimiter(max_requests=10, window_s=300.0)
@@ -1092,6 +1095,14 @@ def create_app(
         if _web_auth is None:
             return None
         return _web_auth.authenticate(request.cookies.get(_SESSION_COOKIE, ""))
+
+    def _is_panel_read(request: Request) -> bool:
+        if request.method not in {"GET", "HEAD"} or request.url.path == "/stream":
+            return False
+        if _web_auth is None or not request.cookies.get(_SESSION_COOKIE):
+            return False
+        # A cota vem antes do login: cookie inventado não pode consultar o banco sem limite.
+        return _panel_limiter.is_allowed(f"panel:{_get_client_ip(request)}") and _session_from_request(request) is not None
 
     def _csrf_required(request: Request) -> bool:
         return request.method.upper() not in {"GET", "HEAD", "OPTIONS"} or request.url.path == "/stream"
@@ -1325,7 +1336,7 @@ def create_app(
             return response
 
         # Global rate limit (applies to every route, even /health)
-        if _limiter.max_requests > 0:
+        if _limiter.max_requests > 0 and not _is_panel_read(request):
             from fastapi.responses import JSONResponse
             key = _rate_limit_key(request)
             if not _limiter.is_allowed(key):

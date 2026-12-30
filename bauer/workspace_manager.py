@@ -265,7 +265,7 @@ class WorkspaceManager:
                         id=current_id,
                         status=current_status,  # type: ignore[arg-type]
                         title=current_title,    # type: ignore[arg-type]
-                        description=" ".join(desc_lines).strip(),
+                        description="\n".join(desc_lines).strip(),
                         spec_id=current_spec_id or "",
                         priority=current_priority or "medium",
                         assignee=current_assignee,
@@ -313,16 +313,15 @@ class WorkspaceManager:
                 if line.startswith("comment:"):
                     current_comments.append(_parse_comment(line[8:].strip()))
                     continue
-                stripped = line.strip()
-                if stripped and stripped != "---":
-                    desc_lines.append(stripped)
+                if line.strip() != "---":
+                    desc_lines.append(line.rstrip())
 
         if current_id:
             tasks.append(Task(
                 id=current_id,
                 status=current_status,  # type: ignore[arg-type]
                 title=current_title,    # type: ignore[arg-type]
-                description=" ".join(desc_lines).strip(),
+                description="\n".join(desc_lines).strip(),
                 spec_id=current_spec_id or "",
                 priority=current_priority or "medium",
                 assignee=current_assignee,
