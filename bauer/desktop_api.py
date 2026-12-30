@@ -19,6 +19,7 @@ e os testes podem apontar para diretórios temporários.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -319,6 +320,7 @@ def build_desktop_router(
     start_loop: Optional[Callable[[str, Optional[str], Optional[Path]], Dict[str, Any]]] = None,
     kernel: Any | None = None,
     scheduled_tasks: Any | None = None,
+    card_detail: Any | None = None,
     openai_auth_broker: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
 ):
@@ -463,18 +465,111 @@ def build_desktop_router(
         project = pr.get_project(pr.project_id(workspace))
         return {**board_view(tasks, workspace), "project": {"id": project["id"], "name": project["name"]} if project else None}
 
-    @router.get("/kanban/{task_id}")
-    def kanban_card(task_id: str, project_id: str = Query("")):
-        from .kanban_view import card_view
-        from .workspace_manager import WorkspaceError
+    @contextlib.contextmanager
+    def _kanban_errors():
+        from .card_detail import DetailUnavailable
+        from .card_edit import CardBusy, CardConflict
+        from .workspace_errors import WorkspaceError
+
+        try:
+            yield
+        except (CardBusy, CardConflict, DetailUnavailable) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except WorkspaceError as exc:
+            text = str(exc)
+            if "nao encontrada" in text:
+                raise HTTPException(status_code=404, detail="Este card não existe mais.") from exc
+            raise HTTPException(status_code=400, detail=text) from exc
+
+    def _kanban_manager(project_id: str):
         from .workspace_manager_factory import get_workspace_manager
 
         workspace = _kanban_workspace(project_id or None)
-        try:
-            task = get_workspace_manager(workspace).get_task(task_id)
-        except WorkspaceError as exc:
-            raise HTTPException(status_code=404, detail="Este card não existe mais.") from exc
-        return card_view(task, workspace)
+        return workspace, get_workspace_manager(workspace)
+
+    def _card(task, workspace):
+        from .kanban_view import card_view
+
+        detail = card_detail.state(workspace, task.id) if card_detail else {"status": "", "since": "", "error": ""}
+        return {**card_view(task, workspace), "detail": detail, "can_detail": card_detail is not None}
+
+    def _card_text(body: dict, key: str, limit: int) -> str | None:
+        value = body.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > limit:
+            raise HTTPException(status_code=400, detail=f"Texto inválido ou maior que {limit} letras.")
+        return value
+
+    def _card_fields(body: dict) -> dict[str, str | None]:
+        limits = {"title": 200, "description": 20_000, "priority": 20, "assignee": 80}
+        return {key: _card_text(body, key, limit) for key, limit in limits.items()}
+
+    @router.post("/kanban", status_code=201)
+    def kanban_create(body: dict = Body(...), project_id: str = Query("")):
+        """Nasce em "A fazer": criar um card não manda ninguém executá-lo."""
+        from .card_edit import clean_changes
+
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            fields = clean_changes({**_card_fields(body), "title": _card_text(body, "title", 200) or ""})
+            return _card(manager.add_task(status="TODO", **fields), workspace)
+
+    @router.get("/kanban/trash")
+    def kanban_trash(project_id: str = Query("")):
+        from .privacy import redact_data
+
+        return {"cards": redact_data(_kanban_manager(project_id)[1].list_trash())}
+
+    @router.post("/kanban/trash/{task_id}/restore")
+    def kanban_restore(task_id: str, project_id: str = Query("")):
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            return _card(manager.restore_task(task_id), workspace)
+
+    @router.get("/kanban/{task_id}")
+    def kanban_card(task_id: str, project_id: str = Query("")):
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            return _card(manager.get_task(task_id), workspace)
+
+    @router.put("/kanban/{task_id}")
+    def kanban_edit(task_id: str, body: dict = Body(...), project_id: str = Query("")):
+        from .privacy import redact_data
+
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            task = manager.get_task(task_id)
+            # Campo que voltou como foi mostrado não mudou, mesmo com um segredo mascarado nele.
+            fields = {key: value for key, value in _card_fields(body).items() if value != redact_data(getattr(task, key))}
+            return _card(manager.edit_task(task.id, expected_revision=str(body.get("revision") or ""), **fields), workspace)
+
+    @router.delete("/kanban/{task_id}")
+    def kanban_delete(task_id: str, revision: str = Query(""), project_id: str = Query("")):
+        with _kanban_errors():
+            return {"deleted": _kanban_manager(project_id)[1].delete_task(task_id, expected_revision=revision).id}
+
+    @router.post("/kanban/{task_id}/comments", status_code=201)
+    def kanban_comment(task_id: str, body: dict = Body(...), project_id: str = Query("")):
+        workspace, manager = _kanban_manager(project_id)
+        text = _card_text(body, "text", 4000) or ""
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="Escreva o comentário.")
+        with _kanban_errors():
+            return _card(manager.add_task_comment(task_id, text, "usuario"), workspace)
+
+    @router.post("/kanban/{task_id}/detail", status_code=202)
+    def kanban_detail(task_id: str, project_id: str = Query("")):
+        from .card_edit import ensure_free
+
+        if card_detail is None:
+            raise HTTPException(status_code=503, detail="O agente não está disponível neste servidor.")
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            task = manager.get_task(task_id)
+            ensure_free(task, None)
+            card_detail.start(workspace, manager, task)
+            return _card(task, workspace)
 
     # ── Modelos (catálogo) ────────────────────────────────────────────────
     # Providers primários exibidos no filtro do Desktop (ordem de exibição)

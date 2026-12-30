@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import KanbanCardPanel from "../components/KanbanCardPanel";
-import { priorityLabel, visibleColumns } from "../kanban";
+import KanbanForm from "../components/KanbanForm";
+import KanbanSide from "../components/KanbanSide";
+import KanbanTrash from "../components/KanbanTrash";
+import { EMPTY_CARD, kanbanUrl, priorityLabel, visibleColumns, type CardDetail, type CardFields } from "../kanban";
 import { useBoard } from "../useBoard";
 
 export default function Kanban() {
@@ -9,7 +12,13 @@ export default function Kanban() {
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState("");
   const { board, updatedAt, error, refresh } = useBoard(project);
+  const [side, setSide] = useState<"" | "new" | "trash">("");
+  const dirty = useRef(false);
   const close = useCallback(() => setOpen(""), []);
+  const closeSide = useCallback(() => {
+    if (dirty.current && !window.confirm("Descartar o card que você está criando?")) return;
+    dirty.current = false; setSide("");
+  }, []);
 
   useEffect(() => {
     api.get<{ projects: { id: string; name: string }[] }>("/api/projects")
@@ -18,6 +27,10 @@ export default function Kanban() {
 
   const time = updatedAt ? new Date(updatedAt).toLocaleTimeString() : "";
   const shown = project || board?.project?.id || "";
+  async function create(_changes: Partial<CardFields>, fields: CardFields) {
+    const card = await api.post<CardDetail>(kanbanUrl(shown), fields);
+    dirty.current = false; setSide(""); setOpen(card.id); refresh();
+  }
   return (
     <div className="main">
       <div className="page-head">
@@ -31,6 +44,8 @@ export default function Kanban() {
         <span className="sub">{board ? `${board.total} tarefas` : ""}</span>
         <div className="spacer" />
         {!error && time && <span className="sub kanban-live"><i className="ti ti-point-filled" /> Atualizado às {time}</span>}
+        <button className="btn" disabled={!board} onClick={() => setSide("trash")}><i className="ti ti-trash" /> Lixeira</button>
+        <button className="btn primary" disabled={!board} onClick={() => setSide("new")}><i className="ti ti-plus" /> Novo card</button>
       </div>
       {error && (
         <div className="kanban-offline" role="status">
@@ -63,7 +78,15 @@ export default function Kanban() {
           </div>
         )}
       </div>
-      {open && board && <KanbanCardPanel id={open} project={project} revision={board.revision} onClose={close} />}
+      {open && board && <KanbanCardPanel key={open} id={open} project={shown} revision={board.revision} onClose={close} onChange={refresh} />}
+      {side === "trash" && <KanbanTrash project={shown} onClose={closeSide} onChange={refresh} />}
+      {side === "new" && (
+        <KanbanSide label="Novo card" head={<span>Novo card</span>} onClose={closeSide}>
+          <div className="kanban-detail-body">
+            <KanbanForm initial={EMPTY_CARD} saveLabel="Criar card" onSave={create} onCancel={closeSide} onDirty={(value) => { dirty.current = value; }} />
+          </div>
+        </KanbanSide>
+      )}
     </div>
   );
 }

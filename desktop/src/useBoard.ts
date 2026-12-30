@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/client";
-import { nextPoll, type Board } from "./kanban";
+import { kanbanUrl, nextPoll, type Board } from "./kanban";
 
 export interface BoardState { board: Board | null; updatedAt: number; error: string; refresh: () => void }
 
@@ -23,7 +23,7 @@ export function useBoard(project: string): BoardState {
       if (running) return;
       running = true;
       try {
-        const next = await api.get<Board>(`/api/kanban${project ? `?project_id=${encodeURIComponent(project)}` : ""}`);
+        const next = await api.get<Board>(kanbanUrl(project));
         if (disposed) return;
         failures = 0;
         setBoard((current) => (current?.revision === next.revision && current.project?.id === next.project?.id ? current : next));

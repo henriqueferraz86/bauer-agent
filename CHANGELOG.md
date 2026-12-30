@@ -5,6 +5,14 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Criar, editar e excluir cards pelo quadro (sprint 118, plano 071, etapa 2)
+
+- Novo card, edição, comentário e exclusão com lixeira recuperável. Card novo nasce em "A fazer".
+- Se o card mudou enquanto era editado, o painel avisa em vez de sobrescrever. Card em execução é protegido.
+- Botão "Detalhar": um agente lê o projeto, só com leitura, e acrescenta passos, critério de pronto e dúvidas.
+- Corrigido: descrição com linha parecida com campo do quadro sumia ou virava outro card, e o número de um
+  card novo podia repetir o de um existente quando faltava algum na sequência.
+
 ### Kanban vivo e cards que abrem (sprint 117, plano 071, etapa 1)
 
 - O quadro se atualiza sozinho, mostra a hora da última atualização e avisa quando não consegue, em vez de

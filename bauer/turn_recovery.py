@@ -28,7 +28,7 @@ INTERRUPTED_ERROR = "interrompido por reinício do Bauer"
 RESUME_PREFIX = "[Retomada automática] "
 #: Depois disso o usuário já seguiu a vida; retomar sozinho seria surpresa.
 RESUME_WINDOW = timedelta(minutes=15)
-_ENDPOINTS = frozenset({"/stream", "/chat", "/mcp"})
+_ENDPOINTS = frozenset({"/stream", "/chat", "/mcp", "/kanban"})
 _SHOWN_ARGS = ("action", "task_id", "path", "command", "url", "query", "title")
 _MAX_STEPS = 40
 _MAX_SHOWN = 8
@@ -120,7 +120,7 @@ class TurnRecovery:
         closed = self._b.run_manager.update_run(run.id, status="failed", error=INTERRUPTED_ERROR)
         self._b.release_budget(run.id)
         self._b.expire_approvals(run.id)
-        if closed.error != INTERRUPTED_ERROR or endpoint == "/mcp" or not message:
+        if closed.error != INTERRUPTED_ERROR or endpoint in {"/mcp", "/kanban"} or not message:
             return None
         history = self._b.sessions.load(run.session_id)
         if _already_answered(history, message):

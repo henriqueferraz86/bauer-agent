@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import kanban_db as kb
-from .workspace_manager import _META_KEYS
+from .workspace_manager import _META_KEYS, _unescape_line
 
 # Chaves de metadata estruturais que podem aparecer como `chave: valor` no
 # bloco de uma task. Reusa o whitelist do WorkspaceManager (priority, assignee,
@@ -188,6 +188,7 @@ def read_tasks_md(path: Path | str) -> list[ParsedTask]:
             continue
 
         # Plain prose — accumulate as description.
+        line = _unescape_line(line)
         if current.description:
             current.description += "\n" + line
         else:

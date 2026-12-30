@@ -254,6 +254,24 @@ class KanbanStore:
             ).fetchall()
         return {row["task_id"]: row["at"] for row in rows}
 
+    def trash_put(self, task_id: str, *, title: str, status: str, block: str) -> None:
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO task_trash (id, deleted_at, title, status, block) VALUES (?, ?, ?, ?, ?)",
+                (task_id, _now_iso(), title, status, block),
+            )
+
+    def trash_list(self) -> list[dict[str, str]]:
+        """Cards excluídos, do mais recente ao mais antigo. Só olhar não cria nada no projeto."""
+        if not self.db_path.exists():
+            return []
+        with self._connection() as conn:
+            return [dict(row) for row in conn.execute("SELECT * FROM task_trash ORDER BY deleted_at DESC, id DESC")]
+
+    def trash_remove(self, task_id: str) -> None:
+        with self._connection() as conn:
+            conn.execute("DELETE FROM task_trash WHERE id = ?", (task_id,))
+
     def _connect(self) -> sqlite3.Connection:
         self.dispatch_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path)
@@ -281,6 +299,14 @@ class KanbanStore:
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS task_trash (
+                id TEXT PRIMARY KEY,
+                deleted_at TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL,
+                block TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS task_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 at TEXT NOT NULL,

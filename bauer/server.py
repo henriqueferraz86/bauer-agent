@@ -39,6 +39,7 @@ import hmac
 import os
 import time
 import unicodedata
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -1605,6 +1606,58 @@ def create_app(
     ))
     router._scheduled_tasks = app.state.scheduled_tasks
 
+    from .card_detail import CardDetailer
+
+    def _read_only_turn(label: str, prompt: str, project_path: Path) -> str:
+        """Turno sem conversa, só com ferramentas de leitura, para detalhar um card."""
+        from . import card_detail as cd
+        from .agno_runtime import RunRequest
+        from .core.context import ContextBuilder
+        from .cost_meter import cost_sink
+        from .execution_control import ExecutionControl
+        from .tool_router import reset_runtime_ids, set_runtime_ids
+
+        reader = cd.restrict_to_reading(_build_project_router(project_path))
+        turn_client, turn_model, route = _resolve_turn_model(prompt, None, cd.AGENT_ID)
+        session_id = f"card-{uuid.uuid4().hex}"
+        deadline = time.monotonic() + cd.TIMEOUT_S
+
+        def executor(payload: dict[str, Any]) -> dict[str, Any]:
+            run_id = payload["run_id"]
+            ctx, _ = (ContextBuilder(applied_context=int(_state["applied_context"]), provider=str(_state["provider"] or "ollama"))
+                      .instrucao("seguranca", cd.INSTRUCTIONS).montar())
+            ctx.add_user(prompt)
+            control = ExecutionControl(
+                run_id, session_id, project_path,
+                check_callback=lambda: "budget_exhausted" if time.monotonic() > deadline else None)
+            control.max_tool_calls = cd.MAX_TOOL_CALLS
+            cost = _TurnCostRecorder(session_id)
+            cost_token, ids_token = cost_sink.set(cost), set_runtime_ids(session_id, run_id)
+            result: dict[str, Any] = {"status": "failed", "error": "", "tool_calls_count": 0}
+            try:
+                with control.activate():
+                    text, log = _run_agno_turn(ctx, reader, turn_client, turn_model, route,
+                                               session_id=session_id, run_id=run_id, agent_id=cd.AGENT_ID)
+                result = {"status": "completed", "output": text, "tool_calls_count": len(log)}
+            except Exception as exc:  # noqa: BLE001 - Kernel registra o resultado
+                result = {"status": "failed", "error": str(exc), "tool_calls_count": len(getattr(exc, "partial_tool_log", []))}
+            finally:
+                control.close()
+                cost_sink.reset(cost_token)
+                reset_runtime_ids(ids_token)
+                _record_turn_budget(cost, run_id, cd.AGENT_ID)
+            return {**result, "cost_estimate": round(cost.total_usd, 6), "llm_calls_count": cost.calls,
+                    "usage_known": bool(cost.calls) and cost.usage_known}
+
+        with store.turn(session_id):
+            out = _kernel.execute(
+                RunRequest(task=label, session_id=session_id, agent_id=cd.AGENT_ID,
+                           input={"message": label, "endpoint": "/kanban"}, runtime_adapter="agno"),
+                executor=executor)
+        if out.status != "completed":
+            raise RuntimeError(out.error or f"execução {out.status}")
+        return out.output or ""
+
     from .turn_recovery import Backend as _RecoveryBackend, TurnRecovery
 
     def _expire_run_approvals(run_id: str) -> None:
@@ -2946,6 +2999,7 @@ def create_app(
             resolve_project_workspace=_kanban_project_workspace,
             kernel=_kernel,
             scheduled_tasks=app.state.scheduled_tasks,
+            card_detail=CardDetailer(_read_only_turn) if _kernel is not None else None,
             on_openai_auth_connected=_on_openai_auth_connected,
                     start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(
                 LoopStartRequest(message=message, project_id=project_id), workspace_override,

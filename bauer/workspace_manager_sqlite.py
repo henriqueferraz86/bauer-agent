@@ -37,10 +37,12 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
+from . import card_edit
 from . import kanban_db as kb
 from .task_file import write_board
-from .workspace_manager import _META_KEYS, Task, WorkspaceError, _normalize_task_id
+from .workspace_manager import _META_KEYS, Task, WorkspaceError, _locked, _normalize_task_id, escape_description
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +348,78 @@ class WorkspaceManagerSqlite:
 
     # --- list_tasks ---------------------------------------------------------
 
+    @_locked
+    def edit_task(
+        self, task_id: str, *, title: str | None = None, description: str | None = None,
+        priority: str | None = None, assignee: str | None = None,
+        expected_revision: str | None = None, actor: str = "usuario",
+    ) -> Task:
+        task = self.get_task(task_id)
+        changes = card_edit.clean_changes(
+            {"title": title, "description": description, "priority": priority, "assignee": assignee})
+        card_edit.ensure_free(task, expected_revision)
+        before = {key: getattr(task, key) for key, value in changes.items() if getattr(task, key) != value}
+        if not before:
+            return task
+        conn = self._connect()
+        try:
+            kb.update_task_metadata(
+                conn, task.id, title=changes.get("title"), body=changes.get("description"),
+                priority=changes.get("priority"), assignee=changes.get("assignee"))
+            kb.add_event(conn, task.id, kind="task.edited", payload={"actor": actor, "previous": before})
+        finally:
+            conn.close()
+        if self._regenerate_view:
+            self._regenerate_tasks_md()
+        return self.get_task(task.id)
+
+    @_locked
+    def delete_task(self, task_id: str, *, expected_revision: str | None = None, actor: str = "usuario") -> Task:
+        """Lixeira: a linha fica no banco, fora das listas, com histórico e vínculos."""
+        task = self.get_task(task_id)
+        card_edit.ensure_free(task, expected_revision)
+        card_edit.ensure_no_dependents(task.id, self.list_tasks())
+        conn = self._connect()
+        try:
+            was = kb.get_task(conn, task.id).status
+            kb.add_event(conn, task.id, kind="task.deleted", payload={"actor": actor, "status": was})
+            kb.update_status(conn, task.id, kb.STATUS_TRASHED)
+        finally:
+            conn.close()
+        if self._regenerate_view:
+            self._regenerate_tasks_md()
+        return task
+
+    def _deleted(self, conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
+        event = [item for item in kb.list_events(conn, task_id) if item["kind"] == "task.deleted"][-1]
+        return {"status": event["payload"]["status"], "at": event["created_at"]}
+
+    def list_trash(self) -> list[dict[str, str]]:
+        conn = self._connect()
+        try:
+            rows = [(task, self._deleted(conn, task.id)) for task in kb.list_tasks(conn, status=kb.STATUS_TRASHED)]
+        finally:
+            conn.close()
+        rows.sort(key=lambda row: row[1]["at"], reverse=True)
+        return [{"id": task.id, "title": task.title, "status": _status_from_db(info["status"]),
+                 "deleted_at": _epoch_to_iso(info["at"])} for task, info in rows]
+
+    @_locked
+    def restore_task(self, task_id: str, *, actor: str = "usuario") -> Task:
+        task_id = _normalize_task_id(task_id)
+        conn = self._connect()
+        try:
+            found = kb.get_task_or_none(conn, task_id)
+            if found is None or found.status != kb.STATUS_TRASHED:
+                raise WorkspaceError("Este card não está na lixeira.")
+            kb.update_status(conn, task_id, self._deleted(conn, task_id)["status"])
+            kb.add_event(conn, task_id, kind="task.restored", payload={"actor": actor})
+        finally:
+            conn.close()
+        if self._regenerate_view:
+            self._regenerate_tasks_md()
+        return self.get_task(task_id)
+
     def list_tasks(self) -> list[Task]:
         conn = self._connect()
         try:
@@ -362,7 +436,7 @@ class WorkspaceManagerSqlite:
         conn = self._connect()
         try:
             db_task = kb.get_task_or_none(conn, task_id)
-            if db_task is None:
+            if db_task is None or db_task.status == kb.STATUS_TRASHED:
                 raise WorkspaceError(f"Tarefa '{task_id}' nao encontrada.")
             return self._to_task(conn, db_task)
         finally:
@@ -535,7 +609,7 @@ class WorkspaceManagerSqlite:
                         lines.append(f"{k}: {t.metadata[k]}")
                 if t.description.strip():
                     lines.append("")
-                    lines.append(t.description.strip())
+                    lines.append(escape_description(t.description))
                 for c in t.comments:
                     lines.append(f"comment: {c.get('at','')} | {c.get('author','')} | {c.get('text','')}")
                 lines.append("")
