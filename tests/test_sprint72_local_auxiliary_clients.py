@@ -502,7 +502,7 @@ def test_inventory_slot_literals_in_code():
 CONSTRUCAO_PERMITIDA = {
     "bauer/auxiliary_client.py": (5, "fábrica dos slots: guarda AuxiliaryLocalOnlyRefused no topo"),
     "bauer/commands/_runtime.py": (38, "_build_client do turno principal: boot valida model.provider"),
-    "bauer/server.py": (3, "troca/restauração/OAuth: _provider_allowed + guarda da fábrica"),
+    "bauer/server.py": (4, "troca/restauração/OAuth/renovação do login: _provider_allowed + guarda da fábrica"),
     "bauer/tools/media.py": (2, "image_generate/text_to_speech: recusados sob a marca"),
     "bauer/channel_base.py": (2, "/model dos canais: processo do gateway, sem --local"),
     "bauer/cli.py": (1, "bauer doctor: comando próprio, sem --local"),

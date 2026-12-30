@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
@@ -69,7 +69,8 @@ class TestSwitchAtualizaContexto:
 
         assert c.get("/status").json()["context_tokens"] == 8192
 
-        r = c.post("/models/switch", json={"model": "claude-x", "provider": "anthropic"})
+        with patch.dict("os.environ", {"ANTHROPIC_API_KEY": "teste"}):
+            r = c.post("/models/switch", json={"model": "claude-x", "provider": "anthropic"})
         assert r.status_code == 200
         assert r.json()["context_tokens"] > 100_000, "contexto nao acompanhou o modelo"
 

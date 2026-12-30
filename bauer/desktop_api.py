@@ -1580,7 +1580,56 @@ def build_desktop_router(
             if "id" not in public_agent:
                 public_agent["id"] = re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")
             seen.setdefault(key, public_agent)
-        return {"agents": sorted(seen.values(), key=lambda item: str(item.get("name", "")))}
+        from .model_selection import agent_models, chat_auto, chat_selection
+
+        choices, chat, options = agent_models(_runtime_root), chat_selection(_runtime_root), []
+        auto = False
+        try:
+            from .config_loader import load_config
+            from .model_router import profiles_from_config
+
+            section = load_config(get_config_path())
+            profiles = profiles_from_config(section)
+            options = [(p.provider, p.model) for p in profiles.values()]
+            auto = bool(section.model.router_enabled and profiles) and chat_auto(_runtime_root) is not False
+            chat = chat or (section.model.provider, section.model.name)
+            options += [chat, *((f.provider, f.name) for f in section.model.fallback_models),
+                        (section.model.provider, section.model.name)]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("agent model options unavailable: %s", type(exc).__name__)
+        for key, item in seen.items():
+            chosen = choices.get(key)
+            if chosen:
+                item["model_choice"] = {"provider": chosen[0], "model": chosen[1]}
+            if str(item.get("model") or "auto") == "auto" or chosen:
+                item["provider"], item["model"] = chosen or chat or ("", "")
+        return {
+            "agents": sorted(seen.values(), key=lambda item: str(item.get("name", ""))),
+            "auto": auto,
+            "model_options": [{"provider": p, "model": m} for p, m in dict.fromkeys(options) if p and m],
+        }
+
+    @router.put("/agents/{agent_id}/model")
+    def agent_model_set(agent_id: str, body: dict = Body(...)):
+        """Fixa o modelo de um agente; provider e modelo vazios voltam ao automático."""
+        from .config_loader import load_config
+        from .model_router import local_only_active, provider_e_local
+        from .model_selection import credential_missing, set_agent_model
+
+        if agent_id not in {str(a.get("id") or a.get("name") or "") for a in agents_dashboard()["agents"]}:
+            raise HTTPException(status_code=404, detail=f"Agente '{agent_id}' não encontrado.")
+        provider, model = str(body.get("provider") or "").strip().lower(), str(body.get("model") or "").strip()
+        if provider:
+            config = load_config(get_config_path())
+            if local_only_active() and not provider_e_local(provider, config):
+                raise HTTPException(status_code=409, detail="--local ativo: escolha um modelo desta máquina.")
+            if credential_missing(provider, config):
+                raise HTTPException(status_code=400, detail=f"Falta a chave ou o login de '{provider}'.")
+        try:
+            set_agent_model(_runtime_root, agent_id, provider, model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"agent_id": agent_id, "provider": provider, "model": model}
 
     @router.get("/agno/catalog")
     def agno_capability_catalog(agent_id: Optional[str] = Query(None)):

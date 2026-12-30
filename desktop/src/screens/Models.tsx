@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import { switchModel } from "../modelSelection";
+import { selectAutomatic, switchModel } from "../modelSelection";
 
 interface Model {
   id: string;
@@ -11,6 +11,10 @@ interface Model {
   is_free?: boolean;
   capabilities?: string[];
 }
+
+interface Tier { provider: string; model: string }
+
+const TIER_LABELS: Record<string, string> = { fast: "simples", balanced: "comum", coding: "código", heavy: "difícil" };
 
 const PAGE_SIZE = 50;
 
@@ -45,6 +49,8 @@ export default function Models() {
   const [offset, setOffset] = useState(0);
   const [freeTotal, setFreeTotal] = useState(0);
   const [active, setActive] = useState("");
+  const [auto, setAuto] = useState(false);
+  const [tiers, setTiers] = useState<Record<string, Tier> | null>(null);
   const offsetRef = useRef(0);
 
   async function loadPage(off: number, append: boolean) {
@@ -67,7 +73,12 @@ export default function Models() {
   }
 
   useEffect(() => {
-    api.get<{ active: string }>("/models").then((r) => setActive(r.active)).catch(() => {});
+    api.get<{ active: string; auto?: boolean; auto_available?: boolean; tiers?: Record<string, Tier> }>("/models")
+      .then((r) => {
+        setActive(r.active);
+        setAuto(Boolean(r.auto));
+        setTiers(r.auto_available && r.tiers ? r.tiers : null);
+      }).catch(() => {});
     api.get<{ providers: string[] }>("/api/models/providers")
       .then((r) => setProviders(r.providers))
       .catch(() => {});
@@ -88,6 +99,13 @@ export default function Models() {
     try {
       const selection = await switchModel(m.id, m.provider);
       setActive(selection.model);
+      setAuto(false);
+    } catch (e) { alert(String(e)); }
+  }
+
+  async function turnAutomaticOn() {
+    try {
+      setAuto(Boolean((await selectAutomatic()).auto));
     } catch (e) { alert(String(e)); }
   }
 
@@ -105,6 +123,17 @@ export default function Models() {
       </div>
 
       <div className="content">
+        {tiers && (
+          <div className={"list-item" + (auto ? " active" : "")} style={{ marginBottom: 12 }} onClick={turnAutomaticOn}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div>Automático por complexidade{auto && <span className="tag accent" style={{ marginLeft: 8 }}>ativo</span>}</div>
+              <div className="muted" style={{ fontSize: 11 }}>
+                {Object.entries(tiers).map(([name, t]) => `${TIER_LABELS[name] ?? name}: ${t.provider} / ${t.model}`).join(" · ")}
+              </div>
+              <div className="muted" style={{ fontSize: 11 }}>Escolher um modelo abaixo desliga o automático.</div>
+            </div>
+          </div>
+        )}
         <div className="row" style={{ marginBottom: 12 }}>
           <input
             className="in"
@@ -155,12 +184,12 @@ export default function Models() {
                     <div className="section-label" style={{ marginTop: 8 }}>Modelos Pagos</div>
                   )}
                   <div
-                    className={"list-item" + (m.id === active ? " active" : "")}
+                    className={"list-item" + (!auto && m.id === active ? " active" : "")}
                     onClick={() => switchTo(m)}
                   >
                     <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                       <span className="mono" style={{ color: "#e6edf3", fontSize: 12 }}>{m.id}</span>
-                      {m.id === active && (
+                      {!auto && m.id === active && (
                         <span className="tag accent" style={{ marginLeft: 8 }}>ativo</span>
                       )}
                     </div>

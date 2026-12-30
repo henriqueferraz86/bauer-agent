@@ -687,17 +687,23 @@ class ExecToolsMixin:
         # Especialista LOCAL (agent resolvido, sem url): aplica o system prompt
         # dele — sem isto, "especialista" não fazia diferença nenhuma na
         # resposta, era só um rótulo.
-        _client_ok = self._llm_client is not None and (
-            not local_only or _client_is_local(self._llm_client))
-        if self._llm_client is not None and not _client_ok:
+        from ..model_selection import TURN_MODEL
+
+        _turn = TURN_MODEL.get()
+        _own = _turn.for_agent(_resolved_name) if _turn and _resolved_name else None
+        _llm = _own[0] if _own else (_turn.client if _turn else self._llm_client)
+        _client_ok = _llm is not None and (
+            not local_only or _client_is_local(_llm))
+        if _llm is not None and not _client_ok:
             logger.warning("delegate_task --local: client da sessão não é local; "
                            "usando o sub-agente verificado (run-one --local)")
         if _client_ok:
             try:
                 _model = (
-                    (_ag.model if _ag and _ag.model else "")
-                    or self._model_name
-                    or getattr(self._llm_client, "default_model", "")
+                    (_own[1] if _own else "")
+                    or (_ag.model if _ag and _ag.model else "")
+                    or (_turn.model if _turn else self._model_name)
+                    or getattr(_llm, "default_model", "")
                     or ""
                 )
                 messages = []
@@ -706,7 +712,7 @@ class ExecToolsMixin:
                 messages.append({"role": "user", "content": full_task})
                 checkpoint_execution()
                 chunks = []
-                for chunk in self._llm_client.chat_stream(_model, messages):
+                for chunk in _llm.chat_stream(_model, messages):
                     checkpoint_execution()
                     chunks.append(chunk)
                 checkpoint_execution()

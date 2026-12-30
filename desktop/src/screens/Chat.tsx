@@ -10,7 +10,7 @@ import Hud, { HudData } from "../components/Hud";
 import Markdown from "../components/Markdown";
 import { sanitizeToolActivity, ToolActivity } from "../toolActivity";
 import { ChatMessage as Message, ChatTurnState, currentChatTurn, runChatTurn, subscribeChatTurn } from "../chatStream";
-import { MODEL_SELECTION_EVENT, ModelSelection, refreshModelSelection, switchModel } from "../modelSelection";
+import { MODEL_SELECTION_EVENT, ModelSelection, refreshModelSelection, selectAutomatic, switchModel } from "../modelSelection";
 import { ChatContextLoader, ChatProjectContext, chatContextDescription, parseChatProjectContext } from "../chatProjectContext";
 import { activityPollDelay, chatActivityStore, stripLeakedActivityPrefix } from "../chatActivity";
 import ChatActivityPanel from "../components/ChatActivityPanel";
@@ -180,7 +180,7 @@ export default function Chat() {
       setSessionId(state.sessionId);
       busyRef.current = state.busy;
       setBusy(state.busy);
-      setHud((hud) => ({ ...hud, live: state.busy, tokensPerSecond: state.tokensPerSecond }));
+      setHud((hud) => ({ ...hud, live: state.busy, tokensPerSecond: state.tokensPerSecond, turnModel: state.turnModel }));
       scroll();
     });
     return () => { mountedRef.current = false; unsubscribe(); };
@@ -446,7 +446,7 @@ export default function Chat() {
     },
     {
       cmd: "/model",
-      desc: "Trocar modelo (ex: /model gpt-4o ou /model openai gpt-4o)",
+      desc: "Trocar modelo (ex: /model auto ou /model openai gpt-6-luna)",
       run: async (arg) => {
         if (!arg) { navigate("/models"); return; }
         // Suporta "/model PROVIDER MODEL_ID" para trocar provider junto
@@ -454,6 +454,11 @@ export default function Chat() {
         const provider = parts.length >= 2 ? parts[0] : "";
         const model = parts.length >= 2 ? parts.slice(1).join(" ") : parts[0];
         try {
+          if (arg.trim().toLowerCase() === "auto") {
+            await selectAutomatic();
+            appendInfo("✅ Modelo automático: cada pedido usa o modelo do seu nível de dificuldade.");
+            return;
+          }
           await switchModel(model, provider);
           appendInfo(`✅ Modelo trocado para \`${model}\`${provider ? ` (${provider})` : ""}.`);
         } catch (e) {

@@ -8,7 +8,6 @@ default); importing it does not start a server.
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
 from pathlib import Path
@@ -81,20 +80,16 @@ def build_agentos_app(
         from .core.runtime.agent_spec import agno_agent_spec_from_bauer
         from .core.runtime.agent_registry import RuntimeAgentRegistry
         from .core.runtime.team_registry import TeamRegistry
+        from .model_selection import agent_models, chat_auto, save_chat_selection, selection_for_agent
 
         cfg = load_config(config_path)
         root = Path(runtime_root)
-        selected_model: dict[str, str] = {}
-        selected_model_file = root / "serve-model-state.json"
-        try:
-            raw_selected = json.loads(selected_model_file.read_text(encoding="utf-8"))
-            if raw_selected.get("provider") and raw_selected.get("model"):
-                selected_model = {
-                    "provider": str(raw_selected["provider"]),
-                    "model": str(raw_selected["model"]),
-                }
-        except (OSError, ValueError, AttributeError):
-            logger.debug("saved AgentOS model selection is unavailable")
+
+        def model_for(agent_id: str) -> dict[str, str]:
+            """Escolha do painel para o agente ou, sem ela, o modelo do chat."""
+            pair = selection_for_agent(root, agent_id, cfg)
+            return {"provider": pair[0], "model": pair[1]} if pair else {}
+
         adapter_cfg = dict(getattr(getattr(cfg, "runtime", None), "adapters", {}).get("agno", {}) or {})
         adapter_cfg.setdefault("workspace", str(Path(workspace)))
         adapter_cfg.setdefault("db_file", str(root / "agno" / "sessions.db"))
@@ -120,8 +115,7 @@ def build_agentos_app(
                 agno_spec = agno_agent_spec_from_bauer(spec)
                 if channel_boundary:
                     agno_spec["tools"] = []
-                if selected_model:
-                    agno_spec.update(selected_model)
+                agno_spec.update(model_for(spec.id))
                 agent = adapter._build_agent(agno_spec)
                 if external_tools:
                     from .agentos_external_tools import build_external_read_tools
@@ -154,8 +148,7 @@ def build_agentos_app(
                 "name": team_spec.name,
                 "mode": str(team_spec.coordination.get("mode") or "coordinate"),
                 "members": [
-                    {**agno_agent_spec_from_bauer(item), **selected_model}
-                    if selected_model else agno_agent_spec_from_bauer(item)
+                    {**agno_agent_spec_from_bauer(item), **model_for(item.id)}
                     for item in members
                 ],
                 "supervisor": {
@@ -164,8 +157,7 @@ def build_agentos_app(
                 },
                 "max_iterations": int(team_spec.limits.get("max_iterations") or 10),
             }
-            if selected_model:
-                raw_team["supervisor"].update(selected_model)
+            raw_team["supervisor"].update(model_for(supervisor.id))
             if channel_boundary:
                 for member in raw_team["members"]:
                     member["tools"] = []
@@ -253,7 +245,7 @@ def build_agentos_app(
             return {
                 "total": len(models),
                 "free_count": sum(1 for item in models if item.get("is_free")),
-                "selected": dict(selected_model) if selected_model else None,
+                "selected": model_for("") or None,
                 "models": models[offset : offset + limit],
             }
 
@@ -273,16 +265,16 @@ def build_agentos_app(
                 # Mesmas proteções do modelo montado no boot: espera por provider
                 # sobrecarregado e recuperação de chamada escrita como texto.
                 model = observe_model(adapter._build_model(selected))
+                own = agent_models(root)
                 for item in agents:
-                    item.model = model
+                    if item.id not in own:
+                        item.model = model
                 for item in teams:
                     item.model = model
                     for member in getattr(item, "members", []) or []:
-                        member.model = model
-                selected_model_file.parent.mkdir(parents=True, exist_ok=True)
-                selected_model_file.write_text(json.dumps(selected, ensure_ascii=False), encoding="utf-8")
-                selected_model.clear()
-                selected_model.update(selected)
+                        if member.id not in own:
+                            member.model = model
+                save_chat_selection(root, provider, model_id, auto=chat_auto(root))
             except Exception as exc:  # noqa: BLE001 - stable API boundary
                 from fastapi import HTTPException
 

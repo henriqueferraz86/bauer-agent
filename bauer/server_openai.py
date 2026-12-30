@@ -58,7 +58,7 @@ class OpenAIRouteDependencies:
     resolve_request_context: Callable[[str, Any], dict[str, Any]]
     effective_workspace: Callable[[Any], Any]
     apply_request_context: Callable[[Any, dict[str, Any]], None]
-    resolve_turn_model: Callable[[str], tuple[Any, str, Any]]
+    resolve_turn_model: Callable[..., tuple[Any, str, Any]]
     publish_selected_skill: Callable[[str, str, str, dict[str, Any]], None]
     publish_route: Callable[[str, str, str, Any], None]
     format_response: Callable[[str], str]
@@ -113,7 +113,7 @@ def build_openai_router(deps: OpenAIRouteDependencies) -> APIRouter:
         if req.model is not None:
             turn_client, active_model, route = deps.state["client"], req.model, None
         else:
-            turn_client, active_model, route = deps.resolve_turn_model(last_user_message)
+            turn_client, active_model, route = deps.resolve_turn_model(last_user_message, sid, request_agent_id)
         completion_id = f"chatcmpl-bauer-{uuid.uuid4().hex[:12]}"
         request_input = {
             "messages": [msg.model_dump() for msg in req.messages],

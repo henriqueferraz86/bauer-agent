@@ -5,6 +5,7 @@ import { MODEL_SELECTION_EVENT, ModelSelection, refreshModelSelection } from "..
 interface Status {
   model: string;
   provider: string;
+  auto?: boolean;
   gatewayOn: boolean;
 }
 
@@ -46,7 +47,7 @@ export default function TitleBar() {
         <span className="row" style={{ fontSize: 11, color: st.gatewayOn ? "var(--green)" : "var(--text-4)" }}>
           <span className={"dot " + (st.gatewayOn ? "on" : "off")} /> Gateway
         </span>
-        <span className="pill">{st.provider ? `${st.provider} · ` : ""}{st.model}</span>
+        <span className="pill">{st.auto ? "automático por complexidade" : `${st.provider ? `${st.provider} · ` : ""}${st.model}`}</span>
       </div>
     </div>
   );

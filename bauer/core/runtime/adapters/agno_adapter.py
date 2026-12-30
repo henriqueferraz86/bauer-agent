@@ -205,6 +205,7 @@ class AgnoRuntimeAdapter:
         # use the same approval store and event stream as /stream.
         self.runtime_event_bus = runtime_event_bus
         self.runtime_policy_root = runtime_policy_root
+        self._selected_models: dict[str, tuple[str, str] | None] = {}
         self.runtime_policy_mode = runtime_policy_mode
         self._agents: dict[str, Any] = {}
         self._teams: dict[str, Any] = {}
@@ -1181,12 +1182,24 @@ class AgnoRuntimeAdapter:
         except Exception:
             return None
 
+    def _selected_model(self, agent_id: str) -> tuple[str, str] | None:
+        """Escolha do painel, fixa neste adaptador: o custo sai no modelo que foi montado."""
+        from ....model_selection import selection_for_agent
+
+        if agent_id not in self._selected_models:
+            self._selected_models[agent_id] = selection_for_agent(self.runtime_policy_root, agent_id, self.config)
+        return self._selected_models[agent_id]
+
     def _effective_model_spec(self, spec: dict[str, Any]) -> tuple[str, str]:
         model_value = str(spec.get("model") or "").strip()
         provider = str(spec.get("provider") or "").strip().lower()
         model_cfg = getattr(self.config, "model", None)
         config_provider = str(getattr(model_cfg, "provider", "") or "").strip().lower()
         config_model = str(getattr(model_cfg, "name", "") or "").strip()
+        if model_value in {"", "auto"} and provider in {"", "local", "openrouter"}:
+            escolhido = self._selected_model(str(spec.get("id") or ""))
+            if escolhido is not None:
+                return escolhido
         if not provider or provider in {"local", "openrouter"} and model_value in {"", "auto"}:
             provider = config_provider
         if not model_value or model_value == "auto":
