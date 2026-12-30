@@ -5,6 +5,7 @@ import { parseToolActivityEvent, ToolActivity } from "./toolActivity";
 import { ChatProjectContext, parseChatProjectContext } from "./chatProjectContext";
 import { ChatActivitySnapshot, chatActivityStore, parseChatActivity } from "./chatActivity";
 import { onLocalSessionCleared } from "./localSession";
+import { CONNECTION_LOST } from "./chatRecovery";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -21,6 +22,8 @@ export interface ChatMessage {
   approvals?: ApprovalsById;
   approvalTurnEnded?: boolean;
   streaming?: boolean;
+  /** A conexão caiu antes do fim; o texto definitivo vem do servidor. */
+  interrupted?: boolean;
   toolActivities?: ToolActivity[];
   toolActivityCount?: number;
 }
@@ -102,6 +105,7 @@ export async function runChatTurn(
     messages: [...state.messages, { role: "user", text }, { role: "assistant", text: "", streaming: true }],
   };
   let responseText = "";
+  let finished = false;
   let chars = 0;
   let started = 0;
   const publish = () => {
@@ -167,6 +171,7 @@ export async function runChatTurn(
       } else if (["skill", "tool_result", "debug", "internal"].includes(event.event)) {
         return;
       } else if (event.event === "done") {
+        finished = true;
         active = { ...active, sessionId: event.data };
         updateLast((last) => { last.streaming = false; last.approvalTurnEnded = true; });
       } else if (event.event === "message") {
@@ -181,9 +186,14 @@ export async function runChatTurn(
       // Persistence is independent of React state and mounted subscribers.
       publish();
     });
+    // Conexão encerrada sem o "done" também é corte, mesmo sem erro de rede.
+    if (!finished) throw new Error("stream ended early");
   } catch {
     chatActivityStore.unavailable();
-    updateLast((last) => { last.text += "\nNão foi possível concluir a resposta. Tente novamente."; });
+    updateLast((last) => {
+      last.interrupted = true;
+      last.text += `${last.text ? "\n\n" : ""}${CONNECTION_LOST}`;
+    });
   } finally {
     if (!stale()) {
       updateLast((last) => { last.streaming = false; last.approvalTurnEnded = true; });

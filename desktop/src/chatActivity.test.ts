@@ -11,7 +11,7 @@ import ChatActivityPanel from "./components/ChatActivityPanel";
 const run: RunActivity = {
   run_id: "run-a", task: "Investigar arquivos do projeto", status: "running", agent_id: "bauer",
   agent_name: "Bauer", runtime: "kernel", started_at: "2026-10-13T12:00:00Z", updated_at: "2026-10-13T12:00:01Z",
-  agents: [{
+  idle_seconds: 0, stalled: false, interrupted: false, agents: [{
     agent_id: "bauer", name: "Bauer", task: "Investigar arquivos do projeto", status: "running",
     activity: "Lendo arquivos", tool_name: "read_file", updated_at: "2026-10-13T12:00:01Z",
   }, {

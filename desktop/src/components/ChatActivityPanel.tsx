@@ -30,7 +30,10 @@ function AgentRow({ agent, confirmed, primary = false }: { agent: AgentActivity;
 }
 
 function RunCard({ run, confirmed }: { run: RunActivity; confirmed: boolean }) {
-  const display = activityStatusDisplay(run.status, confirmed);
+  const display = !confirmed ? activityStatusDisplay(run.status, false)
+    : run.interrupted ? { label: "Cortada por reinício", tone: "accent", working: false }
+    : run.stalled ? { label: "Sem sinal", tone: "red", working: false }
+    : activityStatusDisplay(run.status);
   const main = run.agents.find((agent) => agent.agent_id === run.agent_id);
   const primary: AgentActivity = main ?? {
     agent_id: run.agent_id, name: run.agent_name, task: "", status: run.status,

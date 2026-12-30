@@ -5,13 +5,19 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from datetime import datetime, timedelta, timezone
+
+from .core.runtime.resilience import RunHeartbeat, run_is_live
 from .core.runtime.run_manager import RUN_STATUSES, TERMINAL_RUN_STATUSES, Run
 from .privacy import redact_text
+from .turn_recovery import INTERRUPTED_ERROR
 
 MAX_RUNS = 5
 MAX_AGENTS = 25
 MAX_EVENTS_PER_RUN = 400
 MAX_TASK_TEXT = 320
+#: O pulso bate a cada 30 s; três falhas seguidas é silêncio de verdade.
+STALLED_AFTER = timedelta(seconds=95)
 _MEMBER_STATUSES = {*RUN_STATUSES, "delegated", "unknown"}
 _LIFECYCLE = {
     "agent.started": "running", "agent.paused": "paused", "agent.resumed": "running",
@@ -132,7 +138,30 @@ def _project_run(run: Run, event_bus: Any) -> dict[str, Any]:
         "runtime": _text(run.runtime_adapter, fallback="unknown"),
         "started_at": _text(run.started_at), "updated_at": latest_timestamp,
         "agents": list(agents.values()),
+        "interrupted": run.error == INTERRUPTED_ERROR,
+        **_liveness(run, event_bus, latest_timestamp),
     }
+
+
+def _liveness(run: Run, event_bus: Any, latest: str) -> dict[str, Any]:
+    """Há quanto tempo foi a última ação e se ainda há alguém trabalhando.
+
+    Medido aqui, e não no navegador, porque os relógios podem diferir.
+    """
+    now = datetime.now(timezone.utc)
+    idle = 0
+    try:
+        seen = datetime.fromisoformat(latest.replace("Z", "+00:00"))
+        idle = max(0, int((now - (seen if seen.tzinfo else seen.replace(tzinfo=timezone.utc))).total_seconds()))
+    except ValueError:
+        pass
+    pulse = None
+    if run.status not in TERMINAL_RUN_STATUSES:
+        latest_pulse = getattr(getattr(event_bus, "store", None), "latest", None)
+        pulse = latest_pulse(RunHeartbeat.COLECAO, run.id) if callable(latest_pulse) else None
+    stalled = run.status not in TERMINAL_RUN_STATUSES and idle > STALLED_AFTER.total_seconds() and not run_is_live(
+        {"status": run.status, "updated_at": run.updated_at}, pulse, cutoff=now - STALLED_AFTER)
+    return {"idle_seconds": idle, "stalled": stalled}
 
 
 def build_chat_activity(run_manager: Any, event_bus: Any, session_id: str | None,

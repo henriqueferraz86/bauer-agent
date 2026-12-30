@@ -34,6 +34,7 @@ Claw3D / Virtual Office:
   Header X-Hermes-Session-Id é honrado para retomada de sessão.
 """
 
+import contextlib
 import hmac
 import os
 import time
@@ -1547,7 +1548,7 @@ def create_app(
 
     from .server_chat import ChatRouteDependencies, build_chat
 
-    chat_router, external_turn = build_chat(ChatRouteDependencies(
+    chat_router, external_turn, resumed_turn = build_chat(ChatRouteDependencies(
         verify_key=_verify_key,
         metrics=_metrics,
         store=store,
@@ -1592,6 +1593,23 @@ def create_app(
         kill_switch=_runtime_control.kill_switch_enabled,
     ))
     router._scheduled_tasks = app.state.scheduled_tasks
+
+    from .turn_recovery import Backend as _RecoveryBackend, TurnRecovery
+
+    def _expire_run_approvals(run_id: str) -> None:
+        for record in approval_manager.list(status="pending"):
+            if record.run_id == run_id and _kernel is not None:
+                with contextlib.suppress(KeyError, ValueError):  # decidida neste instante
+                    _kernel.expire_approval(record.id)
+
+    app.state.turn_recovery = TurnRecovery(_RecoveryBackend(
+        run_manager=run_manager, event_bus=event_bus, sessions=store,
+        workspace_of=lambda sid, pid: _effective_ws(_resolve_chat_project(sid, pid)[0]),
+        run_turn=resumed_turn,
+        release_budget=budget_manager.release_run_reservation,
+        expire_approvals=_expire_run_approvals,
+        kill_switch=_runtime_control.kill_switch_enabled,
+    ))
 
     from .mcp_server import KEY_ENV as _MCP_KEY_ENV
 
@@ -1945,6 +1963,7 @@ def create_app(
                 from .delta_stream import reset_sink, set_sink
                 from .tool_router import reset_runtime_ids, set_runtime_ids, set_policy_approval_wait, reset_policy_approval_wait
                 current = run_manager.get_run(run.id)
+                from .core.runtime.resilience import RunHeartbeat
                 from .core.runtime.run_manager import TERMINAL_RUN_STATUSES
                 if current is not None and current.status in TERMINAL_RUN_STATUSES:
                     budget_manager.release_run_reservation(run.id)
@@ -1953,6 +1972,11 @@ def create_app(
                 ctx.messages = store.load(sid)
                 _apply_request_context(ctx, resolved)
                 ctx.add_user(message)
+                # O primeiro pulso marca que o turno começou; ver turn_recovery.
+                pulse = RunHeartbeat(store=event_bus.store)
+                pulse.bater(run.id)
+                beating = pulse.pulso(run.id)
+                beating.__enter__()
                 token = set_sink(_QueueSink())
                 cost_token = cost_sink.set(_cost)
                 # ContextVar (não atributo de instância): active_router pode ser
@@ -1982,6 +2006,7 @@ def create_app(
                         run.id, type(exc).__name__, redact_text(str(exc)),
                     )
                 finally:
+                    beating.__exit__(None, None, None)
                     cost_sink.reset(cost_token)
                     reset_sink(token)
                     reset_runtime_ids(ids_token)
@@ -2949,6 +2974,9 @@ def run_server(
         mcp_server = serve_in_background(
             mcp_app, os.environ.get("BAUER_MCP_HOST", "127.0.0.1"), int(os.environ.get("BAUER_MCP_PORT", DEFAULT_PORT)))
     scheduled = getattr(getattr(app, "state", None), "scheduled_tasks", None)
+    recovery = getattr(getattr(app, "state", None), "turn_recovery", None)
+    if recovery is not None:
+        recovery.start()
     if scheduled is not None:
         scheduled.start()
     try:

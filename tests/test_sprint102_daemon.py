@@ -71,7 +71,7 @@ def _status(ws, task_id):
 
 
 def _roda(ws, ate, **cfg):
-    """Sobe o daemon até `ate(daemon)` valer (ou 20 s)."""
+    """Sobe o daemon até `ate(daemon)` valer (ou 90 s: abrir um worker no Windows do CI já levou 23 s)."""
     base = dict(workspace=ws, config=ws.parent / "config.yaml", models=ws.parent / "models.yaml",
                 workers=1, poll_interval_seconds=0.02, budget_check_interval_seconds=0.05,
                 heartbeat_interval_seconds=0.05, supervisor_backoff_base=0.01,
@@ -80,7 +80,7 @@ def _roda(ws, ate, **cfg):
 
     async def principal():
         async def vigia():
-            fim = time.monotonic() + 20
+            fim = time.monotonic() + 90
             try:
                 while time.monotonic() < fim and not ate(daemon) and not daemon._shutdown_event.is_set():
                     await asyncio.sleep(0.02)

@@ -85,6 +85,24 @@ class SessionStore:
                 finally:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
+    def turn_is_free(self, session_id: str) -> bool | None:
+        """Se nenhum processo está no meio de um turno; ``None`` onde não dá para saber."""
+        if os.name != "posix":
+            return None
+        import fcntl
+
+        validate_session_id(session_id)
+        path = self.dir / ".turn-locks" / hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        if not path.exists():
+            return True
+        with path.open("a") as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            return True
+
     def serialized(self, session_id: str):
         """Wrap a background worker so it owns the session until persistence."""
         def decorate(worker):

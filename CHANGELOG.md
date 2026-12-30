@@ -5,6 +5,15 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ## [Unreleased]
 
+### Retomada após reinício e atividade visível (sprint 116)
+
+- Pedido do chat cortado por um reinício do Bauer é fechado, avisado na conversa com o que já foi feito e
+  retomado sozinho uma vez.
+- O chat mostra a última ação e há quanto tempo, e diferencia trabalhando, esperando aprovação, sem sinal e
+  sem conexão.
+- `bauer runtime wait-idle` espera os pedidos em andamento antes de atualizar.
+- Teste do Daemon espera mais no Windows do CI, que às vezes leva mais de 20 s para abrir um worker.
+
 ### Tarefas agendadas (sprint 114)
 
 - Nova aba em Autonomia contínua: o que está agendado, projeto ou "sem projeto", próxima execução,

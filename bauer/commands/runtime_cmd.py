@@ -567,6 +567,27 @@ def runtime_recover_cmd(
     console.print(table)
 
 
+@runtime_app.command("wait-idle")
+def runtime_wait_idle_cmd(
+    timeout_s: int = typer.Option(600, "--timeout", min=0, help="Quanto esperar, em segundos"),
+    state_dir: Path = typer.Option(Path("memory/runtime"), "--state-dir"),
+):
+    """Espera os pedidos em andamento terminarem; use antes de reiniciar ou atualizar."""
+    import time
+
+    from ..core.runtime import RunManager
+    from ..turn_recovery import live_runs
+
+    runs = RunManager(root=state_dir)
+    deadline = time.monotonic() + timeout_s
+    while busy := live_runs(runs):
+        if time.monotonic() >= deadline:
+            console.print(f"[yellow]ainda há {len(busy)} pedido(s) em andamento:[/yellow] {', '.join(busy[:5])}")
+            raise typer.Exit(1)
+        time.sleep(2)
+    console.print("[green]nenhum pedido em andamento[/green]")
+
+
 @runtime_app.command("kill-switch")
 def runtime_kill_switch_cmd(
     action: str = typer.Argument(..., help="on | off | status"),
