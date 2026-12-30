@@ -25,6 +25,12 @@ export interface RunActivity {
   runtime: string;
   started_at: string;
   updated_at: string;
+  /** Segundos desde a última ação, medidos no servidor. */
+  idle_seconds: number;
+  /** Sem sinal de vida: o processo que trabalhava provavelmente morreu. */
+  stalled: boolean;
+  /** Cortado por um reinício do Bauer. */
+  interrupted: boolean;
   agents: AgentActivity[];
 }
 
@@ -90,6 +96,8 @@ function parseRun(value: unknown): RunActivity | null {
   return {
     run_id: item.run_id, task, agent_id: item.agent_id, agent_name: agentName, runtime,
     status: status(item.status), started_at: item.started_at, updated_at: item.updated_at,
+    idle_seconds: typeof item.idle_seconds === "number" && item.idle_seconds >= 0 ? Math.floor(item.idle_seconds) : 0,
+    stalled: item.stalled === true, interrupted: item.interrupted === true,
     agents: agents.filter((agent): agent is AgentActivity => agent !== null)
       .filter((agent, index, all) => all.findIndex((other) => other.agent_id === agent.agent_id) === index),
   };

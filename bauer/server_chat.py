@@ -109,8 +109,8 @@ def build_chat_router(deps: ChatRouteDependencies) -> APIRouter:
     return build_chat(deps)[0]
 
 
-def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., Any]]:
-    """A rota ``/chat`` e a função do turno, que a porta MCP também usa."""
+def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., Any], Callable[..., Any]]:
+    """A rota ``/chat``, o turno pedido de fora (porta MCP e agenda) e o turno retomado."""
 
     router = APIRouter()
 
@@ -379,4 +379,9 @@ def build_chat(deps: ChatRouteDependencies) -> tuple[APIRouter, Callable[..., An
             raise McpToolFailure("o pedido precisa ser aprovado no painel do Bauer Agent antes de começar")
         return result.response
 
-    return router, external_turn
+    def resumed_turn(message: str, session_id: str, project_id: str | None) -> Any:
+        """Continua, com as mesmas regras do chat, um pedido cortado por reinício."""
+        with deps.store.turn(session_id):
+            return execute_chat(ChatRequest(message=message, session_id=session_id, project_id=project_id), session_id)
+
+    return router, external_turn, resumed_turn

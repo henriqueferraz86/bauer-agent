@@ -61,7 +61,7 @@ describe("chat stream lifecycle", () => {
     const snapshot: ChatActivitySnapshot = {
       session_id: "activity-session", runs: [{
         run_id: "activity-run", task: "Revisar código", status: "running", agent_id: "bauer", agent_name: "Bauer",
-        runtime: "kernel", started_at: "2026-10-13T12:00:00Z", updated_at: "2026-10-13T12:00:01Z", agents: [],
+        runtime: "kernel", started_at: "2026-10-13T12:00:00Z", updated_at: "2026-10-13T12:00:01Z", idle_seconds: 0, stalled: false, interrupted: false, agents: [],
       }],
     };
     let emit!: (event: SSEEvent) => void;
@@ -197,7 +197,7 @@ describe("chat stream lifecycle", () => {
       async () => { throw new Error("controlled unavailable"); });
     expect(final?.busy).toBe(false);
     const last = final?.messages[final.messages.length - 1];
-    expect(last?.text).toContain("Não foi possível concluir");
+    expect(last?.text).toContain("conexão com o Bauer caiu");
     expect(last?.streaming).toBe(false);
     expect(currentChatTurn()).toBeNull();
   });

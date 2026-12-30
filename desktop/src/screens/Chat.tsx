@@ -12,6 +12,9 @@ import { sanitizeToolActivity, ToolActivity } from "../toolActivity";
 import { ChatMessage as Message, ChatTurnState, currentChatTurn, runChatTurn, subscribeChatTurn } from "../chatStream";
 import { MODEL_SELECTION_EVENT, ModelSelection, refreshModelSelection, selectAutomatic, switchModel } from "../modelSelection";
 import { ChatContextLoader, ChatProjectContext, chatContextDescription, parseChatProjectContext } from "../chatProjectContext";
+import ChatLiveStatus from "../components/ChatLiveStatus";
+import { recoverMessages } from "../chatRecovery";
+import { redactLocalText } from "../localSession";
 import { activityPollDelay, chatActivityStore, stripLeakedActivityPrefix } from "../chatActivity";
 import ChatActivityPanel from "../components/ChatActivityPanel";
 import {
@@ -46,13 +49,6 @@ interface SlashCommand {
 type VoiceMode = "once" | "loop" | "wake";
 
 const CHAT_STATE_KEY = "bauer.chatState.v1";
-function redactLocalText(text: string): string {
-  return text
-    .replace(/(\b(?:PASSWORD|PASS|SECRET|TOKEN|API_KEY|KEY|DATABASE_URL|REDIS_URL|CONNECTION_STRING|AUTHORIZATION|COOKIE|PRIVATE_KEY)\b\s*[=:]\s*)[^\s,}]+/gi, "$1[REDACTED]")
-    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
-    .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,})\b/g, "[REDACTED]");
-}
-
 interface StoredChatState {
   messages: Message[];
   sessionId: string;
@@ -240,6 +236,22 @@ export default function Chat() {
       document.removeEventListener("visibilitychange", resume);
     };
   }, [sessionId, busy, contextRefresh, activityRefresh]);
+
+  // Pedido cortado (reinício do Bauer, rede): busca o que o servidor gravou.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  useEffect(() => {
+    if (busy) return;
+    let disposed = false;
+    const before = messagesRef.current;
+    recoverMessages(before, sessionId, activityState).then((recovered) => {
+      if (disposed || !recovered || messagesRef.current !== before) return;
+      if (JSON.stringify(recovered) === JSON.stringify(before)) return;
+      setMessages(recovered);
+      scroll();
+    }).catch(() => { /* a próxima atualização da atividade tenta de novo */ });
+    return () => { disposed = true; };
+  }, [activityState, busy, sessionId]);
 
   useEffect(() => {
     scroll();
@@ -933,6 +945,7 @@ export default function Chat() {
             ))}
           </div>
         )}
+        <ChatLiveStatus state={activityState} busy={busy} />
         {voiceStatus && (
           <div className={"voice-status" + (recording ? " active" : "")} aria-live="polite">
             <i className={"ti " + (recording ? "ti-microphone" : transcribing || busy ? "ti-loader-2 spin" : "ti-volume") } />

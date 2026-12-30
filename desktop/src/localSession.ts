@@ -91,3 +91,10 @@ export async function logoutAndClear(revoke: () => Promise<unknown>): Promise<vo
     clearLocalSession();
   }
 }
+
+export function redactLocalText(text: string): string {
+  return text
+    .replace(/(\b(?:PASSWORD|PASS|SECRET|TOKEN|API_KEY|KEY|DATABASE_URL|REDIS_URL|CONNECTION_STRING|AUTHORIZATION|COOKIE|PRIVATE_KEY)\b\s*[=:]\s*)[^\s,}]+/gi, "$1[REDACTED]")
+    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]")
+    .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,})\b/g, "[REDACTED]");
+}
