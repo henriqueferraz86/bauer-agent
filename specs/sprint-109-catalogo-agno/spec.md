@@ -9,3 +9,6 @@ ou não servem; 16 têm uso próprio, e `agno.finance` estava marcado como dupli
 - Chat: 7 consultas, só com o pacote instalado e onde o turno já busca na web.
 
 Fora: escolher outra fonte de dados, ordens de compra, recomendação de investimento.
+
+Achados do teste real: `Ticker.news` do yfinance está fora do ar no Yahoo; as manchetes vêm da
+busca do Yahoo, que não cobre códigos da B3 (o retorno manda usar `web_search`).

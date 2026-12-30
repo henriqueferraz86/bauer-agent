@@ -36,8 +36,15 @@ def yahoo(monkeypatch, tmp_path):
             self.info = {"symbol": symbol, "currentPrice": 38.5, "regularMarketPrice": 38.5, "currency": "BRL"}
             self.fast_info = {"lastPrice": 38.5}
 
+    class Search:
+        def __init__(self, query, max_results, news_count, timeout):
+            self.news = [] if query.endswith(".SA") else [
+                {"title": "Manchete", "link": "https://finance.yahoo.com/n", "publisher": "Reuters",
+                 "providerPublishTime": 1798634752}]
+
     fake = types.ModuleType("yfinance")
     fake.Ticker = Ticker
+    fake.Search = Search
     fake.set_tz_cache_location = lambda path: None
     monkeypatch.setitem(sys.modules, "yfinance", fake)
     real = catalog.module_spec_exists
@@ -89,6 +96,14 @@ def test_financas_usa_so_o_yahoo_e_confere_o_codigo(yahoo, tmp_path):
         with pytest.raises(ToolError, match="inválido"):
             quote.entrypoint(symbol=bad)
     assert yahoo == ["PETR4.SA"]
+
+
+def test_noticias_vem_da_busca_do_yahoo(yahoo, tmp_path):
+    news = _functions(tmp_path, "agno.finance:get_news")["agno_finance__get_news"]
+    item = json.loads(news.entrypoint(symbol="nvda", limit=3))["results"][0]
+    assert item["source"] == "Reuters" and item["published_at"].startswith("2026-12-30T")
+    empty = json.loads(news.entrypoint(symbol="PETR4.SA"))
+    assert empty["results"] == [] and "web_search" in empty["hint"]
 
 
 def test_chat_recebe_financas_so_com_pacote_e_web(yahoo, tmp_path, monkeypatch):
