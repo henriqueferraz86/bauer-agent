@@ -172,7 +172,7 @@ def wizard_create_agent(
         model = ""
         provider = ""
     else:
-        console.print("[dim]Digite o nome do modelo (ex: deepseek-v4-flash-free, phi4-mini):[/dim]")
+        console.print("[dim]Digite o nome do modelo (ex: deepseek-v4.1-flash-free, phi4-mini):[/dim]")
         model = _ask("Modelo", default=config_model)
         provider = _ask("Provider (deixe vazio para usar o do config.yaml)", default="")
     console.print()

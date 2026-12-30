@@ -795,12 +795,12 @@ class TestRunModelSwitcher:
 
     def test_opencode_path(self, tmp_path):
         cfg = _write_config(tmp_path)
-        # provider "2"=opencode, model "1"=deepseek-v4-flash-free
+        # provider "2"=opencode, model "1"=deepseek-v4.1-flash-free
         with patch("rich.prompt.Prompt.ask", side_effect=["2", "1"]):
             run_model_switcher(cfg)
         raw = yaml.safe_load(cfg.read_text(encoding="utf-8"))
         assert raw["model"]["provider"] == "opencode"
-        assert raw["model"]["name"] == "deepseek-v4-flash-free"
+        assert raw["model"]["name"] == "deepseek-v4.1-flash-free"
 
     def test_opencode_cancel_model(self, tmp_path):
         """Cancelar modelo volta à lista de providers; cancelar de novo sai."""
