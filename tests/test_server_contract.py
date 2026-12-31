@@ -144,6 +144,7 @@ OPERACOES_API = {
     "POST /api/kanban/{task_id}/move",
     "POST /api/kanban/{task_id}/run",
     "POST /api/kanban/{task_id}/stop",
+    "PUT /api/kanban/auto",
     "PUT /api/kanban/{task_id}",
     "DELETE /api/kanban/{task_id}",
     "POST /api/os/command",

@@ -27,10 +27,14 @@ class Agent:
 
     def __init__(self):
         self.turns, self.cancelled, self.answers = [], [], []
+        self.reviewed, self.reviews = [], []  # a conferência é outro agente
         self.gate = threading.Event()
         self.gate.set()
 
     def run(self, turn):
+        if turn.instructions == cr.REVIEW_INSTRUCTIONS:
+            self.reviewed.append(turn)
+            return self.reviews.pop(0) if self.reviews else CardOutcome("completed", "Tudo certo.\nCONFERÊNCIA: APROVADO")
         self.turns.append(turn)
         turn.on_run(f"run-{len(self.turns)}")
         turn.on_activity("Lendo arquivos")
@@ -57,6 +61,7 @@ def setup(request, tmp_path, monkeypatch):
     yield SimpleNamespace(ws=workspace, wm=wm, agent=agent, runner=runner)
     agent.gate.set()
     runner.close()
+    until(lambda: not runner._workers)
 
 
 def until(check, seconds=10.0):

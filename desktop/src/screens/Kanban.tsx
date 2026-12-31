@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import KanbanAuto from "../components/KanbanAuto";
 import KanbanCardPanel from "../components/KanbanCardPanel";
 import KanbanForm from "../components/KanbanForm";
 import KanbanSide from "../components/KanbanSide";
 import KanbanTrash from "../components/KanbanTrash";
-import { ago, canDrop, EMPTY_CARD, errorText, kanbanUrl, priorityLabel, shownColumn, visibleColumns, waitingForYou, type Card, type CardDetail, type CardFields } from "../kanban";
+import { ago, canDrop, EMPTY_CARD, errorText, kanbanUrl, PHASE, priorityLabel, shownColumn, visibleColumns, waitingForYou, type Card, type CardDetail, type CardFields } from "../kanban";
 import { useBoard } from "../useBoard";
 
 export default function Kanban() {
@@ -12,7 +13,7 @@ export default function Kanban() {
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState("");
   const { board, updatedAt, error, refresh } = useBoard(project);
-  const [side, setSide] = useState<"" | "new" | "trash">("");
+  const [side, setSide] = useState<"" | "new" | "trash" | "auto">("");
   const dirty = useRef(false);
   const [dragged, setDragged] = useState<Card | null>(null);
   const [over, setOver] = useState("");
@@ -61,7 +62,7 @@ export default function Kanban() {
   }
   return (
     <div className="main">
-      <div className="page-head">
+      <div className="page-head kanban-head">
         <i className="ti ti-layout-kanban head-icon" />
         <span className="title">Kanban</span>
         <select className="in kanban-project" aria-label="Projeto do quadro" value={shown}
@@ -73,6 +74,11 @@ export default function Kanban() {
         {waiting > 0 && <span className="tag kanban-waiting">{waiting === 1 ? "1 card espera você" : `${waiting} cards esperam você`}</span>}
         <div className="spacer" />
         {!error && time && <span className="sub kanban-live"><i className="ti ti-point-filled" /> Atualizado às {time}</span>}
+        {board?.auto && (
+          <button className={`btn${board.auto.on ? " kanban-auto-on" : ""}`} onClick={() => setSide("auto")}>
+            <i className="ti ti-robot" /> {board.auto.on ? `Automático: ${board.auto.cards} de ${board.auto.max_cards} hoje` : "Automático: desligado"}
+          </button>
+        )}
         <button className="btn" disabled={!board} onClick={() => setSide("trash")}><i className="ti ti-trash" /> Lixeira</button>
         <button className="btn primary" disabled={!board} onClick={() => setSide("new")}><i className="ti ti-plus" /> Novo card</button>
       </div>
@@ -86,6 +92,12 @@ export default function Kanban() {
       {notice && (
         <div className="kanban-offline" role="alert">
           <i className="ti ti-alert-triangle" /><span>{notice}</span><button className="btn" onClick={() => setNotice("")}>Fechar</button>
+        </div>
+      )}
+      {board?.auto?.off_reason && (
+        <div className="kanban-offline" role="status">
+          <i className="ti ti-alert-triangle" /><span>O modo automático desligou: {board.auto.off_reason}</span>
+          <button className="btn" onClick={() => setSide("auto")}>Ver</button>
         </div>
       )}
       <div className="content">
@@ -113,7 +125,7 @@ export default function Kanban() {
                       {card.has_error && <i className="ti ti-alert-triangle kanban-warn" aria-label="Teve erro" />}
                     </span>
                     {card.live.phase && (
-                      <span className="kanban-live-line"><i className="ti ti-loader-2" /> {card.live.phase === "detail" ? "Detalhando: " : ""}{card.live.activity} · {ago(card.live.at, now)}</span>
+                      <span className="kanban-live-line"><i className="ti ti-loader-2" /> {PHASE[card.live.phase] ?? ""}{card.live.activity} · {ago(card.live.at, now)}</span>
                     )}
                   </button>
                 ))}
@@ -124,6 +136,9 @@ export default function Kanban() {
       </div>
       {open && board && <KanbanCardPanel key={open} id={open} project={shown} revision={board.revision} onClose={close} onChange={refresh} />}
       {side === "trash" && <KanbanTrash project={shown} onClose={closeSide} onChange={refresh} />}
+      {side === "auto" && board?.auto && (
+        <KanbanAuto auto={board.auto} project={shown} ready={(board.columns.READY ?? []).length} onClose={closeSide} onChange={refresh} />
+      )}
       {side === "new" && (
         <KanbanSide label="Novo card" head={<span>Novo card</span>} onClose={closeSide}>
           <div className="kanban-detail-body">

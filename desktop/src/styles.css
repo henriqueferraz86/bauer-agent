@@ -675,11 +675,14 @@ pre.kanban-error { padding: 0; }
 .kanban-form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .kanban-comment { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 8px; }
 .kanban-comment textarea { flex: 1; min-width: 0; }
-.kanban-column { border-radius: 8px; min-height: calc(100vh - 140px); outline: 1px dashed transparent; outline-offset: 4px; }
+.kanban-column { border-radius: 8px; min-height: calc(100vh - 200px); outline: 1px dashed transparent; outline-offset: 4px; }
 .kanban-column.can-drop { outline-color: var(--border-2); }
 .kanban-column.over { outline-color: var(--accent); }
 .kanban-card[draggable="true"] { cursor: grab; }
 .kanban-card.dragging { opacity: 0.45; }
+.page-head.kanban-head { height: auto; min-height: 44px; flex-wrap: wrap; row-gap: 6px; }
+.kanban-head .btn, .kanban-head .tag, .kanban-head .sub { white-space: nowrap; }
+.btn.kanban-auto-on { color: var(--green); }
 .kanban-live-line { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--amber); font-variant-numeric: tabular-nums; }
 .kanban-live-line i { animation: kanban-spin 1.2s linear infinite; }
 @keyframes kanban-spin { to { transform: rotate(360deg); } }

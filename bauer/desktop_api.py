@@ -466,7 +466,8 @@ def build_desktop_router(
             raise HTTPException(status_code=503, detail="Não foi possível ler o quadro agora.") from exc
         project = pr.get_project(pr.project_id(workspace))
         live = (lambda task_id: card_runner.state(workspace, task_id)) if card_runner else None
-        return {**board_view(tasks, workspace, live), "can_run": card_runner is not None, "project": {"id": project["id"], "name": project["name"]} if project else None}
+        auto = card_runner.auto_state(workspace) if card_runner else None
+        return {**board_view(tasks, workspace, live, auto), "can_run": card_runner is not None, "project": {"id": project["id"], "name": project["name"]} if project else None}
 
     @contextlib.contextmanager
     def _kanban_errors():
@@ -544,6 +545,20 @@ def build_desktop_router(
         workspace, manager = _kanban_manager(project_id)
         with _kanban_errors():
             return _card(manager.get_task(task_id), workspace)
+
+    @router.put("/kanban/auto")
+    def kanban_auto(body: dict = Body(...), project_id: str = Query("")):
+        """Liga ou desliga o modo automático deste projeto e grava os limites do dia."""
+        workspace, on = _kanban_workspace(project_id or None), body.get("on")
+        cards, usd = body.get("max_cards"), body.get("max_usd")
+        if not isinstance(on, bool) or type(cards) is not int or isinstance(usd, bool) or not isinstance(usd, (int, float)):
+            raise HTTPException(status_code=400, detail="Informe se liga e os dois limites do dia.")
+        with _kanban_errors():
+            try:
+                _runner().set_auto(workspace, on=on, max_cards=cards, max_usd=float(usd))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _runner().auto_state(workspace)
 
     @router.put("/kanban/{task_id}")
     def kanban_edit(task_id: str, body: dict = Body(...), project_id: str = Query("")):
