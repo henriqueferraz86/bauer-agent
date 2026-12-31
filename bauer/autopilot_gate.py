@@ -37,6 +37,15 @@ _ALLOWED_FIELDS = frozenset({
 Upstream = Callable[[dict[str, Any], str], dict[str, Any]]
 
 
+#: Depois de uma falha, a reserva responde direto; a espera dobra a cada nova falha do principal.
+_REST_SECONDS = 60
+_MAX_REST_SECONDS = 900
+
+
+class NotCharged(Exception):
+    """O provedor recusou ou nem foi alcançado: não houve resposta, então não há cobrança."""
+
+
 class GateRefusal(Exception):
     """Pedido recusado; a mensagem pode voltar ao container."""
 
@@ -73,6 +82,8 @@ class ModelGate:
     usage_unknown: bool = False
     # O que fechou o porteiro, para o operador ler; o container só vê o pedido recusado.
     closed_by: str = ""
+    _rest_until: float = 0.0
+    _failures: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def authorized(self, presented: str) -> bool:
@@ -93,9 +104,16 @@ class ModelGate:
         # Um pedido por vez: em paralelo, vários passariam pelo mesmo saldo.
         with self._lock:
             try:
-                answer = self._ask(upstream, clean, model)
-                if answer is None and model in self.reserve:
-                    model = self.reserve[model]
+                spare = self.reserve.get(model)
+                resting = spare is not None and self.clock() < self._rest_until
+                answer = None if resting else self._ask(upstream, clean, model)
+                if answer is not None and spare is not None:
+                    self._failures = 0
+                if answer is None and spare is not None:
+                    if not resting:
+                        self._rest_until = self.clock() + min(_REST_SECONDS * 2**self._failures, _MAX_REST_SECONDS)
+                        self._failures = min(self._failures + 1, 10)
+                    model = spare
                     answer = self._ask(self.models[model], clean, model)
                 if answer is None:
                     raise GateRefusal(502, "o provedor do modelo falhou")
@@ -123,7 +141,7 @@ class ModelGate:
             return upstream(dict(body), model)
         except Exception as exc:  # noqa: BLE001 - o detalhe pode conter a chave
             logger.warning("porteiro: modelo falhou (%s)", type(exc).__name__)
-            if model not in self.prepaid:
+            if model not in self.prepaid and not isinstance(exc, NotCharged):
                 # O pedido pode ter sido cobrado; sem saber quanto, não há saldo a conferir.
                 self.usage_unknown = True
             return None
@@ -165,13 +183,17 @@ def openrouter_upstream(api_key: str, *, timeout: float = 120.0) -> Upstream:
     import httpx
 
     def call(body: dict[str, Any], model: str) -> dict[str, Any]:
-        response = httpx.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={**body, "model": model, "usage": {"include": True}},
-            timeout=timeout,
-        )
-        response.raise_for_status()
+        try:
+            response = httpx.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={**body, "model": model, "usage": {"include": True}},
+                timeout=timeout,
+            )
+            response.raise_for_status()
+        except (httpx.HTTPStatusError, httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            # Só o tipo: a mensagem do httpx pode trazer o pedido.
+            raise NotCharged(type(exc).__name__) from None
         return response.json()
 
     return call
@@ -330,7 +352,10 @@ def gate_from_config(config: dict[str, Any]) -> ModelGate:
 
 def main() -> None:
     logging.basicConfig(level=logging.WARNING)
+    from .autopilot_worker import end_with_operator
+
     server = build_server(gate_from_config(json.loads(sys.stdin.readline())))
+    end_with_operator()
     print("porteiro pronto", flush=True)
     server.serve_forever()
 

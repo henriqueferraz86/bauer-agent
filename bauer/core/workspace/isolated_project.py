@@ -16,10 +16,22 @@ GATE_HOST = "porteiro"
 GATE_PORT = 8080
 WORKER_UID = 10001
 LABEL = "bauer.autopilot"
+_PARTS = ("trabalho", "porteiro", "medidor", "leitura")
 
 _HARDENING = (
     "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
     "--restart", "no", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
+    # Quem comanda já lê a saída; guardada também pelo Docker, ela encheria o disco sem limite.
+    "--log-driver", "none",
+)
+#: Um arquivo só não passa disto, mesmo entre duas medições.
+_MAX_FILE_BYTES = 2 * 1024**3
+_METER_SECONDS = 5
+# ``read`` devolve mais de 128 quando o tempo acaba, e 1 quando quem comanda sumiu.
+_METER = (
+    'while :; do echo "$(du -s --block-size=1 /workspace 2>/dev/null | cut -f1) '
+    '$(du -s --inodes /workspace 2>/dev/null | cut -f1)"; '
+    f'read -r -t {_METER_SECONDS} _; [ $? -gt 128 ] || exit 0; done'
 )
 
 
@@ -94,14 +106,39 @@ class IsolatedProject:
             self.engine, "run", "--rm", "--interactive", "--name", self.name("trabalho"), *self._label,
             "--network", self.name("interna"), "--user", f"{WORKER_UID}:{WORKER_UID}", *_HARDENING,
             *self._limits(self.limits.cpus, self.limits.memory_bytes, self.limits.pids_limit),
+            "--ulimit", f"fsize={_MAX_FILE_BYTES}",
             *(item for key, value in variables.items() for item in ("--env", f"{key}={value}")),
             "--mount", self._work_mount, "--workdir", "/workspace",
             "--entrypoint", command[0], self.image, *command[1:],
         ]
 
+    def export_command(self) -> list[str]:
+        """Lê o volume depois do trabalho, sem rede nenhuma."""
+        return [
+            self.engine, "run", "--rm", "--name", self.name("leitura"), *self._label, "--network", "none",
+            "--user", f"{WORKER_UID}:{WORKER_UID}", *_HARDENING, *self._limits(1.0, 512 * 1024**2, 64),
+            "--env", "HOME=/tmp", "--env", "BAUER_HOME=/tmp/bauer", "--mount", self._work_mount + ",readonly",
+            "--workdir", "/app", "--entrypoint", "python", self.image, "-P", "-m", "bauer.autopilot_worker", "exportar",
+        ]
+
+    def meter_command(self) -> list[str]:
+        """Mede o volume por fora: o trabalho não tem como mentir sobre o próprio tamanho."""
+        return [
+            self.engine, "run", "--rm", "--interactive", "--name", self.name("medidor"), *self._label,
+            "--network", "none", "--user", "0:0", *_HARDENING, "--cap-add", "DAC_READ_SEARCH",
+            *self._limits(0.5, 256 * 1024**2, 32), "--mount", self._work_mount + ",readonly",
+            "--entrypoint", "bash", self.image, "-c", _METER,
+        ]
+
+    def volume_exists_command(self) -> list[str]:
+        return [self.engine, "volume", "inspect", self.name("trabalho")]
+
+    def kill_commands(self) -> list[list[str]]:
+        return [[self.engine, "rm", "--force", "--volumes", self.name(part)] for part in _PARTS]
+
     def cleanup_commands(self) -> list[list[str]]:
         return [
-            [self.engine, "rm", "--force", "--volumes", self.name("trabalho"), self.name("porteiro")],
+            *self.kill_commands(),
             [self.engine, "volume", "rm", "--force", self.name("trabalho")],
             [self.engine, "network", "rm", self.name("interna"), self.name("saida")],
         ]

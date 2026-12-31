@@ -479,3 +479,28 @@ def test_agentos_le_o_motivo_da_parada():
         guard.explain_stop(saida)
     assert (vazio.content, parcial.content, normal.content) == (
         LOOP_STOPPED, f"metade\n\n{LOOP_STOPPED}", "ok")
+
+
+def test_ciclo_de_gravar_e_ler_para_antes_do_teto(turno):
+    """Grava igual, lê igual, grava de novo: nunca há duas iguais em seguida."""
+    ciclo = [("write_file", {"path": "b.txt", "content": "x", "overwrite": True}), ("read_file", {"path": "b.txt"}), ("list_dir", {"path": "."})]
+    resultado = turno(*(ciclo * 20))
+    assert len(turno.reais) <= 20
+    assert LOOP_STOPPED in json.dumps(resultado, default=str, ensure_ascii=False)
+
+
+def test_edicoes_diferentes_nao_sao_ciclo(turno):
+    passos = [p for n in range(15) for p in (("write_file", {"path": "b.txt", "content": str(n), "overwrite": True}), ("list_dir", {"path": "."}))]
+    turno(*passos)
+    assert turno.reais.count("write_file") == 15
+
+
+def test_tempo_de_execucao_nao_conta_como_novidade():
+    from bauer.core.runtime.agno_repetition import _RunState
+
+    state = _RunState(None, "r")
+    counts = [state.count_stale("run_command", {"command": "pytest"}, f"2 failed in 0.{n}s às 10:0{n}") for n in range(4)]
+    assert counts == [0, 1, 2, 3]
+    assert state.count_stale("run_command", {"command": "pytest"}, "1 failed in 0.1s") == 0
+    assert state.count_stale("run_command", {"command": "pytest"}, "progresso 40%") == 0
+    assert state.count_stale("run_command", {"command": "pytest"}, "progresso 41%") == 0

@@ -1,18 +1,24 @@
-"""Uma execução do autopilot em um projeto, dentro de um container próprio (plano 070, fase 1).
+"""Uma execução do autopilot em um projeto, dentro de um container próprio (plano 070).
 
 Copia o projeto, liga o porteiro, roda a meta e guarda o que mudou para revisão. A
 pasta original só é lida. Sem Docker com isolamento, não roda: nunca cai para o
 container principal.
+
+Quem comanda segura uma trava na pasta da execução e a entrada padrão dos containers.
+Se ele cair, os containers se encerram sozinhos e ``recover_runs`` guarda o trabalho
+parcial na próxima vez que o Bauer subir.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import queue
 import secrets
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -29,6 +35,12 @@ logger = logging.getLogger("bauer.autopilot_run")
 MAX_FILES = 50_000
 MAX_BYTES = 1024**3
 MAX_MINUTES = 120
+MAX_DISK_GB = 50
+#: Arquivos vazios não ocupam espaço, mas esgotam o disco do mesmo jeito.
+MAX_INODES = 500_000
+#: Sobra que a máquina precisa ter além do limite da execução.
+_FREE_DISK_GB = 2
+_GB = 1024**3
 #: A rede interna sem endereço do host só existe a partir daqui; antes a opção é ignorada calada.
 MIN_DOCKER = 28
 
@@ -81,6 +93,7 @@ class RunOrder:
     max_tokens: int = 1_000_000
     tool_calls: int = 100
     check: str = ""
+    disk_gb: float = 5.0
 
     def __post_init__(self) -> None:
         if not self.project.is_dir():
@@ -93,44 +106,150 @@ class RunOrder:
             raise AutopilotRunError(f"o tempo deve ficar entre 1 e {MAX_MINUTES} minutos")
         if min(self.max_requests, self.max_tokens, self.tool_calls) < 1 or self.max_cost_usd <= 0:
             raise AutopilotRunError("os limites precisam ser maiores que zero")
+        if not 0 < self.disk_gb <= MAX_DISK_GB:
+            raise AutopilotRunError(f"o espaço em disco deve ficar entre 0 e {MAX_DISK_GB} GB")
 
 
-class ProjectRun:
+class _StoredRun:
+    """O que dá para fazer com uma execução guardada, mesmo sem quem a começou."""
+
+    def __init__(self, folder: Path, box: IsolatedProject, record: dict[str, Any]) -> None:
+        self.id = folder.name
+        self._saving = threading.Lock()
+        self.folder, self.engine, self.record, self._box = folder, box.engine, record, box
+
+    def _keep(self, base: dict[str, str]) -> None:
+        """Guarda o que mudou, inteiro ou parcial. Sem isso, parar jogaria o trabalho fora."""
+        unfinished = self.record["status"] != "completed"
+        try:
+            self.record["changes"] = self._collect(base)
+        except AutopilotRunError as exc:
+            if not unfinished:
+                raise
+            self.record["reason"] += f"; o trabalho parcial não foi guardado: {exc}"
+            return
+        self.record["partial"] = unfinished and any(self.record["changes"].values())
+
+    def _close(self, leftovers: list[str]) -> None:
+        if leftovers:
+            self.record.update(status="failed", reason=f"a limpeza falhou; restou: {', '.join(leftovers)}")
+        self.record["finished_at"] = time.time()
+        self._save()
+
+    def _collect(self, base: dict[str, str]) -> dict[str, list[str]]:
+        """Guarda só o que mudou. O conteúdo veio de quem não é confiável."""
+        command = self._box.export_command()
+        target = self.folder / "resultado"
+        shutil.rmtree(target, ignore_errors=True)  # uma leitura anterior pode ter caído no meio
+        seen: set[str] = set()
+        changes: dict[str, list[str]] = {"added": [], "modified": [], "deleted": []}
+        size = 0
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        timer = threading.Timer(300, proc.kill)
+        timer.start()
+        try:
+            assert proc.stdout
+            for name, data in read_archive(proc.stdout):
+                size += len(data)
+                if len(seen) >= MAX_FILES or size > MAX_BYTES:
+                    raise AutopilotRunError("o resultado é grande demais")
+                if name in seen or skipped(name):
+                    continue
+                seen.add(name)
+                if name == _BOARD:
+                    continue
+                if base.get(name) == hashlib.sha256(data).hexdigest():
+                    continue
+                changes["modified" if name in base else "added"].append(name)
+                path = target / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            if proc.wait(timeout=60):
+                raise AutopilotRunError("não foi possível trazer o resultado")
+        except (tarfile.TarError, OSError) as exc:
+            raise AutopilotRunError("o resultado veio corrompido") from exc
+        finally:
+            timer.cancel()
+            proc.kill()
+            proc.wait()
+        if base and not seen:
+            raise AutopilotRunError("o resultado veio vazio")
+        changes["deleted"] = [name for name in base if name not in seen and name != _BOARD]
+        return {kind: sorted(names) for kind, names in changes.items()}
+
+    # ── apoio ────────────────────────────────────────────────────────────────
+    def _docker(self, command: list[str]) -> str:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        if done.returncode:
+            logger.warning("docker %s: %s", command[1:3], done.stderr.strip()[-300:])
+            raise AutopilotRunError("o Docker recusou a preparação do container")
+        return done.stdout
+
+    def _cleanup(self) -> list[str]:
+        for command in self._box.cleanup_commands():
+            try:
+                subprocess.run(command, capture_output=True, check=False, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                logger.warning("autopilot cleanup step failed")
+        return leftovers(self.engine, self.id)
+
+    def _save(self) -> None:
+        with self._saving:
+            temporary = self.folder / "run.json.tmp"
+            temporary.write_text(json.dumps(self.record, ensure_ascii=False, indent=1), encoding="utf-8")
+            temporary.replace(self.folder / "run.json")
+
+
+class ProjectRun(_StoredRun):
     def __init__(self, order: RunOrder, *, image: str, root: str | Path,
                  should_stop: Callable[[], bool] = lambda: False, engine: str = "docker") -> None:
-        self.order, self.engine, self._should_stop = order, engine, should_stop
+        self.order, self._should_stop, self._root = order, should_stop, Path(root)
         self.id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
-        self.folder = Path(root) / "autopilot-runs" / self.id
-        self._box = IsolatedProject(run_id=self.id, image=image, token=secrets.token_hex(24), engine=engine)
         self._deadline = 0.0
-        self.record: dict[str, Any] = {
-            "id": self.id, "project": str(order.project), "goal": order.goal, "status": "running", "reason": "",
+        # Última medida do volume (bytes, itens); ``None`` se o medidor parou.
+        self._disk: tuple[int, int] | None = (0, 0)
+        super().__init__(
+            self._root / "autopilot-runs" / self.id,
+            IsolatedProject(run_id=self.id, image=image, token=secrets.token_hex(24), engine=engine), {
+            "id": self.id, "image": image, "partial": False, "project": str(order.project), "goal": order.goal, "status": "running", "reason": "",
             "models": [m["model"] for m in order.models], "started_at": time.time(), "finished_at": None,
             "limits": {"minutes": order.minutes, "max_cost_usd": order.max_cost_usd,
-                       "max_requests": order.max_requests, "max_tokens": order.max_tokens},
+                       "max_requests": order.max_requests, "max_tokens": order.max_tokens, "disk_gb": order.disk_gb},
             "usage": {"requests": 0, "tokens": 0, "cost_usd": 0.0, "unknown": False},
             "tasks": [], "check": None, "changes": {"added": [], "modified": [], "deleted": []},
-        }
+        })
 
     # ── execução ─────────────────────────────────────────────────────────────
     def run(self) -> dict[str, Any]:
+        recover_runs(self._root, engine=self.engine)
         ensure_isolation(self.engine)
         self.folder.mkdir(parents=True)
+        if shutil.disk_usage(self.folder).free < (self.order.disk_gb + _FREE_DISK_GB) * _GB:
+            self.folder.rmdir()
+            raise AutopilotRunError("falta espaço livre em disco para o limite desta execução")
+        with _owned(self.folder):
+            return self._run()
+
+    def _run(self) -> dict[str, Any]:
         self._save()
-        gate: subprocess.Popen[str] | None = None
+        helpers: list[subprocess.Popen[str]] = []
         try:
             for command in self._box.setup_commands():
                 self._docker(command)
             base = self._send_project()
             (self.folder / "base.json").write_text(json.dumps(base), encoding="utf-8")
+            helpers.append(self._start_meter())
             self._deadline = time.time() + self.order.minutes * 60
             gate = self._start_gate()
+            helpers.append(gate)
             self._docker(self._box.connect_gate_command())
+            self._ensure_wanted()
             result = self._work(gate)
+            outcome = str(result.get("outcome"))
             self.record.update(tasks=result.get("tasks") or [], check=result.get("check"),
-                               status="completed" if result.get("outcome") == "completed" else "failed",
+                               status=outcome if outcome in {"completed", "stopped"} else "failed",
                                reason=self._reason(result))
-            self.record["changes"] = self._collect(base)
+            self._keep(base)
         except AutopilotRunError as exc:
             self.record.update(status="stopped" if str(exc) == _STOPPED else "failed", reason=str(exc))
         except Exception as exc:  # noqa: BLE001 - vira desfecho; o detalhe fica no log
@@ -138,22 +257,28 @@ class ProjectRun:
             self.record.update(status="failed", reason=f"falha interna ({type(exc).__name__})")
         finally:
             leftovers = self._cleanup()
-            if gate is not None:
+            for helper in helpers:
                 try:
-                    gate.wait(timeout=20)
+                    helper.wait(timeout=20)
                 except subprocess.TimeoutExpired:
-                    gate.kill()
-            if leftovers:
-                self.record.update(status="failed", reason=f"a limpeza falhou; restou: {', '.join(leftovers)}")
-            self.record["finished_at"] = time.time()
-            self._save()
+                    helper.kill()
+            self._close(leftovers)
         return self.record
+
+    def _stopping(self) -> bool:
+        return self._should_stop() or (self.folder / _STOP_FILE).exists()
+
+    def _ensure_wanted(self) -> None:
+        if self._stopping():
+            raise AutopilotRunError(_STOPPED)
 
     def _reason(self, result: dict[str, Any]) -> str:
         """Por que não terminou, em português; códigos internos ficam no registro."""
         if result.get("outcome") == "completed":
             return ""
         reason = str(result.get("reason") or "")[:500]
+        if result.get("outcome") == "stopped":
+            return reason
         closed = str(self.record["usage"].get("closed_by") or "")
         return closed or _REASONS.get(reason, reason)
 
@@ -166,6 +291,8 @@ class ProjectRun:
             try:
                 with tarfile.open(fileobj=proc.stdin, mode="w|") as archive:
                     for name, path in project_files(self.order.project):
+                        if len(base) % 100 == 0:
+                            self._ensure_wanted()
                         data = path.read_bytes()
                         size += len(data)
                         if len(base) >= MAX_FILES or size > MAX_BYTES:
@@ -203,7 +330,9 @@ class ProjectRun:
                     ready.put(True)
                 elif line.startswith("SALDO"):
                     # Do porteiro, não do trabalho: é o único número de gasto confiável.
+                    # Salvo na hora: se quem comanda cair, o gasto até ali não se perde.
                     self.record["usage"] = json.loads(line[len("SALDO"):])
+                    self._save()
             ready.put(False)
 
         threading.Thread(target=read, name="autopilot-gate", daemon=True).start()
@@ -214,6 +343,38 @@ class ProjectRun:
             pass
         gate.kill()
         raise AutopilotRunError("o porteiro não subiu")
+
+    def _kill_worker(self, proc: subprocess.Popen[str]) -> None:
+        """Insiste até sair: o pedido se perde se o container ainda estiver nascendo."""
+        for _ in range(30):
+            subprocess.run([self.engine, "kill", self._box.name("trabalho")], capture_output=True, check=False, timeout=60)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=2)
+                return
+        raise AutopilotRunError("o container não encerrou")
+
+    def _start_meter(self) -> subprocess.Popen[str]:
+        meter = subprocess.Popen(self._box.meter_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+
+        def read() -> None:
+            assert meter.stdout
+            for line in meter.stdout:
+                size, _, items = line.strip().partition(" ")
+                if size.isdigit() and items.isdigit():
+                    self._disk = int(size), int(items)
+            self._disk = None
+
+        threading.Thread(target=read, name="autopilot-meter", daemon=True).start()
+        return meter
+
+    def _disk_problem(self) -> str:
+        measured = self._disk
+        if measured is None:
+            return "a medição do disco parou"
+        if measured[0] > self.order.disk_gb * _GB:
+            return f"limite de disco atingido ({self.order.disk_gb:g} GB)"
+        return "limite de arquivos atingido" if measured[1] > MAX_INODES else ""
 
     def _work(self, gate: subprocess.Popen[str]) -> dict[str, Any]:
         from .autopilot_worker import CHECK_SECONDS, RESULT_MARK
@@ -226,19 +387,18 @@ class ProjectRun:
             assert proc.stdin
             proc.stdin.write(json.dumps({"goal": order.goal, "model": order.models[0]["model"], "minutes": order.minutes,
                                          "tool_calls": order.tool_calls, "check": order.check}) + "\n")
-            proc.stdin.close()
+            proc.stdin.flush()  # fica aberta: se ela fechar, o container entende que ficou sem dono
             limit = self._deadline + 60 + (CHECK_SECONDS if order.check.strip() else 0)
             while proc.poll() is None:
-                problem = _STOPPED if self._should_stop() else "tempo esgotado" if time.time() > limit else ""
-                problem = problem or ("o porteiro parou" if gate.poll() is not None else "")
+                problem = _STOPPED if self._stopping() else "tempo esgotado" if time.time() > limit else ""
+                problem = problem or ("o porteiro parou" if gate.poll() is not None else "") or self._disk_problem()
                 problem = problem or ("o registro da execução cresceu demais" if log.stat().st_size > 50 * 1024**2 else "")
                 if problem:
-                    subprocess.run([self.engine, "kill", self._box.name("trabalho")], capture_output=True, check=False, timeout=60)
-                    proc.wait(timeout=60)
-                    if problem == _STOPPED:
-                        raise AutopilotRunError(problem)
-                    return {"outcome": "failed", "reason": problem}
+                    self._kill_worker(proc)
+                    return {"outcome": "stopped" if problem == _STOPPED else "failed", "reason": problem}
                 time.sleep(0.5)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
             output.seek(0)
             lines = [line for line in output if line.startswith(RESULT_MARK)]
         if proc.returncode or not lines:
@@ -249,65 +409,11 @@ class ProjectRun:
             result = None
         return result if isinstance(result, dict) else {"outcome": "failed", "reason": "resultado ilegível"}
 
-    def _collect(self, base: dict[str, str]) -> dict[str, list[str]]:
-        """Guarda só o que mudou. O conteúdo veio de quem não é confiável."""
-        command = self._box.worker_command("python", "-P", "-m", "bauer.autopilot_worker", "exportar")
-        target = self.folder / "resultado"
-        seen: set[str] = set()
-        changes: dict[str, list[str]] = {"added": [], "modified": [], "deleted": []}
-        size = 0
-        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        timer = threading.Timer(300, proc.kill)
-        timer.start()
-        try:
-            assert proc.stdout
-            for name, data in read_archive(proc.stdout):
-                size += len(data)
-                if len(seen) >= MAX_FILES or size > MAX_BYTES:
-                    raise AutopilotRunError("o resultado é grande demais")
-                if name in seen or skipped(name):
-                    continue
-                seen.add(name)
-                if base.get(name) == hashlib.sha256(data).hexdigest():
-                    continue
-                changes["modified" if name in base else "added"].append(name)
-                path = target / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-            if proc.wait(timeout=60):
-                raise AutopilotRunError("não foi possível trazer o resultado")
-        except (tarfile.TarError, OSError) as exc:
-            raise AutopilotRunError("o resultado veio corrompido") from exc
-        finally:
-            timer.cancel()
-            proc.kill()
-            proc.wait()
-        changes["deleted"] = [name for name in base if name not in seen]
-        return {kind: sorted(names) for kind, names in changes.items()}
-
-    # ── apoio ────────────────────────────────────────────────────────────────
-    def _docker(self, command: list[str]) -> str:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
-        if done.returncode:
-            logger.warning("docker %s: %s", command[1:3], done.stderr.strip()[-300:])
-            raise AutopilotRunError("o Docker recusou a preparação do container")
-        return done.stdout
-
-    def _cleanup(self) -> list[str]:
-        for command in self._box.cleanup_commands():
-            try:
-                subprocess.run(command, capture_output=True, check=False, timeout=60)
-            except (OSError, subprocess.TimeoutExpired):
-                logger.warning("autopilot cleanup step failed")
-        return leftovers(self.engine, self.id)
-
-    def _save(self) -> None:
-        temporary = self.folder / "run.json.tmp"
-        temporary.write_text(json.dumps(self.record, ensure_ascii=False, indent=1), encoding="utf-8")
-        temporary.replace(self.folder / "run.json")
-
 
 _STOPPED = "parado pelo operador"
+_STOP_FILE = "parar"
+# O quadro interno reescreve este arquivo; parado no meio, ele não volta ao que era.
+_BOARD = "TASKS.md"
 _REASONS = {
     "task_blocked_or_missing": "a tarefa ficou travada; veja o detalhe dela",
     "mission_task_failed": "a tarefa falhou; veja o detalhe dela",
@@ -351,7 +457,7 @@ def leftovers(engine: str = "docker", run_id: str = "") -> list[str]:
             done = subprocess.run([engine, *command, "--filter", label, "--format", shown], capture_output=True,
                                   text=True, timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired):
-            return ["estado desconhecido"]
+            return ["estado desconhecido"] * 3
         found += done.stdout.split() if done.returncode == 0 else ["estado desconhecido"]
     return found
 
@@ -397,6 +503,80 @@ def model_accounts(config: Any, wanted: list[str], *, minutes: int) -> list[dict
         else:
             raise AutopilotRunError("o porteiro só atende chatgpt e openrouter")
     return accounts
+
+
+@contextlib.contextmanager
+def _owned(folder: Path) -> Iterator[bool]:
+    """Trava de quem comanda a execução; ``False`` se outro processo a segura.
+
+    O sistema solta a trava quando o processo morre. Fora do POSIX não dá para saber,
+    e a execução de outro nunca é tomada.
+    """
+    if os.name != "posix":
+        yield not (folder / "dono").exists()
+        return
+    import fcntl
+
+    with (folder / "dono").open("a") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+
+
+def recover_runs(root: str | Path, *, engine: str = "docker") -> list[dict[str, Any]]:
+    """Encerra execuções cujo dono sumiu, guardando o que já tinham mudado."""
+    recovered = []
+    for path in sorted((Path(root) / "autopilot-runs").glob("*/run.json")):
+        if _status(path) != "running":
+            continue
+        with _owned(path.parent) as mine:
+            # Relido com a trava: outro processo pode ter acabado de encerrar.
+            if not mine or _status(path) != "running":
+                continue
+            try:
+                recovered.append(_recover(path, engine))
+                logger.warning("autopilot run %s recovered after its owner died", path.parent.name)
+            except Exception as exc:  # noqa: BLE001 - uma execução ruim não segura as outras
+                logger.warning("autopilot run %s not recovered: %s", path.parent.name, type(exc).__name__)
+    return recovered
+
+
+def _recover(path: Path, engine: str) -> dict[str, Any]:
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if leftovers(engine, path.parent.name) == ["estado desconhecido"] * 3:
+        raise AutopilotRunError("o Docker não respondeu")
+    run = _StoredRun(path.parent, IsolatedProject(run_id=path.parent.name, image=str(record["image"]), token="0",
+                                                  engine=engine), record)
+    for command in run._box.kill_commands():
+        subprocess.run(command, capture_output=True, check=False, timeout=60)
+    record.update(status="interrupted", reason="o Bauer caiu ou reiniciou no meio da execução")
+    base = path.parent / "base.json"
+    # Sem conferir, o Docker criaria um volume vazio e tudo pareceria apagado.
+    if base.exists() and subprocess.run(run._box.volume_exists_command(), capture_output=True, check=False,
+                                        timeout=60).returncode == 0:
+        run._keep(json.loads(base.read_text(encoding="utf-8")))
+    run._close(run._cleanup())
+    return record
+
+
+def _status(path: Path) -> str:
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("status") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def request_stop(root: str | Path, run_id: str = "") -> list[str]:
+    """Pede a parada de uma execução, ou de todas; devolve as que ainda estavam em andamento."""
+    asked = []
+    for path in sorted((Path(root) / "autopilot-runs").glob("*/run.json")):
+        if _status(path) == "running" and run_id in ("", path.parent.name):
+            (path.parent / _STOP_FILE).touch()
+            asked.append(path.parent.name)
+    return asked
 
 
 def list_runs(root: str | Path) -> list[dict[str, Any]]:

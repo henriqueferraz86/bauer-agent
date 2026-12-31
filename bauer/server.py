@@ -1769,6 +1769,13 @@ def create_app(
 
     app.state.recover_cards = _recover_cards
 
+    def _recover_autopilot() -> None:
+        from .autopilot_run import recover_runs
+
+        recover_runs(runtime_root)
+
+    app.state.recover_autopilot = _recover_autopilot
+
     from .turn_recovery import Backend as _RecoveryBackend, TurnRecovery
 
     def _expire_run_approvals(run_id: str) -> None:
@@ -3159,6 +3166,10 @@ def run_server(
         import threading
 
         threading.Thread(target=recover_cards, name="bauer-cards-recover", daemon=True).start()
+    if (recover_autopilot := getattr(getattr(app, "state", None), "recover_autopilot", None)) is not None:
+        import threading
+
+        threading.Thread(target=recover_autopilot, name="bauer-autopilot-recover", daemon=True).start()
     if scheduled is not None:
         scheduled.start()
     try:

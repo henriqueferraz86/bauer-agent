@@ -34,6 +34,7 @@ def autopilot_run_cmd(
     max_cost: float = typer.Option(0.5, "--max-cost", help="US$, vale para o OpenRouter"),
     max_requests: int = typer.Option(60, "--max-requests"),
     max_tokens: int = typer.Option(1_000_000, "--max-tokens"),
+    disk: float = typer.Option(5.0, "--disk", help="GB que a cópia e o trabalho podem ocupar"),
     check: str = typer.Option("", "--check", help="Comando de conferência ao final, ex.: 'pytest -q'"),
     image: str = typer.Option("", "--image", help="Imagem do Bauer; padrão: a deste container"),
     config: Path = typer.Option(Path("config.yaml"), "--config"),
@@ -50,7 +51,7 @@ def autopilot_run_cmd(
             raise AutopilotRunError("informe a imagem do Bauer com --image")
         accounts = model_accounts(load_config(config), [m for m in (model, reserve) if m], minutes=minutes)
         order = RunOrder(project.resolve(), goal, accounts, minutes=minutes, max_cost_usd=max_cost,
-                         max_requests=max_requests, max_tokens=max_tokens, check=check)
+                         max_requests=max_requests, max_tokens=max_tokens, check=check, disk_gb=disk)
         control = RuntimeControl(root=root)
         if control.kill_switch_enabled():
             raise AutopilotRunError("o bloqueio geral do Bauer está ligado")
@@ -60,6 +61,22 @@ def autopilot_run_cmd(
         raise typer.Exit(1) from exc
     _show(record)
     raise typer.Exit(0 if record["status"] == "completed" else 1)
+
+
+@autopilot_app.command("stop")
+def autopilot_stop_cmd(
+    run_id: str = typer.Argument("", help="Execução; vazio para todas"),
+    root: Path = typer.Option(_ROOT, "--runtime-root"),
+):
+    """Encerra o container e guarda o trabalho parcial para revisão."""
+    from ..autopilot_run import recover_runs, request_stop
+
+    asked = request_stop(root, run_id)
+    abandoned = [record["id"] for record in recover_runs(root)]
+    for name in asked:
+        console.print(f"{name}: {'encerrada; estava sem dono' if name in abandoned else 'parada pedida'}", markup=False)
+    if not asked:
+        console.print("Nenhuma execução em andamento.")
 
 
 @autopilot_app.command("list")
@@ -96,5 +113,7 @@ def _show(record: dict) -> None:
               for task in record.get("tasks") or [] if task.get("error")]
     if record.get("check"):
         lines.append(f"conferência '{record['check']['command']}': {'passou' if record['check']['ok'] else 'falhou'}")
+    if record.get("partial"):
+        lines.append("O trabalho parcial foi guardado para revisão.")
     lines.append("A pasta original não foi alterada.")
     console.print("\n".join(lines), markup=False)

@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -104,6 +105,22 @@ def run_check(command: str, project: Path) -> dict[str, Any] | None:
         return {"command": command, "ok": False, "output": f"não rodou: {type(exc).__name__}"}
 
 
+def end_with_operator() -> None:
+    """Encerra este container se quem comanda sumir: a entrada padrão só fecha nesse caso.
+
+    Lê direto do sistema: uma leitura pendente em ``sys.stdin`` quebraria a saída normal.
+    """
+    def watch() -> None:
+        try:
+            while os.read(0, 4096):
+                pass
+        except OSError:
+            pass
+        os._exit(75)
+
+    threading.Thread(target=watch, name="autopilot-operator", daemon=True).start()
+
+
 def main(argv: list[str]) -> int:
     if argv == ["copiar"]:
         print(copy_in(sys.stdin.buffer))
@@ -114,6 +131,7 @@ def main(argv: list[str]) -> int:
     if argv != ["executar"]:
         return 2
     order = json.loads(sys.stdin.readline())
+    end_with_operator()
     config = Path("/tmp/autopilot/config.yaml")
     config.parent.mkdir(parents=True, exist_ok=True)
     write_config(config, order, gate_url=os.environ["BAUER_GATE_URL"], token=os.environ["BAUER_GATE_TOKEN"])

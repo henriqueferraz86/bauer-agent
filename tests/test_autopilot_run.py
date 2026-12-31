@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from bauer import autopilot_run as ar
-from bauer.autopilot_gate import GateLimits, GateRefusal, ModelGate, as_stream, gate_from_config
+from bauer.autopilot_gate import (
+    GateLimits, GateRefusal, ModelGate, NotCharged, as_stream, gate_from_config, openrouter_upstream,
+)
 from bauer.autopilot_worker import copy_in, copy_out, run_check, write_config
 
 SECRET = "sk-chave-do-operador"
@@ -120,6 +122,42 @@ def test_paid_failure_ends_the_run_even_with_reserve():
         gate.complete({"model": "p"})
 
 
+def test_reserve_answers_directly_while_the_main_model_rests():
+    now, asked = [1.0], []
+
+    def main(body, model):
+        asked.append(now[0])
+        raise NotCharged("503")
+
+    gate, _ = _gate(main, _good, prepaid=False)
+    gate.clock, gate.limits.max_requests = (lambda: now[0]), 50
+    for moment in (1.0, 2.0, 60.0, 62.0, 170.0, 183.0):
+        now[0] = moment
+        assert gate.complete({"model": "p"})["model"] == "r"
+    # 60 s de descanso, depois 120: três pedidos ao principal em vez de seis.
+    assert asked == [1.0, 62.0, 183.0] and gate.requests == 9 and not gate.usage_unknown
+    gate.models["p"], now[0] = _good, 500.0
+    assert gate.complete({"model": "p"})["model"] == "p" and gate._failures == 0
+
+
+@pytest.mark.parametrize("error, charged", [("status", False), ("connect", False), ("read", True)])
+def test_only_an_answer_that_may_have_started_is_charged(monkeypatch, error, charged):
+    import httpx
+
+    request = httpx.Request("POST", "https://x")
+
+    def post(*_a, **_k):
+        if error == "status":
+            return httpx.Response(503, request=request)
+        raise httpx.ConnectError(SECRET) if error == "connect" else httpx.ReadTimeout(SECRET)
+
+    monkeypatch.setattr(httpx, "post", post)
+    gate, _ = _gate(openrouter_upstream(SECRET), prepaid=False)
+    with pytest.raises(GateRefusal):
+        gate.complete({"model": "p"})
+    assert gate.usage_unknown is charged
+
+
 def test_stream_carries_text_tools_and_usage():
     call = {"id": "1", "type": "function", "function": {"name": "f", "arguments": "{}"}}
     answer = {"model": "m", "choices": [{"message": {"content": None, "tool_calls": [call]}, "finish_reason": "tool_calls"}],
@@ -156,6 +194,9 @@ if args[0] in ("rm", "kill"):
         pid.unlink()
     sys.exit()
 if args[0] != "run": sys.exit(1 if mode == "recusa" else 0)
+if any("du -s" in a for a in args):
+    (home / "pid-medidor").write_text(str(os.getpid())); print("9999999999 5" if mode == "cheio" else "1000 5", flush=True)
+    sys.stdin.read(); sys.exit()
 if "bauer.autopilot_gate" in args:
     (home / "pid-porteiro").write_text(str(os.getpid())); (home / "contas").write_text(sys.stdin.readline())
     print("porteiro pronto", flush=True)
@@ -168,7 +209,10 @@ if "bauer.autopilot_worker" in args:
     elif args[-1] == "exportar": copy_out(sys.stdout.buffer, box)
     else:
         (home / "pid-trabalho").write_text(str(os.getpid())); (home / "ordem").write_text(sys.stdin.readline())
-        if mode == "lento": time.sleep(60)
+        if mode in ("lento", "cheio", "dono"):
+            (box / "a.txt").write_text("pela metade"); (box / "TASKS.md").write_text("quadro interno")
+            if mode == "dono": sys.stdin.read(); sys.exit(75)
+            time.sleep(60)
         if mode == "morre": sys.exit(3)
         (box / "a.txt").write_text("novo"); (box / "b.txt").unlink(); (box / "c.txt").write_text("c"); (box / ".env").write_text("x")
         print('RESULTADO{"outcome": "completed", "reason": "", "tasks": [], "check": null}')
@@ -225,6 +269,75 @@ def test_operator_stop_ends_the_container(world):
     record = world.run("lento", should_stop=stop.is_set).run()
     assert (record["status"], record["reason"]) == ("stopped", "parado pelo operador") and time.monotonic() - started < 20
     assert not list(world.home.glob("pid-*"))
+    assert record["partial"] and record["changes"] == {"added": [], "modified": ["a.txt"], "deleted": []}
+
+
+def test_stop_file_and_full_disk_keep_the_partial_work(world):
+    run = world.run("lento")
+    timer = threading.Timer(1.0, lambda: ar.request_stop(run.folder.parents[1], run.id))
+    timer.start()
+    assert run.run()["status"] == "stopped" and ar.request_stop(run.folder.parents[1]) == []
+    record = world.run("cheio").run()
+    assert record["status"] == "failed" and "limite de disco" in record["reason"] and record["partial"]
+    assert record["changes"]["modified"] == ["a.txt"]
+
+
+def test_stop_before_the_work_never_starts_it(world):
+    record = world.run(should_stop=lambda: True).run()
+    assert record["status"] == "stopped" and not (world.home / "ordem").exists()
+
+
+def test_run_without_owner_is_closed_with_its_partial_work(world):
+    import os
+    import signal
+    import subprocess
+
+    code = ("import sys; from pathlib import Path; from bauer import autopilot_run as ar\n"
+            "o=ar.RunOrder(Path(sys.argv[1]),'meta',[{'provider':'openrouter','model':'m','api_key':'k'}])\n"
+            "ar.ProjectRun(o,image='bauer:x',root=sys.argv[2],engine=sys.argv[3]).run()")
+    (world.home / "modo").write_text("dono")
+    root = world.project.parent / "rt"
+    owner = subprocess.Popen([sys.executable, "-c", code, str(world.project), str(root), str(world.home / "docker")])
+    try:
+        end = time.monotonic() + 30
+        while not (world.home / "ordem").exists() or not (world.home / "caixa/TASKS.md").exists():
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        engine = str(world.home / "docker")
+        assert ar.recover_runs(root, engine=engine) == []  # o dono está vivo
+        os.kill(owner.pid, signal.SIGKILL)
+        owner.wait(10)
+        [record] = ar.recover_runs(root, engine=engine)
+    finally:
+        owner.kill()
+    assert (record["status"], record["partial"], record["changes"]["modified"]) == ("interrupted", True, ["a.txt"])
+    assert record["usage"]["cost_usd"] == 0.02  # o gasto até a queda
+    assert "caiu ou reiniciou" in record["reason"] and ar.recover_runs(root, engine=engine) == []
+    assert ar.list_runs(root)[0]["finished_at"]
+
+
+def test_lost_volume_is_not_taken_for_deleted_files(world):
+    folder = world.project.parent / "rt/autopilot-runs/20260101-000000-abc123"
+    folder.mkdir(parents=True)
+    (folder / "base.json").write_text('{"a.txt": "x"}')
+    (folder / "run.json").write_text(json.dumps({"id": folder.name, "status": "running", "image": "bauer:x", "changes": {}}))
+    (world.home / "modo").write_text("recusa")
+    [record] = ar.recover_runs(folder.parents[1], engine=str(world.home / "docker"))
+    assert record["status"] == "interrupted" and record["changes"] == {}
+
+
+def test_container_ends_when_the_operator_is_gone():
+    import subprocess
+
+    code = "from bauer.autopilot_worker import end_with_operator as e; import time; e(); print('ok', flush=True); time.sleep({})"
+    proc = subprocess.Popen([sys.executable, "-c", code.format(30)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert proc.stdout.readline().strip() == b"ok" and proc.poll() is None
+    proc.stdin.close()
+    assert proc.wait(10) == 75
+    # Terminar o trabalho com a entrada ainda aberta é a saída normal.
+    done = subprocess.Popen([sys.executable, "-c", code.format(0)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert done.wait(10) == 0
+    done.stdin.close()
 
 
 @pytest.mark.parametrize("mode, reason", [("morre", "sem resultado"), ("recusa", "recusou"), ("sobra", "limpeza falhou")])
@@ -241,7 +354,7 @@ def test_does_not_start_without_isolation_or_with_another_running(world, mode, r
     assert '"run"' not in (world.home / "comandos.log").read_text()
 
 
-@pytest.mark.parametrize("change", [{"goal": " "}, {"models": []}, {"minutes": 0}, {"minutes": 999}, {"max_cost_usd": 0}])
+@pytest.mark.parametrize("change", [{"goal": " "}, {"models": []}, {"minutes": 0}, {"minutes": 999}, {"disk_gb": 0}, {"disk_gb": 999}, {"max_cost_usd": 0}])
 def test_bad_orders_are_refused(tmp_path, change):
     with pytest.raises(ar.AutopilotRunError):
         ar.RunOrder(**{"project": tmp_path, "goal": "x", "models": [{"model": "m"}], **change})
