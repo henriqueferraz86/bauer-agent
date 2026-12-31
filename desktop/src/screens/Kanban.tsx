@@ -4,7 +4,7 @@ import KanbanCardPanel from "../components/KanbanCardPanel";
 import KanbanForm from "../components/KanbanForm";
 import KanbanSide from "../components/KanbanSide";
 import KanbanTrash from "../components/KanbanTrash";
-import { EMPTY_CARD, kanbanUrl, priorityLabel, visibleColumns, type CardDetail, type CardFields } from "../kanban";
+import { ago, canDrop, EMPTY_CARD, errorText, kanbanUrl, priorityLabel, shownColumn, visibleColumns, waitingForYou, type Card, type CardDetail, type CardFields } from "../kanban";
 import { useBoard } from "../useBoard";
 
 export default function Kanban() {
@@ -14,6 +14,11 @@ export default function Kanban() {
   const { board, updatedAt, error, refresh } = useBoard(project);
   const [side, setSide] = useState<"" | "new" | "trash">("");
   const dirty = useRef(false);
+  const [dragged, setDragged] = useState<Card | null>(null);
+  const [over, setOver] = useState("");
+  const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const busy = !!board && Object.values(board.columns).flat().some((card) => card.live.phase);
   const close = useCallback(() => setOpen(""), []);
   const closeSide = useCallback(() => {
     if (dirty.current && !window.confirm("Descartar o card que você está criando?")) return;
@@ -25,6 +30,29 @@ export default function Kanban() {
       .then((value) => setProjects(value.projects || [])).catch(() => setProjects([]));
   }, []);
 
+  useEffect(() => {
+    if (!busy) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+  useEffect(() => setNotice(""), [project]);
+
+  // Entrar já basta para aceitar: quem solta rápido não chega a gerar o "passando por cima".
+  const allowDrop = (event: React.DragEvent, status: string) => {
+    if (!dragged || !canDrop(shownColumn(dragged), status)) return;
+    event.preventDefault(); setOver(status);
+  };
+  const drop = async (to: string) => {
+    const card = dragged;
+    setDragged(null); setOver("");
+    if (!card || !canDrop(shownColumn(card), to)) return;
+    setNotice("");
+    try { await api.post(kanbanUrl(shown, `/${encodeURIComponent(card.id)}/move`), { to, from: card.status }); }
+    catch (err) { setNotice(errorText(err)); }
+    refresh();
+  };
+  const waiting = waitingForYou(board);
   const time = updatedAt ? new Date(updatedAt).toLocaleTimeString() : "";
   const shown = project || board?.project?.id || "";
   async function create(_changes: Partial<CardFields>, fields: CardFields) {
@@ -42,6 +70,7 @@ export default function Kanban() {
           {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         <span className="sub">{board ? `${board.total} tarefas` : ""}</span>
+        {waiting > 0 && <span className="tag kanban-waiting">{waiting === 1 ? "1 card espera você" : `${waiting} cards esperam você`}</span>}
         <div className="spacer" />
         {!error && time && <span className="sub kanban-live"><i className="ti ti-point-filled" /> Atualizado às {time}</span>}
         <button className="btn" disabled={!board} onClick={() => setSide("trash")}><i className="ti ti-trash" /> Lixeira</button>
@@ -54,23 +83,38 @@ export default function Kanban() {
           <button className="btn" onClick={refresh}>Tentar agora</button>
         </div>
       )}
+      {notice && (
+        <div className="kanban-offline" role="alert">
+          <i className="ti ti-alert-triangle" /><span>{notice}</span><button className="btn" onClick={() => setNotice("")}>Fechar</button>
+        </div>
+      )}
       <div className="content">
         {!board && !error && <div className="empty">Carregando o quadro…</div>}
         {board && (
           <div className="kanban-board">
             {visibleColumns(board).map(({ status, label, cards }) => (
-              <section className="kanban-column" key={status} aria-label={label}>
+              <section key={status} aria-label={label}
+                className={`kanban-column${dragged && canDrop(shownColumn(dragged), status) ? " can-drop" : ""}${over === status ? " over" : ""}`}
+                onDragEnter={(event) => allowDrop(event, status)} onDragOver={(event) => allowDrop(event, status)}
+                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver((current) => current === status ? "" : current); }}
+                onDrop={(event) => { event.preventDefault(); void drop(status); }}>
                 <div className={`kanban-column-head ${status.toLowerCase()}`}><span>{label}</span><span className="muted">{cards.length}</span></div>
                 {cards.map((card) => (
-                  <button className="card kanban-card" key={card.id} onClick={() => setOpen(card.id)}>
+                  <button className={`card kanban-card${dragged?.id === card.id ? " dragging" : ""}`} key={card.id} onClick={() => setOpen(card.id)}
+                    draggable={!!board.can_run} onDragEnd={() => { setDragged(null); setOver(""); }}
+                    onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", card.id); setDragged(card); }}>
                     <span className="kanban-card-title">{card.title}</span>
                     <span className="kanban-card-meta">
                       <span className="mono">#{card.id}</span>
                       {card.priority && card.priority !== "medium" && <span className="tag">{priorityLabel(card.priority)}</span>}
                       {card.assignee && <span className="tag">{card.assignee}</span>}
                       {card.comments > 0 && <span><i className="ti ti-message" aria-label="comentários" /> {card.comments}</span>}
+                      {card.queued && <span className="tag">na fila</span>}
                       {card.has_error && <i className="ti ti-alert-triangle kanban-warn" aria-label="Teve erro" />}
                     </span>
+                    {card.live.phase && (
+                      <span className="kanban-live-line"><i className="ti ti-loader-2" /> {card.live.phase === "detail" ? "Detalhando: " : ""}{card.live.activity} · {ago(card.live.at, now)}</span>
+                    )}
                   </button>
                 ))}
               </section>

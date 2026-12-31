@@ -321,6 +321,8 @@ def build_desktop_router(
     kernel: Any | None = None,
     scheduled_tasks: Any | None = None,
     card_detail: Any | None = None,
+    card_runner: Any | None = None,
+    approvals: Any | None = None,
     openai_auth_broker: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
 ):
@@ -463,7 +465,8 @@ def build_desktop_router(
             logger.warning("kanban: leitura do quadro falhou: %s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Não foi possível ler o quadro agora.") from exc
         project = pr.get_project(pr.project_id(workspace))
-        return {**board_view(tasks, workspace), "project": {"id": project["id"], "name": project["name"]} if project else None}
+        live = (lambda task_id: card_runner.state(workspace, task_id)) if card_runner else None
+        return {**board_view(tasks, workspace, live), "can_run": card_runner is not None, "project": {"id": project["id"], "name": project["name"]} if project else None}
 
     @contextlib.contextmanager
     def _kanban_errors():
@@ -491,7 +494,16 @@ def build_desktop_router(
         from .kanban_view import card_view
 
         detail = card_detail.state(workspace, task.id) if card_detail else {"status": "", "since": "", "error": ""}
-        return {**card_view(task, workspace), "detail": detail, "can_detail": card_detail is not None}
+        live = card_runner.state(workspace, task.id) if card_runner else {}
+        view, approval = card_view(task, workspace), None
+        if card_runner and approvals and (live.get("run_id") or task.status == "BLOCKED"):
+            from .card_runner import session_of
+            from .kanban_view import approval_view
+
+            approval = approval_view(approvals.list(), session_of(workspace, task.id), live.get("run_id", ""), task.status,
+                                     since=view["runs"][0]["started_at"] if view["runs"] else "")
+        return {**view, "detail": detail, "can_detail": card_detail is not None,
+                "live": live, "approval": approval, "can_run": card_runner is not None}
 
     def _card_text(body: dict, key: str, limit: int) -> str | None:
         value = body.get(key)
@@ -570,6 +582,58 @@ def build_desktop_router(
             ensure_free(task, None)
             card_detail.start(workspace, manager, task)
             return _card(task, workspace)
+
+    def _runner():
+        if card_runner is None:
+            raise HTTPException(status_code=503, detail="O agente não está disponível neste servidor.")
+        return card_runner
+
+    @router.post("/kanban/{task_id}/move")
+    def kanban_move(task_id: str, body: dict = Body(...), project_id: str = Query("")):
+        """Soltar em "Em andamento" chama o agente; nas outras colunas, só muda o lugar."""
+        from .card_runner import CardBoard
+
+        to, seen = str(body.get("to") or ""), str(body.get("from") or "")
+        if to not in {"TODO", "READY", "IN_PROGRESS", "BLOCKED", "DONE"}:
+            raise HTTPException(status_code=400, detail="Cards não podem ser movidos para esta coluna.")
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            task_id = manager.get_task(task_id).id
+            if to == "IN_PROGRESS":
+                return _card(_runner().request(workspace, task_id, seen=seen), workspace)
+            if to == "BLOCKED" and card_runner and card_runner.state(workspace, task_id):
+                card_runner.stop(workspace, task_id)
+                return _card(manager.get_task(task_id), workspace)
+            return _card(CardBoard(workspace).move(task_id, to, seen=seen), workspace)
+
+    @router.post("/kanban/{task_id}/run", status_code=202)
+    def kanban_run(task_id: str, body: dict = Body(default={}), project_id: str = Query("")):
+        """Executa ou continua. ``answer`` vira comentário; ``approval_id`` libera a ação que tinha vencido."""
+        from .card_edit import ensure_free
+        from .card_runner import session_of
+        from .privacy import redact_text
+
+        workspace, manager = _kanban_manager(project_id)
+        runner, answer, grant = _runner(), (_card_text(body, "answer", 4000) or "").strip(), None
+        with _kanban_errors():
+            task = manager.get_task(task_id)
+            ensure_free(task, None)
+            if wanted := str(body.get("approval_id") or ""):
+                record = approvals.get(wanted) if approvals else None
+                if record is None or record.status != "expired" or record.session_id != session_of(workspace, task.id):
+                    raise HTTPException(status_code=409, detail="Este pedido de aprovação não vale mais.")
+                grant = {"operation": record.operation, "tool_name": record.tool_name, "payload_digest": record.payload_digest or "",
+                         "action": redact_text(f"{record.tool_name} {json.dumps(record.payload, ensure_ascii=False, default=str)}"[:2000])}
+            if answer:
+                manager.add_task_comment(task.id, answer, "usuario")
+            return _card(runner.request(workspace, task.id, grant=grant), workspace)
+
+    @router.post("/kanban/{task_id}/stop")
+    def kanban_stop(task_id: str, project_id: str = Query("")):
+        workspace, manager = _kanban_manager(project_id)
+        with _kanban_errors():
+            _runner().stop(workspace, manager.get_task(task_id).id)
+            return _card(manager.get_task(task_id), workspace)
 
     # ── Modelos (catálogo) ────────────────────────────────────────────────
     # Providers primários exibidos no filtro do Desktop (ordem de exibição)
