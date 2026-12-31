@@ -7,6 +7,7 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ### Criar, editar e excluir cards pelo quadro (sprint 118, plano 071, etapa 2)
 
+- **Kanban: modo automático e conferência (sprint 120, plano 071 etapa 4):** desligado por padrão; executa os cards de "Pronta" com limites por dia, e outro agente confere o resultado antes de "Concluída". Parar e limites valem com o modelo sem responder.
 - **Kanban: arrastar chama o agente (sprint 119, plano 071 etapa 3):** um card por vez em cada projeto, com fila, parada, aprovação pelo card, limites e retomada depois de falha do modelo ou reinício.
 - Novo card, edição, comentário e exclusão com lixeira recuperável. Card novo nasce em "A fazer".
 - Se o card mudou enquanto era editado, o painel avisa em vez de sobrescrever. Card em execução é protegido.

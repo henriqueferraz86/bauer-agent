@@ -1637,6 +1637,7 @@ def create_app(
             max_seconds = 60.0 * min(cr.MAX_MINUTES, loop.max_minutes or cr.MAX_MINUTES)
             max_calls = min(cr.MAX_TOOL_CALLS, loop.max_tool_calls or cr.MAX_TOOL_CALLS)
             max_cost = min(cr.MAX_COST_USD, loop.max_cost_usd or cr.MAX_COST_USD)
+        max_cost = min(max_cost, turn.max_usd)
         turn_client, turn_model, route = _resolve_turn_model(turn.prompt, None, agent_id)
         seen: dict[str, str] = {"run_id": "", "why": ""}
 
@@ -1654,7 +1655,7 @@ def create_app(
             run_id = seen["run_id"] = payload["run_id"]
             if turn.reading:
                 ctx, _ = (ContextBuilder(applied_context=int(_state["applied_context"]), provider=str(_state["provider"] or "ollama"))
-                          .instrucao("seguranca", cd.INSTRUCTIONS).montar())
+                          .instrucao("seguranca", turn.instructions or cd.INSTRUCTIONS).montar())
             else:
                 ctx = _new_context(active)
                 ctx.add_ephemeral_system(cr.INSTRUCTIONS)
@@ -1749,8 +1750,15 @@ def create_app(
         last = max(runs, key=lambda run: run.started_at, default=None)
         return steps_text(event_bus.list_events(run_id=last.id)) if last else ""
 
+    def _auto_mode() -> Any:
+        from .card_auto import AutoMode
+        from .paths import get_bauer_home
+
+        return AutoMode(lambda: get_bauer_home() / "kanban_auto.json")
+
     card_runner = CardRunner(_CardBackend(
-        run_turn=_card_turn, cancel_run=_kernel.cancel, previous_steps=_card_steps)) if _kernel is not None else None
+        run_turn=_card_turn, cancel_run=_kernel.cancel, previous_steps=_card_steps,
+        paused=_runtime_control.kill_switch_enabled), _auto_mode()) if _kernel is not None else None
     app.state.card_runner = card_runner
 
     def _recover_cards() -> None:

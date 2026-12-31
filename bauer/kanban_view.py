@@ -16,7 +16,8 @@ MAX_EVENTS = 50
 MAX_RUNS = 10
 
 
-def board_view(tasks: list[Any], workspace: str | Path, live: Callable[[str], dict[str, str]] | None = None) -> dict[str, Any]:
+def board_view(tasks: list[Any], workspace: str | Path, live: Callable[[str], dict[str, str]] | None = None,
+               auto: dict[str, Any] | None = None) -> dict[str, Any]:
     moved = _last_moves(workspace)
     columns: dict[str, list[dict[str, Any]]] = {}
     for task in tasks:
@@ -35,8 +36,8 @@ def board_view(tasks: list[Any], workspace: str | Path, live: Callable[[str], di
             "live": live(task.id) if live and getattr(task, "status", "") == "IN_PROGRESS" else {},
         }
         columns.setdefault(str(card["status"] or "TODO"), []).append(card)
-    revision = hashlib.sha256(json.dumps(columns, sort_keys=True, default=str).encode()).hexdigest()[:16]
-    return {"columns": columns, "total": len(tasks), "revision": revision}
+    revision = hashlib.sha256(json.dumps([columns, auto], sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return {"columns": columns, "total": len(tasks), "revision": revision, "auto": auto}
 
 
 def card_view(task: Any, workspace: str | Path) -> dict[str, Any]:

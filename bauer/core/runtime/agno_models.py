@@ -12,9 +12,15 @@ chave de um provider para outro.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import copy
 import json
+import queue
 import re
+import threading
+import time
+from collections.abc import Iterator
 from typing import Any
 from uuid import uuid4
 
@@ -119,6 +125,61 @@ def _wait_provider(exc: Exception, attempt: int) -> bool:
     return True
 
 
+#: Há provedor que mantém a conexão aberta sem responder, e aí o tempo limite de rede nunca vence.
+#: A folga é para modelo que raciocina, ou escreve um arquivo longo, sem emitir nada no caminho.
+MODEL_SILENCE_S = 600.0
+_POLL_S = 1.0
+
+
+def _watched(events: Iterator[Any], silence_s: float | None) -> Iterator[Any]:
+    """Lê a resposta em outra thread, para parada e limites valerem com o modelo mudo.
+
+    Um pedaço por vez: nada é lido antes de quem consome pedir. Se a leitura for
+    abandonada, a thread fica presa só até a conexão cair e não executa mais nada.
+    """
+    from ...execution_control import checkpoint_execution, current_control
+
+    if current_control() is None:
+        yield from events
+        return
+    asked: queue.SimpleQueue[bool] = queue.SimpleQueue()
+    answers: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
+
+    def read() -> None:
+        while asked.get():
+            try:
+                answers.put(("item", next(events)))
+            except StopIteration:
+                return answers.put(("end", None))
+            except BaseException as exc:  # noqa: BLE001 - quem consome é que decide
+                return answers.put(("error", exc))
+        close = getattr(events, "close", None)
+        if close is not None:
+            with contextlib.suppress(Exception):
+                close()
+
+    threading.Thread(target=contextvars.copy_context().run, args=(read,), name="bauer-model-read", daemon=True).start()
+    try:
+        while True:
+            asked.put(True)
+            since = time.monotonic()
+            while True:
+                try:
+                    kind, value = answers.get(timeout=_POLL_S)
+                    break
+                except queue.Empty:
+                    checkpoint_execution()
+                    if silence_s is not None and time.monotonic() - since > silence_s:
+                        raise TimeoutError(f"Request timed out: o modelo ficou {silence_s:.0f} s sem responder.") from None
+            if kind == "end":
+                return
+            if kind == "error":
+                raise value
+            yield value
+    finally:
+        asked.put(False)
+
+
 def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None) -> None:
     """Repete a CHAMADA ao provider, nunca o turno: nenhuma ação roda de novo.
 
@@ -130,6 +191,8 @@ def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None)
     from ...provider_retry import ProviderRetryInterrupted
 
     interrupted = (ProviderRetryInterrupted, RunCancelledException)
+    # Modelo local em máquina lenta pode demorar mais que isso para a primeira palavra.
+    local = type(model).__name__ == "Ollama"
 
     def failed() -> None:
         if on_failed_call is not None:
@@ -155,7 +218,7 @@ def _retry_transient_calls(model: Any, on_failed_call: Any, on_call: Any = None)
             attempt, started = 0, False
             while True:
                 try:
-                    for delta in original(*args, **kwargs):
+                    for delta in _watched(iter(original(*args, **kwargs)), None if local else MODEL_SILENCE_S):
                         started = started or visible(delta)
                         yield delta
                     done(kwargs)

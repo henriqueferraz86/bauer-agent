@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import { ago, canDrop, columnLabel, COLUMNS, errorText, eventText, kanbanUrl, priorityLabel, runLabel, shownColumn, type CardDetail, type CardFields } from "../kanban";
+import { ago, canDrop, columnLabel, COLUMNS, errorText, eventText, kanbanUrl, PHASE, priorityLabel, runLabel, shownColumn, type CardDetail, type CardFields } from "../kanban";
 import KanbanForm from "./KanbanForm";
 import KanbanSide from "./KanbanSide";
 import Markdown from "./Markdown";
@@ -111,7 +111,7 @@ export default function KanbanCardPanel({ id, project, revision, onClose, onChan
                   .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
             </div>
-            {live && <p className="kanban-live-line" role="status"><i className="ti ti-loader-2" /> {live.phase === "detail" ? "Detalhando: " : ""}{live.activity} · {ago(live.at, Date.now())}, começou {ago(live.since, Date.now())}</p>}
+            {live && <p className="kanban-live-line" role="status"><i className="ti ti-loader-2" /> {PHASE[live.phase ?? ""] ?? ""}{live.activity} · {ago(live.at, Date.now())}, começou {ago(live.since, Date.now())}</p>}
             {card.running && !live && <p className="muted">Em execução fora do painel. Para editar ou excluir, espere terminar.</p>}
             {card.queued && !live && <p className="muted" role="status">Na fila. Começa quando o agente terminar o card anterior.</p>}
             {card.approval && (

@@ -5,11 +5,13 @@ export interface Card {
   moved_at: string; queued: boolean; live: Live;
 }
 /** O que o agente está fazendo no card; vazio quando ele não está em execução aqui. */
-export interface Live { phase?: "detail" | "running"; activity?: string; since?: string; at?: string; run_id?: string }
+export interface Live { phase?: "detail" | "running" | "review"; activity?: string; since?: string; at?: string; run_id?: string }
 export interface CardApproval { id: string; status: "pending" | "expired"; tool: string; reason: string; action: string }
 export interface Board {
-  columns: Record<string, Card[]>; total: number; revision: string; can_run: boolean; project: { id: string; name: string } | null;
+  columns: Record<string, Card[]>; total: number; revision: string; can_run: boolean; auto: AutoMode | null; project: { id: string; name: string } | null;
 }
+/** Modo automático do projeto: limites e uso do dia. */
+export interface AutoMode { on: boolean; max_cards: number; max_usd: number; off_reason: string; cards: number; usd: number }
 export interface CardDetail {
   id: string; title: string; status: string; description: string; priority: string; assignee: string;
   parent_id: string; spec_id: string; created_at: string; last_error: string;
@@ -41,6 +43,10 @@ export function ago(value: string | undefined, now: number): string {
 /** Cards parados esperando a pessoa: bloqueados com motivo ou com aprovação aberta. */
 export const waitingForYou = (board: Board | null) => Object.values(board?.columns ?? {}).flat()
   .filter((card) => (card.status === "BLOCKED" && card.has_error) || card.live.activity === WAITING_APPROVAL).length;
+export const PHASE: Record<string, string> = { detail: "Detalhando: ", review: "Conferindo: " };
+export const dollars = (value: number) => `US$ ${value.toFixed(2).replace(".", ",")}`;
+/** Aceita vírgula ou ponto; texto que não é número vira NaN. */
+export const parseDollars = (value: string) => (value.trim() ? Number(value.trim().replace(",", ".")) : NaN);
 export const WAITING_APPROVAL = "Esperando a sua aprovação";
 const RUN_STATUS: Record<string, string> = {
   running: "em execução", claimed: "em execução", succeeded: "concluída", failed: "falhou", blocked: "bloqueada",
