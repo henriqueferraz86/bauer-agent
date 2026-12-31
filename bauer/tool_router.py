@@ -98,6 +98,37 @@ _POLICY_APPROVAL_WAIT: ContextVar[bool] = ContextVar("policy_approval_wait", def
 _POLICY_ENFORCED: ContextVar[bool] = ContextVar("policy_enforced", default=False)
 
 
+# Card do quadro: espera curta e uma ação que a pessoa aprovou depois de a espera vencer.
+_APPROVAL_WAIT_S: ContextVar[float | None] = ContextVar("approval_wait_s", default=None)
+_APPROVED_CALL: ContextVar[list[dict[str, str]] | None] = ContextVar("approved_call", default=None)
+
+
+@contextmanager
+def card_approvals(wait_s: float, approved: dict[str, str] | None):
+    """``approved`` vale uma vez, só para a mesma ação com os mesmos argumentos."""
+    wait = _APPROVAL_WAIT_S.set(wait_s)
+    call = _APPROVED_CALL.set([approved] if approved else [])
+    try:
+        yield
+    finally:
+        _APPROVED_CALL.reset(call)
+        _APPROVAL_WAIT_S.reset(wait)
+
+
+def _use_approved_call(operation: str, tool_name: str, args: dict) -> bool:
+    from .core.policy.approvals import _payload_digest
+
+    calls = _APPROVED_CALL.get()
+    wanted = {"operation": operation, "tool_name": tool_name, "payload_digest": _payload_digest(args)}
+    if not calls or calls[0] != wanted:
+        return False
+    try:
+        calls.pop()
+    except IndexError:  # outra ferramenta do mesmo passo usou primeiro
+        return False
+    return True
+
+
 def set_policy_approval_wait(enabled: bool):
     return _POLICY_APPROVAL_WAIT.set(enabled)
 
@@ -1698,6 +1729,13 @@ class ToolRouter(
                         return
                 if approvals.authorize(None, **authorization):
                     return True
+                if _use_approved_call(operation, tool_name, args):
+                    if self._event_bus is not None:
+                        self._event_bus.publish(
+                            "approval.accepted", run_id=self._runtime_run_id, session_id=self._runtime_session_id,
+                            tool_name=tool_name, status="card", message=f"aprovado no card: {decision.reason}",
+                            data={"operation": operation, "risk_level": decision.risk_level})
+                    return True
                 # Modo audit: registra a trilha e deixa passar (operador presente;
                 # sem fluxo de aprovar-e-retomar no chat, bloquear todo shell
                 # quebraria o uso normal). deny já foi tratado acima e bloqueia.
@@ -1756,7 +1794,7 @@ class ToolRouter(
                     else:
                         wait_seconds = max(
                             1.0,
-                            float(os.environ.get("BAUER_APPROVAL_WAIT_SECONDS", "3600")),
+                            _APPROVAL_WAIT_S.get() or float(os.environ.get("BAUER_APPROVAL_WAIT_SECONDS", "3600")),
                         )
                     deadline = time.monotonic() + wait_seconds
                     try:

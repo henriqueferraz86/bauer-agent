@@ -352,12 +352,12 @@ class WorkspaceManagerSqlite:
     def edit_task(
         self, task_id: str, *, title: str | None = None, description: str | None = None,
         priority: str | None = None, assignee: str | None = None,
-        expected_revision: str | None = None, actor: str = "usuario",
+        expected_revision: str | None = None, actor: str = "usuario", claim_id: str = "",
     ) -> Task:
         task = self.get_task(task_id)
         changes = card_edit.clean_changes(
             {"title": title, "description": description, "priority": priority, "assignee": assignee})
-        card_edit.ensure_free(task, expected_revision)
+        card_edit.ensure_free(task, expected_revision, claim_id)
         before = {key: getattr(task, key) for key, value in changes.items() if getattr(task, key) != value}
         if not before:
             return task

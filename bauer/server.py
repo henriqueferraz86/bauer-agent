@@ -1608,55 +1608,158 @@ def create_app(
 
     from .card_detail import CardDetailer
 
-    def _read_only_turn(label: str, prompt: str, project_path: Path) -> str:
-        """Turno sem conversa, só com ferramentas de leitura, para detalhar um card."""
-        from . import card_detail as cd
-        from .agno_runtime import RunRequest
-        from .core.context import ContextBuilder
-        from .cost_meter import cost_sink
-        from .execution_control import ExecutionControl
-        from .tool_router import reset_runtime_ids, set_runtime_ids
+    from .card_runner import Backend as _CardBackend, CardOutcome, CardRunner, CardTurn
 
-        reader = cd.restrict_to_reading(_build_project_router(project_path))
-        turn_client, turn_model, route = _resolve_turn_model(prompt, None, cd.AGENT_ID)
-        session_id = f"card-{uuid.uuid4().hex}"
-        deadline = time.monotonic() + cd.TIMEOUT_S
+    def _card_turn(turn: CardTurn) -> CardOutcome:
+        """Um pedido ao agente feito pelo quadro: só leitura para detalhar, completo para executar."""
+        from . import card_detail as cd, card_runner as cr
+        from .agno_runtime import RunRequest
+        from .config_loader import LoopSection, load_config
+        from .core.context import ContextBuilder
+        from .core.runtime.resilience import RunHeartbeat
+        from .core.ux.progress import tool_phase
+        from .cost_meter import cost_sink
+        from .delta_stream import reset_sink, set_sink
+        from .execution_control import ExecutionControl
+        from .provider_retry import is_transient_failure
+        from .tool_router import (card_approvals, reset_policy_approval_wait, reset_runtime_ids,
+                                  set_policy_approval_wait, set_runtime_ids)
+
+        agent_id = cd.AGENT_ID if turn.reading else cr.AGENT_ID
+        active = _build_project_router(turn.workspace)
+        if turn.reading:
+            active = cd.restrict_to_reading(active)
+            max_seconds, max_calls, max_cost = float(cd.TIMEOUT_S), cd.MAX_TOOL_CALLS, cr.MAX_COST_USD
+        else:
+            for name in [name for name in active._tools if name.startswith("kanban_")]:
+                active._tools.pop(name)  # quem move o card é o Bauer, pelo resultado
+            loop = load_config(config_path).loop if config_path is not None else LoopSection()
+            max_seconds = 60.0 * min(cr.MAX_MINUTES, loop.max_minutes or cr.MAX_MINUTES)
+            max_calls = min(cr.MAX_TOOL_CALLS, loop.max_tool_calls or cr.MAX_TOOL_CALLS)
+            max_cost = min(cr.MAX_COST_USD, loop.max_cost_usd or cr.MAX_COST_USD)
+        turn_client, turn_model, route = _resolve_turn_model(turn.prompt, None, agent_id)
+        seen: dict[str, str] = {"run_id": "", "why": ""}
+
+        class _Activity:
+            def on_round(self) -> None:
+                turn.on_activity("Pensando")
+
+            def on_tool(self, name: str) -> None:
+                turn.on_activity(tool_phase(name).label)
+
+            def on_retry(self, attempt: int, delay_s: float) -> None:
+                turn.on_activity(f"Modelo indisponível; tentativa {attempt} em {delay_s:.0f} s")
 
         def executor(payload: dict[str, Any]) -> dict[str, Any]:
-            run_id = payload["run_id"]
-            ctx, _ = (ContextBuilder(applied_context=int(_state["applied_context"]), provider=str(_state["provider"] or "ollama"))
-                      .instrucao("seguranca", cd.INSTRUCTIONS).montar())
-            ctx.add_user(prompt)
-            control = ExecutionControl(
-                run_id, session_id, project_path,
-                check_callback=lambda: "budget_exhausted" if time.monotonic() > deadline else None)
-            control.max_tool_calls = cd.MAX_TOOL_CALLS
-            cost = _TurnCostRecorder(session_id)
-            cost_token, ids_token = cost_sink.set(cost), set_runtime_ids(session_id, run_id)
+            run_id = seen["run_id"] = payload["run_id"]
+            if turn.reading:
+                ctx, _ = (ContextBuilder(applied_context=int(_state["applied_context"]), provider=str(_state["provider"] or "ollama"))
+                          .instrucao("seguranca", cd.INSTRUCTIONS).montar())
+            else:
+                ctx = _new_context(active)
+                ctx.add_ephemeral_system(cr.INSTRUCTIONS)
+                if brief := _project_brief_block(turn.workspace):
+                    ctx.add_ephemeral_system(brief)
+            ctx.add_user(turn.prompt)
+            if feedback := payload.get("replan_feedback"):
+                ctx.add_ephemeral_system(f"Sua resposta anterior foi reprovada pela conferência: {feedback}. Corrija e conclua.")
+            cost = _TurnCostRecorder(turn.session_id)
+            clock = {"left": max_seconds - turn.used["seconds"], "at": time.monotonic()}
+
+            def check() -> str | None:
+                now = time.monotonic()
+                elapsed, clock["at"] = now - clock["at"], now
+                if turn.stop.is_set():
+                    return "cancelled"
+                if _runtime_control.kill_switch_enabled():
+                    seen["why"] = "o bloqueio geral do Bauer está ligado"
+                    return "kill_switch"
+                run = run_manager.get_run(run_id)
+                if run is not None and run.status == "waiting_approval":
+                    turn.on_activity("Esperando a sua aprovação")
+                    return None  # esperar a pessoa não gasta o tempo do card
+                if run is not None and run.status in {"failed", "cancelled", "completed"}:
+                    return "cancelled"
+                clock["left"] -= elapsed
+                if clock["left"] <= 0:
+                    seen["why"] = f"{max_seconds / 60:.0f} minutos"
+                elif turn.used["usd"] + cost.total_usd > max_cost:
+                    seen["why"] = f"US$ {max_cost:.2f} de gasto"
+                return "budget_exhausted" if seen["why"] else None
+
+            control = ExecutionControl(run_id, turn.session_id, turn.workspace, check_callback=check)
+            control.max_tool_calls = max(0, max_calls - turn.used["calls"])
+            cost_token, ids_token = cost_sink.set(cost), set_runtime_ids(turn.session_id, run_id)
+            wait_token, sink_token = set_policy_approval_wait(not turn.reading), set_sink(_Activity())
+            # Marca que começou: sem isso a recuperação não fecha um card cortado à espera de aprovação.
+            RunHeartbeat(store=event_bus.store).bater(run_id)
+            turn.on_run(run_id)
             result: dict[str, Any] = {"status": "failed", "error": "", "tool_calls_count": 0}
             try:
-                with control.activate():
-                    text, log = _run_agno_turn(ctx, reader, turn_client, turn_model, route,
-                                               session_id=session_id, run_id=run_id, agent_id=cd.AGENT_ID)
+                with control.activate(), card_approvals(cr.APPROVAL_WAIT_S, turn.grant):
+                    text, log = _run_agno_turn(ctx, active, turn_client, turn_model, route,
+                                               session_id=turn.session_id, run_id=run_id, agent_id=agent_id)
                 result = {"status": "completed", "output": text, "tool_calls_count": len(log)}
             except Exception as exc:  # noqa: BLE001 - Kernel registra o resultado
+                if not seen["why"] and control.check() == "budget_exhausted":
+                    seen["why"] = f"{max_calls} ações"
+                seen["transient"] = "1" if is_transient_failure(exc) else ""
                 result = {"status": "failed", "error": str(exc), "tool_calls_count": len(getattr(exc, "partial_tool_log", []))}
             finally:
                 control.close()
+                reset_sink(sink_token)
+                reset_policy_approval_wait(wait_token)
                 cost_sink.reset(cost_token)
                 reset_runtime_ids(ids_token)
-                _record_turn_budget(cost, run_id, cd.AGENT_ID)
+                _record_turn_budget(cost, run_id, agent_id)
+                turn.used.update(seconds=max_seconds - clock["left"], calls=turn.used["calls"] + control.tool_calls,
+                                 usd=turn.used["usd"] + cost.total_usd)
             return {**result, "cost_estimate": round(cost.total_usd, 6), "llm_calls_count": cost.calls,
                     "usage_known": bool(cost.calls) and cost.usage_known}
 
-        with store.turn(session_id):
+        with store.turn(turn.session_id):
             out = _kernel.execute(
-                RunRequest(task=label, session_id=session_id, agent_id=cd.AGENT_ID,
-                           input={"message": label, "endpoint": "/kanban"}, runtime_adapter="agno"),
+                RunRequest(task=turn.label, session_id=turn.session_id, agent_id=agent_id,
+                           input={"message": turn.label, "endpoint": "/kanban"}, runtime_adapter="agno"),
                 executor=executor)
+        if out.status == "completed":
+            return CardOutcome("completed", out.output or "")
+        if out.status == "waiting_approval":  # a política pede aprovação antes de qualquer execução
+            _kernel.cancel(out.run_id)
+            return CardOutcome("blocked", f"A política do Bauer não deixa executar cards sozinho: {out.policy_reason}")
+        if turn.stop.is_set():
+            return CardOutcome("stopped")
+        decided = [item for item in approval_manager.list() if item.run_id == out.run_id and item.status in {"expired", "denied"}]
+        if decided:
+            return CardOutcome("denied" if decided[-1].status == "denied" else "approval", decided[-1].reason)
+        if seen["why"]:
+            return CardOutcome("blocked" if "bloqueio" in seen["why"] else "limit", seen["why"])
+        return CardOutcome("unavailable" if seen.get("transient") else "failed", out.error or f"execução {out.status}")
+
+    def _read_only_turn(label: str, prompt: str, project_path: Path) -> str:
+        out = _card_turn(CardTurn(label, prompt, project_path, f"card-{uuid.uuid4().hex}", reading=True))
         if out.status != "completed":
-            raise RuntimeError(out.error or f"execução {out.status}")
-        return out.output or ""
+            raise RuntimeError(out.text or f"execução {out.status}")
+        return out.text
+
+    def _card_steps(session_id: str) -> str:
+        from .turn_recovery import steps_text
+
+        runs = [run for run in run_manager.list_runs() if run.session_id == session_id]
+        last = max(runs, key=lambda run: run.started_at, default=None)
+        return steps_text(event_bus.list_events(run_id=last.id)) if last else ""
+
+    card_runner = CardRunner(_CardBackend(
+        run_turn=_card_turn, cancel_run=_kernel.cancel, previous_steps=_card_steps)) if _kernel is not None else None
+    app.state.card_runner = card_runner
+
+    def _recover_cards() -> None:
+        from . import projects_registry as pr
+
+        if card_runner is not None:
+            card_runner.recover([workspace, *(item["path"] for item in pr.list_projects())])
+
+    app.state.recover_cards = _recover_cards
 
     from .turn_recovery import Backend as _RecoveryBackend, TurnRecovery
 
@@ -3000,6 +3103,8 @@ def create_app(
             kernel=_kernel,
             scheduled_tasks=app.state.scheduled_tasks,
             card_detail=CardDetailer(_read_only_turn) if _kernel is not None else None,
+            card_runner=card_runner,
+            approvals=approval_manager,
             on_openai_auth_connected=_on_openai_auth_connected,
                     start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(
                 LoopStartRequest(message=message, project_id=project_id), workspace_override,
@@ -3042,6 +3147,10 @@ def run_server(
     recovery = getattr(getattr(app, "state", None), "turn_recovery", None)
     if recovery is not None:
         recovery.start()
+    if (recover_cards := getattr(getattr(app, "state", None), "recover_cards", None)) is not None:
+        import threading
+
+        threading.Thread(target=recover_cards, name="bauer-cards-recover", daemon=True).start()
     if scheduled is not None:
         scheduled.start()
     try:
@@ -3049,6 +3158,8 @@ def run_server(
     finally:
         if scheduled is not None:
             scheduled.stop()
+        if (cards := getattr(getattr(app, "state", None), "card_runner", None)) is not None:
+            cards.close()
         if mcp_server is not None:
             mcp_server.should_exit = True
         if pid_file is not None:

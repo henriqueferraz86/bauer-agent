@@ -36,8 +36,9 @@ def running(task: Any) -> bool:
         return True
 
 
-def ensure_free(task: Any, expected: str | None) -> None:
-    if running(task):
+def ensure_free(task: Any, expected: str | None, claim_id: str = "") -> None:
+    """``claim_id``: quem está executando o card pode completar a descrição dele."""
+    if running(task) and not (claim_id and claim_id == task.metadata.get("claim_id")):
         raise CardBusy("Este card está em execução. Pare a execução antes de mexer nele.")
     if expected is not None and expected != revision(task):
         raise CardConflict("Este card mudou enquanto você o editava. Nada foi sobrescrito.")
