@@ -19,6 +19,7 @@ import os
 import queue
 import secrets
 import shutil
+import socket
 import subprocess
 import tarfile
 import threading
@@ -195,9 +196,7 @@ class _StoredRun:
 
     def _save(self) -> None:
         with self._saving:
-            temporary = self.folder / "run.json.tmp"
-            temporary.write_text(json.dumps(self.record, ensure_ascii=False, indent=1), encoding="utf-8")
-            temporary.replace(self.folder / "run.json")
+            write_record(self.folder, self.record)
 
 
 class ProjectRun(_StoredRun):
@@ -212,7 +211,8 @@ class ProjectRun(_StoredRun):
             self._root / "autopilot-runs" / self.id,
             IsolatedProject(run_id=self.id, image=image, token=secrets.token_hex(24), engine=engine), {
             "id": self.id, "image": image, "partial": False, "project": str(order.project), "goal": order.goal, "status": "running", "reason": "",
-            "models": [m["model"] for m in order.models], "started_at": time.time(), "finished_at": None,
+            "models": [m["model"] for m in order.models], "accounts": [f"{m.get('provider')}:{m['model']}" for m in order.models],
+            "check_command": order.check, "stage": "", "started_at": time.time(), "finished_at": None,
             "limits": {"minutes": order.minutes, "max_cost_usd": order.max_cost_usd,
                        "max_requests": order.max_requests, "max_tokens": order.max_tokens, "disk_gb": order.disk_gb},
             "usage": {"requests": 0, "tokens": 0, "cost_usd": 0.0, "unknown": False},
@@ -221,19 +221,35 @@ class ProjectRun(_StoredRun):
 
     # ── execução ─────────────────────────────────────────────────────────────
     def run(self) -> dict[str, Any]:
+        self.prepare()
+        return self.execute()
+
+    def prepare(self) -> None:
+        """Confere o que impede de começar e registra a execução; erros aqui não deixam rastro."""
         recover_runs(self._root, engine=self.engine)
         ensure_isolation(self.engine)
         self.folder.mkdir(parents=True)
         if shutil.disk_usage(self.folder).free < (self.order.disk_gb + _FREE_DISK_GB) * _GB:
             self.folder.rmdir()
             raise AutopilotRunError("falta espaço livre em disco para o limite desta execução")
-        with _owned(self.folder):
+        self._hold = _owned(self.folder)
+        self._hold.__enter__()
+        self._save()
+
+    def execute(self) -> dict[str, Any]:
+        try:
             return self._run()
+        finally:
+            self._hold.__exit__(None, None, None)
+
+    def _stage(self, name: str) -> None:
+        self.record["stage"] = name
+        self._save()
 
     def _run(self) -> dict[str, Any]:
-        self._save()
         helpers: list[subprocess.Popen[str]] = []
         try:
+            self._stage("copying")
             for command in self._box.setup_commands():
                 self._docker(command)
             base = self._send_project()
@@ -244,7 +260,9 @@ class ProjectRun(_StoredRun):
             helpers.append(gate)
             self._docker(self._box.connect_gate_command())
             self._ensure_wanted()
+            self._stage("working")
             result = self._work(gate)
+            self._stage("saving")
             outcome = str(result.get("outcome"))
             self.record.update(tasks=result.get("tasks") or [], check=result.get("check"),
                                status=outcome if outcome in {"completed", "stopped"} else "failed",
@@ -376,6 +394,25 @@ class ProjectRun(_StoredRun):
             return f"limite de disco atingido ({self.order.disk_gb:g} GB)"
         return "limite de arquivos atingido" if measured[1] > MAX_INODES else ""
 
+    def _follow_board(self, log: Path, at: int) -> int:
+        """Lê só o que o container escreveu desde a última vez e guarda o último quadro."""
+        from .autopilot_worker import BOARD_MARK
+
+        with log.open("rb") as source:
+            source.seek(at)
+            data = source.read(1024**2)
+        end = data.rfind(b"\n") + 1
+        if not end:
+            # Linha maior que a leitura não é quadro: passa adiante.
+            return at + len(data) if len(data) == 1024**2 else at
+        mark = BOARD_MARK.encode()
+        boards = [board for line in data[:end].splitlines() if line.startswith(mark)
+                  and (board := _board(line[len(mark):])) is not None]
+        if boards:
+            self.record["tasks"] = boards[-1]
+            self._save()
+        return at + end
+
     def _work(self, gate: subprocess.Popen[str]) -> dict[str, Any]:
         from .autopilot_worker import CHECK_SECONDS, RESULT_MARK
 
@@ -389,10 +426,12 @@ class ProjectRun(_StoredRun):
                                          "tool_calls": order.tool_calls, "check": order.check}) + "\n")
             proc.stdin.flush()  # fica aberta: se ela fechar, o container entende que ficou sem dono
             limit = self._deadline + 60 + (CHECK_SECONDS if order.check.strip() else 0)
+            seen = 0
             while proc.poll() is None:
                 problem = _STOPPED if self._stopping() else "tempo esgotado" if time.time() > limit else ""
                 problem = problem or ("o porteiro parou" if gate.poll() is not None else "") or self._disk_problem()
                 problem = problem or ("o registro da execução cresceu demais" if log.stat().st_size > 50 * 1024**2 else "")
+                seen = self._follow_board(log, seen)
                 if problem:
                     self._kill_worker(proc)
                     return {"outcome": "stopped" if problem == _STOPPED else "failed", "reason": problem}
@@ -410,6 +449,15 @@ class ProjectRun(_StoredRun):
         return result if isinstance(result, dict) else {"outcome": "failed", "reason": "resultado ilegível"}
 
 
+def _board(line: bytes) -> list[dict[str, str]] | None:
+    """Quadro anunciado pelo container; formato estranho é ignorado."""
+    try:
+        tasks = json.loads(line)
+        return [{"title": str(task["title"])[:200], "status": str(task["status"])[:20]} for task in tasks[:50]]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 _STOPPED = "parado pelo operador"
 _STOP_FILE = "parar"
 # O quadro interno reescreve este arquivo; parado no meio, ele não volta ao que era.
@@ -418,6 +466,12 @@ _REASONS = {
     "task_blocked_or_missing": "a tarefa ficou travada; veja o detalhe dela",
     "mission_task_failed": "a tarefa falhou; veja o detalhe dela",
 }
+
+
+def write_record(folder: Path, record: dict[str, Any]) -> None:
+    temporary = folder / "run.json.tmp"
+    temporary.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    temporary.replace(folder / "run.json")
 
 
 class _Bytes:
@@ -473,6 +527,16 @@ def ensure_isolation(engine: str = "docker") -> None:
         raise AutopilotRunError(f"o isolamento não está disponível (Docker {MIN_DOCKER} ou mais novo); o autopilot não liga sem ele")
     if busy := leftovers(engine):
         raise AutopilotRunError(f"já existe um autopilot em andamento ou restos dele: {', '.join(busy[:3])}")
+
+
+def current_image() -> str:
+    """Imagem deste container: o autopilot roda na mesma versão do Bauer que o comanda."""
+    found = os.environ.get("BAUER_AUTOPILOT_IMAGE", "")
+    if not found and Path("/.dockerenv").exists():
+        done = subprocess.run(["docker", "inspect", socket.gethostname(), "--format", "{{.Config.Image}}"],
+                              capture_output=True, text=True, timeout=20, check=False)
+        found = done.stdout.strip() if done.returncode == 0 else ""
+    return found
 
 
 def model_accounts(config: Any, wanted: list[str], *, minutes: int) -> list[dict[str, Any]]:
@@ -583,7 +647,10 @@ def list_runs(root: str | Path) -> list[dict[str, Any]]:
     found = []
     for path in sorted((Path(root) / "autopilot-runs").glob("*/run.json"), reverse=True):
         try:
-            found.append(json.loads(path.read_text(encoding="utf-8")))
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if record.get("status") == "running" and (path.parent / _STOP_FILE).exists():
+                record["stopping"] = True
+            found.append(record)
         except (OSError, ValueError):
             logger.debug("autopilot run unreadable: %s", path.parent.name)
     return found

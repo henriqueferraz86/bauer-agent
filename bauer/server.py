@@ -3095,6 +3095,7 @@ def create_app(
 
     # --- Desktop API (SPA das 8 telas) ------------------------------------------
     try:
+        from .autopilot_panel import AutopilotPanel
         from .desktop_api import build_desktop_router
 
         # workspace/config REAIS deste serve — sem isso o router usa defaults
@@ -3119,6 +3120,8 @@ def create_app(
             scheduled_tasks=app.state.scheduled_tasks,
             card_detail=CardDetailer(_read_only_turn) if _kernel is not None else None,
             card_runner=card_runner,
+            autopilot=AutopilotPanel(runtime_root, lambda: Path(config_path or "config.yaml"),
+                                     blocked=_runtime_control.kill_switch_enabled),
             approvals=approval_manager,
             on_openai_auth_connected=_on_openai_auth_connected,
                     start_loop=(lambda message, project_id, workspace_override: _start_loop_impl(

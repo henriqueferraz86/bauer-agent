@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -21,6 +22,9 @@ from typing import Any
 
 PROJECT = Path("/workspace/projeto")
 RESULT_MARK = "RESULTADO"
+#: Linha com o quadro atual, para quem acompanha de fora.
+BOARD_MARK = "QUADRO"
+BOARD_SECONDS = 2.0
 CHECK_SECONDS = 300
 
 
@@ -74,6 +78,7 @@ def work(project: Path, config: Path, minutes: int) -> dict[str, Any]:
     dispatcher = TaskDispatcher(project)
     models = config.with_name("models.yaml")
     models.write_text("models: {}\n", encoding="utf-8")
+    announce_board(project)
     deadline = time.monotonic() + minutes * 60
     outcome, reason = "failed", "tempo esgotado"
     while time.monotonic() < deadline:
@@ -88,10 +93,53 @@ def work(project: Path, config: Path, minutes: int) -> dict[str, Any]:
     tasks = [
         {"title": str(task.title)[:200], "status": str(task.status),
          "summary": str(getattr(task, "result", "") or task.metadata.get("result") or "")[-1500:],
-         "error": str(task.metadata.get("last_error") or "")[-500:]}
+         "error": plain_error(str(task.metadata.get("last_error") or ""))}
         for task in controller.task_manager.list_tasks()
     ]
     return {"outcome": outcome, "reason": reason, "tasks": tasks}
+
+
+def announce_board(project: Path) -> None:
+    """Conta ao operador em que tarefa o trabalho está; é só informação, nunca derruba a execução."""
+    def watch() -> None:
+        from .workspace_manager_factory import get_workspace_manager
+
+        shown = ""
+        while True:
+            time.sleep(BOARD_SECONDS)
+            try:
+                tasks = [{"title": str(task.title)[:200], "status": str(task.status)}
+                         for task in get_workspace_manager(project).list_tasks()][:50]
+            except Exception:  # noqa: BLE001 - o quadro pode estar sendo escrito agora
+                continue
+            line = json.dumps(tasks)
+            if tasks and line != shown:
+                shown = line
+                print("\n" + BOARD_MARK + line, flush=True)
+
+    threading.Thread(target=watch, name="autopilot-board", daemon=True).start()
+
+
+_REPEATED = "o agente ficou repetindo as mesmas ações e foi interrompido"
+_LOOP_ENDINGS = (
+    ("loop de tool calls repetidas", _REPEATED),
+    ("repetiram outras já feitas", _REPEATED),
+    ("loop detectado", _REPEATED),
+    ("[system halt]", "as ferramentas falharam vezes demais seguidas"),
+    ("guardrail de falhas acumuladas", "as ferramentas falharam vezes demais seguidas"),
+    ("objetivo_pendente", "o agente parou sem cumprir a meta"),
+    ("encerrou sem cumprir o objetivo", "o agente parou sem cumprir a meta"),
+    ("orçamento esgotado", "o limite de ações ou de tempo acabou antes do fim"),
+)
+
+
+def plain_error(text: str) -> str:
+    """O erro sem a moldura do terminal, que não diz nada a quem lê no painel."""
+    flat = re.sub(r"[\s│]+", " ", text).lower()
+    for mark, meaning in _LOOP_ENDINGS:
+        if mark in flat:
+            return meaning
+    return text[-500:]
 
 
 def run_check(command: str, project: Path) -> dict[str, Any] | None:

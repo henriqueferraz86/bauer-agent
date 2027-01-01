@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import socket
-import subprocess
 from pathlib import Path
 
 import typer
@@ -13,15 +10,6 @@ from ._common import console
 
 autopilot_app = typer.Typer(help="Autopilot isolado por projeto (não altera a pasta original).", no_args_is_help=True)
 _ROOT = Path("memory/runtime")
-
-
-def _image(explicit: str) -> str:
-    found = explicit or os.environ.get("BAUER_AUTOPILOT_IMAGE", "")
-    if not found and Path("/.dockerenv").exists():
-        done = subprocess.run(["docker", "inspect", socket.gethostname(), "--format", "{{.Config.Image}}"],
-                              capture_output=True, text=True, timeout=20, check=False)
-        found = done.stdout.strip() if done.returncode == 0 else ""
-    return found
 
 
 @autopilot_app.command("run")
@@ -41,12 +29,12 @@ def autopilot_run_cmd(
     root: Path = typer.Option(_ROOT, "--runtime-root"),
 ):
     """Roda a meta em uma cópia e mostra o que mudou."""
-    from ..autopilot_run import AutopilotRunError, ProjectRun, RunOrder, model_accounts
+    from ..autopilot_run import AutopilotRunError, ProjectRun, RunOrder, current_image, model_accounts
     from ..config_loader import load_config
     from ..core.runtime.resilience import RuntimeControl
 
     try:
-        chosen = _image(image)
+        chosen = image or current_image()
         if not chosen:
             raise AutopilotRunError("informe a imagem do Bauer com --image")
         accounts = model_accounts(load_config(config), [m for m in (model, reserve) if m], minutes=minutes)

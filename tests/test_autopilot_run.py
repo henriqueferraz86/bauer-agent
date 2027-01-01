@@ -214,6 +214,8 @@ if "bauer.autopilot_worker" in args:
             if mode == "dono": sys.stdin.read(); sys.exit(75)
             time.sleep(60)
         if mode == "morre": sys.exit(3)
+        if mode == "quadro":
+            print('QUADRO[{"title": "fazer", "status": "IN_PROGRESS"}]\nQUADRO{"x": 1', flush=True); time.sleep(60)
         (box / "a.txt").write_text("novo"); (box / "b.txt").unlink(); (box / "c.txt").write_text("c"); (box / ".env").write_text("x")
         print('RESULTADO{"outcome": "completed", "reason": "", "tasks": [], "check": null}')
 '''
@@ -280,6 +282,26 @@ def test_stop_file_and_full_disk_keep_the_partial_work(world):
     record = world.run("cheio").run()
     assert record["status"] == "failed" and "limite de disco" in record["reason"] and record["partial"]
     assert record["changes"]["modified"] == ["a.txt"]
+
+
+def test_current_task_is_told_while_it_works(world):
+    run = world.run("quadro")
+    worker = threading.Thread(target=run.run)
+    worker.start()
+    try:
+        for _ in range(200):
+            if (shown := ar.list_runs(run.folder.parents[1])) and shown[0]["tasks"]:
+                break
+            time.sleep(0.05)
+        assert shown[0]["tasks"] == [{"title": "fazer", "status": "IN_PROGRESS"}] and shown[0]["stage"] == "working"
+    finally:
+        ar.request_stop(run.folder.parents[1], run.id)
+        worker.join(30)
+
+
+@pytest.mark.parametrize("line", [b"{", b"5", b'[{"title": 1}]', b'{"title": "x"}'])
+def test_strange_board_is_ignored(line):
+    assert ar._board(line) is None
 
 
 def test_stop_before_the_work_never_starts_it(world):
