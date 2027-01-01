@@ -6,7 +6,9 @@ agir em volta de cada chamada:
 
 1. leitura idêntica devolve o resultado anterior, sem executar;
 2. falha repetida avisa o modelo e depois bloqueia a chamada;
-3. ciclo sem progresso avisa e, se continuar, encerra o turno.
+3. ciclo sem progresso avisa e, se continuar, encerra o turno;
+4. sequência longa em que toda ação repete uma anterior, com o mesmo resultado,
+   também avisa e encerra, qualquer que seja o tamanho do ciclo.
 
 O estado é por run. Um run não enxerga as chamadas de outro, mesmo que o
 adaptador reaproveite o agente.
@@ -14,6 +16,8 @@ adaptador reaproveite o agente.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import threading
 from collections import OrderedDict
 from inspect import isasyncgen, isawaitable, isgenerator
@@ -28,6 +32,11 @@ LOOP_STOPPED = "[Loop detectado — tarefa interrompida automaticamente]"
 _MAX_RUNS = 64
 #: Delegação idêntica seguida: na terceira avisa; ``_detect_loop`` para na quinta.
 _WARN_DELEGATIONS = 3
+#: Ações seguidas sem nada novo no turno. Uma edição diferente ou um resultado diferente zera a conta.
+_WARN_STALE = 8
+_STOP_STALE = 16
+#: Duração e horário mudam a cada execução sem que nada tenha avançado.
+_CLOCK = re.compile(r"\d+(?:[.,]\d+)?\s?(?:ms|s|segundos?|seconds?|minutos?|minutes?)\b|\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?")
 
 #: Leituras cujo valor muda sem que o agente faça nada: repetir é legítimo.
 _VOLATILE = frozenset({
@@ -55,6 +64,17 @@ class _RunState:
         self.deduper = ToolCallDeduper()
         self.log: list[dict[str, Any]] = []
         self.stopped = ""
+        self.seen: set[str] = set()
+        self.stale = 0
+
+    def count_stale(self, name: str, args: dict[str, Any], result: str) -> int:
+        """Quantas ações seguidas só repetiram o que este turno já tinha feito e visto."""
+        if name in _VOLATILE:
+            return 0
+        mark = hashlib.sha256(f"{name}\0{_args_sig(args)}\0{_CLOCK.sub('', result)}".encode()).hexdigest()
+        self.stale = self.stale + 1 if mark in self.seen else 0
+        self.seen.add(mark)
+        return self.stale
 
 
 class RepetitionGuard:
@@ -226,8 +246,12 @@ class RepetitionGuard:
         """Registra a chamada e aplica a detecção de ciclo."""
         state.log.append({"tool": name, "args_sig": _args_sig(args), "result": result[:300]})
         warning, hard_stop = _detect_loop(state.log)
-        if hard_stop:
+        stale = state.count_stale(name, args, result)
+        if hard_stop or stale >= _STOP_STALE:
             self._stop(state, LOOP_STOPPED)
+        if stale == _WARN_STALE:
+            warning = (f"[AVISO DO SISTEMA] As últimas {stale} ações repetiram outras já feitas, com o mesmo resultado. "
+                       "Mude de estratégia ou conclua com o que já tem; se continuar, a tarefa será interrompida.")
         return f"{shown}\n\n{warning}" if warning else shown
 
     @staticmethod
