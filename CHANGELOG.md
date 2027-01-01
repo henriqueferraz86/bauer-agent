@@ -7,6 +7,7 @@ Segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [SemVer](htt
 
 ### Criar, editar e excluir cards pelo quadro (sprint 118, plano 071, etapa 2)
 
+- **Autopilot pelo painel (sprint 122, plano 071 etapa 6):** em Projetos dá para ligar o autopilot com meta, modelos e limites, acompanhar, parar e revisar arquivo por arquivo, com Aplicar e Descartar. Se a pasta do projeto mudou desde a cópia, o painel avisa em vez de sobrescrever.
 - **Autopilot: parada e recuperação (sprint 121, plano 071 etapa 5):** parar, bloqueio geral ou queda encerram o container e guardam o trabalho parcial; há limite de disco; a reserva responde direto com o principal fora do ar. Em todos os agentes, ciclos de ações repetidas são cortados mais cedo.
 - **Kanban: modo automático e conferência (sprint 120, plano 071 etapa 4):** desligado por padrão; executa os cards de "Pronta" com limites por dia, e outro agente confere o resultado antes de "Concluída". Parar e limites valem com o modelo sem responder.
 - **Kanban: arrastar chama o agente (sprint 119, plano 071 etapa 3):** um card por vez em cada projeto, com fila, parada, aprovação pelo card, limites e retomada depois de falha do modelo ou reinício.

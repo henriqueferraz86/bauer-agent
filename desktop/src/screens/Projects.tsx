@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
+import AutopilotCard from "../components/AutopilotCard";
 
 const PROJECT_REFRESH_MS = 10_000;
 
@@ -81,9 +82,9 @@ export default function Projects() {
         </button>
       </div>
 
-      <div className="content" style={{ display: "flex", gap: 16, padding: 0 }}>
+      <div className="content projects-split">
         {/* lista */}
-        <div style={{ width: 280, flexShrink: 0, borderRight: "1px solid var(--border)", padding: 14, overflowY: "auto" }}>
+        <div className="projects-list">
           {adding && (
             <div className="card" style={{ marginBottom: 8 }}>
               <input className="in" placeholder="C:\caminho\do\projeto" value={newPath}
@@ -108,7 +109,7 @@ export default function Projects() {
         </div>
 
         {/* detalhe */}
-        <div style={{ flex: 1, padding: 16, overflowY: "auto" }}>
+        <div className="projects-detail">
           {!selected ? (
             <div className="empty">Selecione um projeto.</div>
           ) : (
@@ -139,6 +140,7 @@ export default function Projects() {
                   <div className="metric"><div className="lbl">tokens</div><div className="val">{stats.total_tokens.toLocaleString()}</div></div>
                 </div>
               )}
+              <AutopilotCard key={selected.id} project={selected.id} name={selected.name} />
             </>
           )}
         </div>

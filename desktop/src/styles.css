@@ -692,3 +692,42 @@ pre.kanban-error { padding: 0; }
 .kanban-approval h3 { margin-top: 0; }
 .kanban-approval pre { white-space: pre-wrap; font-size: 12px; max-height: 200px; overflow-y: auto; }
 select.in.kanban-move { width: auto; padding: 4px 8px; font-size: 12px; }
+
+/* ── Projetos e autopilot ── */
+.content.projects-split { display: flex; gap: 16px; padding: 0; }
+.projects-list { width: 280px; flex-shrink: 0; border-right: 1px solid var(--border); padding: 14px; overflow-y: auto; }
+.projects-detail { flex: 1; min-width: 0; padding: 16px; overflow-y: auto; }
+.autopilot { margin-top: 16px; max-width: 760px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.autopilot h3 { font-size: 14px; font-weight: 500; margin: 0; color: var(--bauer-text); }
+.autopilot p, .autopilot-review p { margin: 0; }
+.autopilot-review p { margin: 8px 0; }
+.autopilot-goal { white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
+.autopilot-warn { color: var(--amber); }
+.autopilot-error { color: var(--red); white-space: pre-wrap; }
+.autopilot-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.autopilot-model { display: flex; gap: 12px; }
+.autopilot-model label { flex: 1; min-width: 0; }
+.autopilot-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.autopilot-stats > div { display: flex; flex-direction: column; }
+.autopilot-stats span { font-size: 11px; color: var(--text-2); }
+.autopilot-stats strong { font-family: var(--mono); font-size: 16px; font-weight: 500; }
+.autopilot-runs, .autopilot-files, .autopilot-tasks { list-style: none; margin: 0; padding: 0; }
+.autopilot-tasks li { padding: 2px 0; }
+.autopilot-runs li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.autopilot-run { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.autopilot-run strong { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.autopilot-facts { flex-wrap: wrap; }
+.autopilot-files li { border-top: 1px solid var(--border); padding: 6px 0; }
+.autopilot-file { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; background: none; border: 0; padding: 4px 0; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.autopilot-diff { margin: 6px 0; padding: 8px; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
+.autopilot-diff .add { color: var(--green); }
+.autopilot-diff .del { color: var(--red); }
+.autopilot-diff .hunk { color: var(--text-3); }
+.autopilot-actions { margin-top: auto; padding: 12px 16px; border-top: 1px solid var(--border); }
+@media (max-width: 700px) {
+  .content.projects-split { flex-direction: column; gap: 0; overflow-y: auto; }
+  .projects-list { width: auto; max-height: 220px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .projects-detail { overflow-y: visible; flex: none; }
+  .autopilot-limits { grid-template-columns: 1fr; }
+  .autopilot-model { flex-direction: column; }
+}

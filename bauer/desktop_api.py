@@ -322,6 +322,7 @@ def build_desktop_router(
     scheduled_tasks: Any | None = None,
     card_detail: Any | None = None,
     card_runner: Any | None = None,
+    autopilot: Any | None = None,
     approvals: Any | None = None,
     openai_auth_broker: Any | None = None,
     on_openai_auth_connected: Optional[Callable[[], str | None]] = None,
@@ -448,6 +449,71 @@ def build_desktop_router(
     @router.get("/projects/{pid}/stats")
     def project_stats(pid: str):
         return pr.project_stats(pid)
+
+    # ── Autopilot por projeto ─────────────────────────────────────────────
+    def _autopilot(action: Callable[[Any], Any]) -> Any:
+        from .autopilot_panel import AutopilotConflict
+        from .autopilot_run import AutopilotRunError
+
+        if autopilot is None:
+            raise HTTPException(status_code=503, detail="O autopilot não está disponível neste servidor.")
+        try:
+            return action(autopilot)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Não encontrado.") from exc
+        except AutopilotConflict as exc:
+            shown = ", ".join(exc.files[:5]) + (f" e mais {len(exc.files) - 5}" if len(exc.files) > 5 else "")
+            raise HTTPException(status_code=409, detail=f"{exc} {shown}".strip()) from exc
+        except AutopilotRunError as exc:
+            text = str(exc)
+            raise HTTPException(status_code=400, detail=text[:1].upper() + text[1:] + ".") from exc
+
+    def _autopilot_project(pid: str) -> Path:
+        project = pr.get_project(pid)
+        if project is None or not Path(project["path"]).is_dir():
+            raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+        return Path(project["path"])
+
+    @router.get("/projects/{pid}/autopilot")
+    def autopilot_project(pid: str):
+        project = _autopilot_project(pid)
+        return _autopilot(lambda panel: panel.project_view(project))
+
+    @router.post("/projects/{pid}/autopilot", status_code=201)
+    def autopilot_start(pid: str, body: dict = Body(...)):
+        """Liga o autopilot neste projeto. Nada aqui escreve na pasta original."""
+        project = _autopilot_project(pid)
+        return _autopilot(lambda panel: panel.start(project, body))
+
+    @router.get("/autopilot/models")
+    def autopilot_models():
+        from .autopilot_panel import model_options
+        from .config_loader import load_config
+
+        return model_options(load_config(get_config_path()))
+
+    @router.get("/autopilot/{run_id}")
+    def autopilot_detail(run_id: str):
+        return _autopilot(lambda panel: panel.detail(run_id))
+
+    @router.get("/autopilot/{run_id}/diff")
+    def autopilot_diff(run_id: str, path: str = Query(..., max_length=1000)):
+        return _autopilot(lambda panel: panel.diff(run_id, path))
+
+    @router.post("/autopilot/{run_id}/stop")
+    def autopilot_stop(run_id: str):
+        return _autopilot(lambda panel: panel.stop(run_id))
+
+    @router.post("/autopilot/{run_id}/apply")
+    def autopilot_apply(run_id: str, body: dict = Body(...)):
+        files = body.get("files")
+        if not isinstance(files, list) or not all(isinstance(name, str) for name in files):
+            raise HTTPException(status_code=400, detail="Informe os arquivos a aplicar.")
+        return _autopilot(lambda panel: panel.apply(run_id, files))
+
+    @router.post("/autopilot/{run_id}/discard")
+    def autopilot_discard(run_id: str):
+        return _autopilot(lambda panel: panel.discard(run_id))
 
     # ── Kanban ────────────────────────────────────────────────────────────
     @router.get("/kanban")

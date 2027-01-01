@@ -82,6 +82,8 @@ class ModelGate:
     usage_unknown: bool = False
     # O que fechou o porteiro, para o operador ler; o container só vê o pedido recusado.
     closed_by: str = ""
+    # Última ferramenta pedida pelo modelo: mostra de fora que o trabalho anda.
+    last_tool: str = ""
     _rest_until: float = 0.0
     _failures: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -117,6 +119,7 @@ class ModelGate:
                     answer = self._ask(self.models[model], clean, model)
                 if answer is None:
                     raise GateRefusal(502, "o provedor do modelo falhou")
+                self.last_tool = _asked_tool(answer) or self.last_tool
                 usage = answer.get("usage") or {}
                 total = int(usage.get("total_tokens") or 0)
                 cost = usage.get("cost")
@@ -148,7 +151,7 @@ class ModelGate:
 
     def balance(self) -> dict[str, Any]:
         return {"requests": self.requests, "tokens": self.tokens, "cost_usd": round(self.cost_usd, 6),
-                "unknown": self.usage_unknown, **({"closed_by": self.closed_by} if self.closed_by else {})}
+                "unknown": self.usage_unknown, **({"last_tool": self.last_tool} if self.last_tool else {}), **({"closed_by": self.closed_by} if self.closed_by else {})}
 
     def _check_balance(self) -> None:
         self.ensure_open()
@@ -160,6 +163,14 @@ class ModelGate:
             raise GateRefusal(403, "limite de tokens atingido")
         if self.cost_usd >= self.limits.max_cost_usd:
             raise GateRefusal(403, "limite de custo atingido")
+
+
+def _asked_tool(answer: dict[str, Any]) -> str:
+    try:
+        name = answer["choices"][0]["message"]["tool_calls"][-1]["function"]["name"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return name[:60] if isinstance(name, str) else ""
 
 
 def as_stream(answer: dict[str, Any]) -> bytes:

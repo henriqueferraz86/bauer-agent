@@ -81,9 +81,11 @@ class TestBuildSystemPrompt:
         assert "read_file" in result
 
     def test_contains_date(self, tmp_path: Path):
+        from datetime import datetime
+
         router = ToolRouter(workspace=tmp_path)
         result = _build_system_prompt(router)
-        assert "2026" in result  # current year
+        assert str(datetime.now().year) in result  # current year
 
 # ─── _collect_response ───────────────────────────────────────────────────────
 
